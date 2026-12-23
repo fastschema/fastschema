@@ -33,6 +33,7 @@ import (
 
 // TestApp holds all components for API testing
 type TestApp struct {
+	config        *fs.Config
 	t             *testing.T
 	db            db.Client
 	schemaBuilder *schema.Builder
@@ -41,32 +42,23 @@ type TestApp struct {
 	server        *rr.Server
 	authService   *as.AuthService
 
-	adminUser     *fs.User
-	normalUser    *fs.User
-	guestUser     *fs.User
-	adminToken    string
-	normalToken   string
-	guestToken    string
-	adminRoleID   uuid.UUID
-	userRoleID    uuid.UUID
-	guestRoleID   uuid.UUID
+	adminUser   *fs.User
+	normalUser  *fs.User
+	guestUser   *fs.User
+	adminToken  string
+	normalToken string
+	guestToken  string
+	adminRoleID uuid.UUID
+	userRoleID  uuid.UUID
+	guestRoleID uuid.UUID
 }
 
 // AppLike interface implementations for all services
 
 // Common interfaces
-func (a *TestApp) DB() db.Client { return a.db }
-func (a *TestApp) Key() string   { return "test-api-secret-key-32-chars!!" }
-func (a *TestApp) Config() *fs.Config {
-	return &fs.Config{
-		AppKey: "test-api-secret-key-32-chars!!",
-		AuthConfig: &fs.AuthConfig{
-			EnableRefreshToken:   true,
-			AccessTokenLifetime:  3600,
-			RefreshTokenLifetime: 86400,
-		},
-	}
-}
+func (a *TestApp) DB() db.Client      { return a.db }
+func (a *TestApp) Key() string        { return "test-api-secret-key-32-chars!!" }
+func (a *TestApp) Config() *fs.Config { return a.config }
 
 // AuthService AppLike interface
 func (a *TestApp) Roles() []*fs.Role {
@@ -100,7 +92,7 @@ func (a *TestApp) GetAuthProvider(name string) fs.AuthProvider {
 	return nil
 }
 func (a *TestApp) JwtCustomClaimsFunc() fs.JwtCustomClaimsFunc { return nil }
-func (a *TestApp) Mailer(names ...string) fs.Mailer           { return nil }
+func (a *TestApp) Mailer(names ...string) fs.Mailer            { return nil }
 
 // SchemaService AppLike interface
 func (a *TestApp) SchemaBuilder() *schema.Builder { return a.schemaBuilder }
@@ -188,6 +180,14 @@ func CreateTestApp(t *testing.T) *TestApp {
 		db:            dbc,
 		schemaBuilder: sb,
 		schemaDir:     schemaDir,
+		config: &fs.Config{
+			AppKey: "test-api-secret-key-32-chars!!",
+			AuthConfig: &fs.AuthConfig{
+				EnableRefreshToken:   true,
+				AccessTokenLifetime:  3600,
+				RefreshTokenLifetime: 86400,
+			},
+		},
 	}
 
 	// Create roles
@@ -305,6 +305,9 @@ func CreateTestApp(t *testing.T) *TestApp {
 
 	// Role endpoints
 	roleService.CreateResource(api)
+
+	// Applications add this endpoint themselves
+	api.Add(fs.Post("logout-all", app.authService.LogoutAll, &fs.Meta{Public: true}))
 
 	// Tool endpoints (stats/recent/activity)
 	toolService.CreateResource(api)

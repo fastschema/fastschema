@@ -23,6 +23,7 @@ type SessionType string
 
 const (
 	SessionTypeRefreshToken SessionType = "refresh_token"
+	SessionTypeAccessToken  SessionType = "access_token" // Login without a refresh token
 	SessionTypeOTPLogin     SessionType = "otp_login"
 	SessionTypeActivation   SessionType = "activation"   // Account activation OTP
 	SessionTypeRecovery     SessionType = "recovery"     // Password recovery OTP

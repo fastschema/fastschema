@@ -533,6 +533,10 @@ func (a *App) createAuthProviders() (err error) {
 		a.config.AuthConfig.EnableRefreshToken = true
 	}
 
+	if envValue := utils.EnvInt("AUTH_TOKEN_CHECK_CACHE"); envValue != 0 {
+		a.config.AuthConfig.TokenCheckCache = envValue
+	}
+
 	// OTP configuration
 	if strings.ToLower(utils.Env("AUTH_OTP_ENABLED")) == "true" {
 		if a.config.AuthConfig.OTP == nil {

@@ -44,6 +44,8 @@ type AuthService struct {
 	// per-service singleton (the service is constructed once per app), so the
 	// store is shared across requests without leaking between them.
 	otcStore *otcStore
+
+	tokenChecks *tokenChecks
 }
 
 func New(app AppLike) *AuthService {
@@ -56,6 +58,7 @@ func New(app AppLike) *AuthService {
 		JwtCustomClaimsFunc: app.JwtCustomClaimsFunc,
 		Mailer:              app.Mailer,
 		otcStore:            newOTCStore(),
+		tokenChecks:         &tokenChecks{},
 	}
 }
 

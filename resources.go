@@ -40,10 +40,12 @@ func (a *App) createServices() {
 	)
 	a.config.Hooks.DBHooks.PostDBUpdate = append(
 		a.config.Hooks.DBHooks.PostDBUpdate,
+		a.services.Auth().TokenUpdateHook,
 		realTimeService.ContentUpdateHook,
 	)
 	a.config.Hooks.DBHooks.PostDBDelete = append(
 		a.config.Hooks.DBHooks.PostDBDelete,
+		a.services.Auth().TokenDeleteHook,
 		realTimeService.ContentDeleteHook,
 	)
 

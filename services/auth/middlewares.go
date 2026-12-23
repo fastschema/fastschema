@@ -23,10 +23,26 @@ func (as *AuthService) ParseUser(c fs.Context) error {
 	)
 
 	if err == nil {
-		if claims, ok := jwtToken.Claims.(*fs.UserJwtClaims); ok && jwtToken.Valid {
-			user := claims.User
-			user.Roles = as.GetRolesFromIDs(user.RoleIDs)
-			c.Local("user", user)
+		// Refresh tokens have the same signature, but no user.
+		if claims, ok := jwtToken.Claims.(*fs.UserJwtClaims); ok && jwtToken.Valid && claims.User != nil {
+			state, err := as.checkToken(c, claims)
+			if err != nil {
+				c.Logger().Errorf("failed to check access token: %v", err)
+				return errors.InternalServerError("failed to check access token")
+			}
+
+			switch state {
+			case tokenValid:
+				user := claims.User
+				user.Active = true
+				user.Roles = as.GetRolesFromIDs(user.RoleIDs)
+				c.Local("user", user)
+				if claims.SessionID != nil {
+					c.Local(localSessionID, *claims.SessionID)
+				}
+			case tokenUserInactive:
+				c.Local(localUserInactive, true)
+			}
 		}
 	}
 
@@ -84,7 +100,7 @@ func (as *AuthService) Authorize(c fs.Context) error {
 	}
 
 	// Disallow inactive users.
-	if user.ID != emptyUUID && !user.Active {
+	if c.Local(localUserInactive) == true || (user.ID != emptyUUID && !user.Active) {
 		return errors.Forbidden("User is inactive")
 	}
 

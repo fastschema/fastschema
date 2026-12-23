@@ -245,9 +245,9 @@ func TestConfig(t *testing.T) {
 		{"PreDBCreate", 1, len(hooks.DBHooks.PreDBCreate)},
 		{"PostDBCreate", 3, len(hooks.DBHooks.PostDBCreate)}, // defaults: realtime.ContentCreateHook + activity.CaptureCreateHook
 		{"PreDBUpdate", 1, len(hooks.DBHooks.PreDBUpdate)},
-		{"PostDBUpdate", 3, len(hooks.DBHooks.PostDBUpdate)}, // defaults: realtime.ContentUpdateHook + activity.CaptureUpdateHook
+		{"PostDBUpdate", 4, len(hooks.DBHooks.PostDBUpdate)}, // defaults: auth.TokenUpdateHook + realtime.ContentUpdateHook + activity.CaptureUpdateHook
 		{"PreDBDelete", 1, len(hooks.DBHooks.PreDBDelete)},
-		{"PostDBDelete", 3, len(hooks.DBHooks.PostDBDelete)}, // defaults: realtime.ContentDeleteHook + activity.CaptureDeleteHook
+		{"PostDBDelete", 4, len(hooks.DBHooks.PostDBDelete)}, // defaults: auth.TokenDeleteHook + realtime.ContentDeleteHook + activity.CaptureDeleteHook
 	}
 
 	for _, test := range tests {

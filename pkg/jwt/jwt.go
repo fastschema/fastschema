@@ -27,7 +27,8 @@ type UserClaims struct {
 type AccessTokenClaims struct {
 	jwt.RegisteredClaims
 
-	User *UserClaims `json:"user"`
+	User      *UserClaims `json:"user"`
+	SessionID *uuid.UUID  `json:"sid,omitempty"` // Session ID from database
 }
 
 // RefreshTokenClaims represents the claims in a refresh token JWT
@@ -65,12 +66,14 @@ type JWTTokens struct {
 	RefreshTokenExpiresAt *time.Time `json:"refresh_token_expires,omitempty"`
 }
 
-// GenerateAccessToken generates a JWT access token for a user
+// GenerateAccessToken generates a JWT access token for a user. A token with a
+// session ID is only valid as long as the session is active.
 func GenerateAccessToken(
 	user *UserClaims,
 	key string,
 	expiresAt time.Time,
 	customClaimsFunc CustomClaimsFunc,
+	sessionIDs ...uuid.UUID,
 ) (string, time.Time, error) {
 	if key == "" {
 		return "", time.Time{}, errors.InternalServerError("jwt: missing secret key")
@@ -86,7 +89,11 @@ func GenerateAccessToken(
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    utils.Env("APP_NAME"),
 			ExpiresAt: &jwt.NumericDate{Time: exp},
+			IssuedAt:  jwt.NewNumericDate(time.Now()),
 		},
+	}
+	if len(sessionIDs) > 0 {
+		jwtClaims.SessionID = &sessionIDs[0]
 	}
 
 	var claims jwt.Claims = jwtClaims
@@ -228,7 +235,9 @@ func WrapCustomClaimsFunc(c fs.Context, fn func() fs.JwtCustomClaimsFunc) Custom
 	fsFunc := fn()
 	return func(claims *AccessTokenClaims) (jwt.Claims, error) {
 		fsClaims := &fs.UserJwtClaims{
-			User: JwtClaimsToUser(claims.User),
+			RegisteredClaims: claims.RegisteredClaims,
+			User:             JwtClaimsToUser(claims.User),
+			SessionID:        claims.SessionID,
 		}
 		return fsFunc(c, fsClaims)
 	}

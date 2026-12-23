@@ -33,7 +33,7 @@ func (as *AuthService) LocalLoginWrapper(
 	}
 }
 
-// GenerateJWTTokens generates tokens for a user.
+// GenerateJWTTokens creates a session for a user and generates its tokens.
 // If refresh token is enabled, it generates both access and refresh tokens.
 // Otherwise, it generates only an access token.
 func (as *AuthService) GenerateJWTTokens(c fs.Context, user *fs.User) (*fs.JWTTokens, error) {
@@ -41,15 +41,74 @@ func (as *AuthService) GenerateJWTTokens(c fs.Context, user *fs.User) (*fs.JWTTo
 	accessExpiration := as.GetAccessTokenExpiration()
 	accessExpiresAt := now.Add(accessExpiration)
 
-	// Generate access token
-	userClaims := jwt.UserToJwtClaims(user)
-	customClaimsFunc := jwt.WrapCustomClaimsFunc(c, as.JwtCustomClaimsFunc)
+	// Create session in database first to get the session ID
+	sessionExpiresAt := accessExpiresAt
+	sessionType := fs.SessionTypeAccessToken
+	refreshExpiresAt := now.Add(as.GetRefreshTokenExpiration())
+	if as.IsRefreshTokenEnabled() {
+		sessionType = fs.SessionTypeRefreshToken
+		if refreshExpiresAt.After(sessionExpiresAt) {
+			sessionExpiresAt = refreshExpiresAt
+		}
+	}
 
+	// Get device info from User-Agent header, fallback to query param
+	deviceInfo := c.Header("User-Agent")
+	if deviceInfo == "" {
+		deviceInfo = c.Arg("device_info")
+	}
+
+	sessionID, err := uuid.NewV7()
+	if err != nil {
+		c.Logger().Errorf("failed to generate session ID: %v", err)
+		return nil, errors.InternalServerError("failed to create session")
+	}
+
+	// Every login adds a session, so remove the ones that are of no use anymore.
+	if _, err := db.Builder[*fs.Session](as.DB()).
+		Where(db.EQ("user_id", user.ID)).
+		Where(db.LT("expires_at", now)).
+		Delete(c); err != nil {
+		c.Logger().Errorf("failed to delete expired sessions: %v", err)
+	}
+
+	session, err := db.Builder[*fs.Session](as.DB()).Create(c, entity.New().
+		Set("id", sessionID).
+		Set("user_id", user.ID).
+		Set("device_info", deviceInfo).
+		Set("ip_address", c.IP()).
+		Set("last_activity_at", now).
+		Set("type", string(sessionType)).
+		Set("status", string(fs.SessionStatusActive)).
+		Set("expires_at", sessionExpiresAt),
+	)
+	if err != nil {
+		c.Logger().Errorf("failed to create session: %v", err)
+		return nil, errors.InternalServerError("failed to create session")
+	}
+
+	tokens, err := as.generateSessionTokens(c, user, session.ID, accessExpiresAt, refreshExpiresAt)
+	if err != nil {
+		// Clean up the session if token generation fails
+		as.deleteSession(c, session.ID)
+		return nil, err
+	}
+
+	return tokens, nil
+}
+
+func (as *AuthService) generateSessionTokens(
+	c fs.Context,
+	user *fs.User,
+	sessionID uuid.UUID,
+	accessExpiresAt, refreshExpiresAt time.Time,
+) (*fs.JWTTokens, error) {
 	accessToken, _, err := jwt.GenerateAccessToken(
-		userClaims,
+		jwt.UserToJwtClaims(user),
 		as.AppKey(),
 		accessExpiresAt,
-		customClaimsFunc,
+		jwt.WrapCustomClaimsFunc(c, as.JwtCustomClaimsFunc),
+		sessionID,
 	)
 	if err != nil {
 		return nil, err
@@ -63,40 +122,8 @@ func (as *AuthService) GenerateJWTTokens(c fs.Context, user *fs.User) (*fs.JWTTo
 		}, nil
 	}
 
-	// Create session in database first to get the session ID
-	refreshExpiration := as.GetRefreshTokenExpiration()
-	refreshExpiresAt := now.Add(refreshExpiration)
-
-	// Get device info from User-Agent header, fallback to query param
-	deviceInfo := c.Header("User-Agent")
-	if deviceInfo == "" {
-		deviceInfo = c.Arg("device_info")
-	}
-
-	sessionID, err := uuid.NewV7()
+	refreshToken, err := jwt.GenerateRefreshToken(user.ID, sessionID, as.AppKey(), refreshExpiresAt)
 	if err != nil {
-		c.Logger().Errorf("failed to generate session ID: %v", err)
-		return nil, errors.InternalServerError("failed to create session")
-	}
-	session, err := db.Builder[*fs.Session](as.DB()).Create(c, entity.New().
-		Set("id", sessionID).
-		Set("user_id", user.ID).
-		Set("device_info", deviceInfo).
-		Set("ip_address", c.IP()).
-		Set("last_activity_at", now).
-		Set("status", string(fs.SessionStatusActive)).
-		Set("expires_at", refreshExpiresAt),
-	)
-	if err != nil {
-		c.Logger().Errorf("failed to create session: %v", err)
-		return nil, errors.InternalServerError("failed to create session")
-	}
-
-	// Generate refresh token with session ID
-	refreshToken, err := jwt.GenerateRefreshToken(user.ID, session.ID, as.AppKey(), refreshExpiresAt)
-	if err != nil {
-		// Clean up the session if token generation fails
-		_, _ = db.Builder[*fs.Session](as.DB()).Where(db.EQ("id", session.ID)).Delete(c)
 		return nil, err
 	}
 
@@ -106,6 +133,17 @@ func (as *AuthService) GenerateJWTTokens(c fs.Context, user *fs.User) (*fs.JWTTo
 		RefreshToken:          refreshToken,
 		RefreshTokenExpiresAt: &refreshExpiresAt,
 	}, nil
+}
+
+// deleteSession deletes a session, which revokes its tokens.
+func (as *AuthService) deleteSession(c fs.Context, sessionID uuid.UUID, predicates ...*db.Predicate) {
+	if _, err := db.Builder[*fs.Session](as.DB()).
+		Where(db.EQ("id", sessionID)).
+		Where(predicates...).
+		Delete(c); err != nil {
+		c.Logger().Errorf("failed to delete session: %v", err)
+	}
+	as.tokenChecks.remove(sessionID)
 }
 
 // RefreshToken handles the token refresh endpoint
@@ -174,20 +212,28 @@ func (as *AuthService) RefreshToken(c fs.Context, req *RefreshTokenRequest) (*fs
 	}
 
 	// Delete the old session (token rotation for security)
-	if _, err = db.Builder[*fs.Session](as.DB()).
-		Where(db.EQ("id", storedSession.ID)).
-		Delete(c); err != nil {
-		c.Logger().Errorf("failed to delete old session: %v", err)
-	}
+	previousTokens := as.tokenChecks.ofSession(storedSession.ID)
+	as.deleteSession(c, storedSession.ID)
 
 	// Generate new token pair
-	return as.GenerateJWTTokens(c, user)
+	tokens, err := as.GenerateJWTTokens(c, user)
+	if err != nil {
+		return nil, err
+	}
+
+	// Requests that are already on their way still use the old access token.
+	as.tokenChecks.restore(previousTokens, as.tokenCheckTTL())
+
+	return tokens, nil
 }
 
-// Logout invalidates the refresh token
+// Logout ends the session of the access token and of the refresh token
 func (as *AuthService) Logout(c fs.Context, req *RefreshTokenRequest) (bool, error) {
-	// If no refresh token provided, just return success
-	// (client-side logout is still valid)
+	if sessionID, ok := c.Local(localSessionID).(uuid.UUID); ok {
+		as.deleteSession(c, sessionID)
+	}
+
+	// The refresh token is optional: it usually belongs to the same session
 	if req == nil || req.RefreshToken == "" {
 		return true, nil
 	}
@@ -199,12 +245,7 @@ func (as *AuthService) Logout(c fs.Context, req *RefreshTokenRequest) (bool, err
 	}
 
 	// Delete the session from database using session ID
-	if _, err = db.Builder[*fs.Session](as.DB()).
-		Where(db.EQ("id", claims.SessionID)).
-		Where(db.EQ("user_id", claims.UserID)).
-		Delete(c); err != nil {
-		c.Logger().Errorf("failed to delete session: %v", err)
-	}
+	as.deleteSession(c, claims.SessionID, db.EQ("user_id", claims.UserID))
 
 	return true, nil
 }
@@ -223,6 +264,16 @@ func (as *AuthService) LogoutAll(c fs.Context, _ any) (bool, error) {
 		c.Logger().Errorf("failed to delete all sessions: %v", err)
 		return false, errors.InternalServerError("failed to logout from all sessions")
 	}
+
+	// Tokens without a session are revoked by their time of issue, which has a
+	// precision of one second.
+	if _, err := db.Builder[*fs.User](as.DB()).
+		Where(db.EQ("id", user.ID)).
+		Update(c, entity.New().Set("tokens_valid_after", time.Now().Truncate(time.Second))); err != nil {
+		c.Logger().Errorf("failed to revoke access tokens: %v", err)
+		return false, errors.InternalServerError("failed to logout from all sessions")
+	}
+	as.tokenChecks.remove(user.ID)
 
 	return true, nil
 }

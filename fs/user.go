@@ -31,6 +31,9 @@ type User struct {
 	Roles   []*Role     `json:"roles,omitempty" fs.relation:"{'type':'m2m','schema':'role','field':'users','owner':false}"`
 	Files   []*File     `json:"files,omitempty" fs.relation:"{'type':'o2m','schema':'file','field':'owner','owner':true}"`
 
+	// TokensValidAfter revokes the access tokens that were issued before this time.
+	TokensValidAfter *time.Time `json:"tokens_valid_after,omitempty" fs:"optional"`
+
 	CreatedAt *time.Time `json:"created_at,omitempty"`
 	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 	DeletedAt *time.Time `json:"deleted_at,omitempty"`

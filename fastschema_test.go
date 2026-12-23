@@ -612,10 +612,11 @@ func TestFastschemaResources(t *testing.T) {
 	// PostDBQuery has the file-list default + the one added in this test.
 	assert.Len(t, hooks.DBHooks.PostDBQuery, 2)
 	// Create/Update/Delete each have the realtime default, the audit-trail
-	// capture hook, and the one added in this test.
+	// capture hook, and the one added in this test. Update/Delete also have the
+	// hook that makes changes of users and sessions effective for their tokens.
 	assert.Len(t, hooks.DBHooks.PostDBCreate, 3)
-	assert.Len(t, hooks.DBHooks.PostDBUpdate, 3)
-	assert.Len(t, hooks.DBHooks.PostDBDelete, 3)
+	assert.Len(t, hooks.DBHooks.PostDBUpdate, 4)
+	assert.Len(t, hooks.DBHooks.PostDBDelete, 4)
 
 	a.AddResource(fs.NewResource("test", func(c fs.Context, _ any) (any, error) {
 		return "test", nil

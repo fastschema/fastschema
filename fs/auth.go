@@ -148,6 +148,7 @@ type AuthConfig struct {
 	AccessTokenLifetime  int                 `json:"access_token_lifetime"`  // default: 15 minutes if refresh token is enabled, 7 days if refresh token is disabled
 	RefreshTokenLifetime int                 `json:"refresh_token_lifetime"` // default: 604800 = 7 days)
 	EnableRefreshToken   bool                `json:"enable_refresh_token"`   // default: false
+	TokenCheckCache      int                 `json:"token_check_cache"`      // seconds that a check of an access token against the database is reused, default: 30, negative: check on every request
 	OTP                  *OTPConfig          `json:"otp"`                    // OTP configuration
 	Registration         *RegistrationPolicy `json:"registration"`           // opt-in signup policy
 	CLILogin             *CLILoginConfig     `json:"cli_login"`              // opt-in CLI / native-app login
@@ -177,6 +178,7 @@ func (ac *AuthConfig) Clone() *AuthConfig {
 		AccessTokenLifetime:  ac.AccessTokenLifetime,
 		RefreshTokenLifetime: ac.RefreshTokenLifetime,
 		EnableRefreshToken:   ac.EnableRefreshToken,
+		TokenCheckCache:      ac.TokenCheckCache,
 		OTP:                  ac.OTP.Clone(),
 		Registration:         ac.Registration.Clone(),
 		CLILogin:             ac.CLILogin.Clone(),
