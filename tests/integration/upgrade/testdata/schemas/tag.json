@@ -1,0 +1,3 @@
+{"name":"tag","namespace":"tags","label_field":"name","fields":[
+			{"type":"uint64","name":"id","label":"ID","db":{"key":"PRI","increment":true}},
+			{"type":"string","name":"name","label":"N"},{"type":"relation","name":"posts","label":"R","optional":true,"relation":{"schema":"post","field":"tags","type":"m2m","owner":true}}]}

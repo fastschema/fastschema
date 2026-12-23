@@ -1,0 +1,9 @@
+{"name":"post","namespace":"posts","label_field":"title","fields":[
+			{"type":"string","name":"title","label":"T","unique":true,"sortable":true},
+			{"type":"text","name":"body","label":"B","optional":true},
+			{"type":"json","name":"meta","label":"M","optional":true},
+			{"type":"time","name":"at","label":"A","optional":true},
+			{"type":"float64","name":"score","label":"A","optional":true},
+			{"type":"enum","name":"status","label":"S","optional":true,"enums":[{"value":"draft","label":"d"},{"value":"live","label":"l"}]},
+			{"type":"file","name":"cover","label":"C","optional":true},
+			{"type":"file","name":"gallery","label":"G","multiple":true,"optional":true},{"type":"relation","name":"tags","label":"R","optional":true,"relation":{"schema":"tag","field":"posts","type":"m2m","owner":false}},{"type":"relation","name":"parent","label":"R","optional":true,"relation":{"schema":"post","field":"children","type":"o2m","owner":false}},{"type":"relation","name":"children","label":"R","optional":true,"relation":{"schema":"post","field":"parent","type":"o2m","owner":true}}]}
