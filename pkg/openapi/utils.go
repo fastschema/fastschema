@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/fastschema/fastschema/fs"
@@ -15,12 +16,8 @@ import (
 // CreateParameters creates openapi parameters from app args.
 func CreateParameters(args fs.Args, params []string) ([]*ogen.Parameter, error) {
 	parameters := make([]*ogen.Parameter, 0, len(args))
-	for argName, arg := range args {
-		example, err := json.Marshal(arg.Example)
-		if err != nil {
-			return nil, err
-		}
-
+	for _, argName := range slices.Sorted(maps.Keys(args)) {
+		arg := args[argName]
 		parameter := &ogen.Parameter{
 			Name:        argName,
 			In:          "query",
@@ -30,12 +27,20 @@ func CreateParameters(args fs.Args, params []string) ([]*ogen.Parameter, error) 
 				Type:   arg.Type.Common(),
 				Format: arg.Type.String(),
 			},
-			Examples: map[string]*ogen.Example{
+		}
+
+		if arg.Example != nil {
+			example, err := json.Marshal(arg.Example)
+			if err != nil {
+				return nil, err
+			}
+
+			parameter.Examples = map[string]*ogen.Example{
 				argName: {
 					Summary: argName + " example",
 					Value:   example,
 				},
-			},
+			}
 		}
 
 		if utils.Contains(params, argName) {

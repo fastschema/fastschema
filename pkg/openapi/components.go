@@ -10,9 +10,9 @@ import (
 const SchemaIDOnlyName = "Schema.IDOnly"
 const SchemaCreate = "Create"
 
-// IDOnlySchema accepts both UUID strings and integer IDs
+// IDOnlySchema accepts integer IDs and string IDs, e.g. UUIDs.
 var IDOnlySchema = ogen.NewSchema().AddRequiredProperties(
-	ogen.String().SetFormat("uuid").ToProperty("id"),
+	ogen.NewSchema().SetAnyOf([]*ogen.Schema{ogen.Int64(), ogen.String()}).ToProperty("id"),
 )
 
 var UintMinValue int64 = 0
@@ -57,10 +57,9 @@ var unAuthorizedSchema = &ogen.Schema{
 		{
 			Name: "code",
 			Schema: &ogen.Schema{
-				Type:    "integer",
-				Format:  "int32",
-				Default: []byte("401"),
-				// Example: []byte("401"),
+				Type:    "string",
+				Default: []byte(`"401"`),
+				// Example: []byte(`"401"`),
 			},
 		},
 		{
@@ -81,7 +80,7 @@ var unAuthorizedResponse = &ogen.Response{
 			Examples: map[string]*ogen.Example{
 				"example": {
 					Summary: "Unauthorized example",
-					Value:   []byte(`{"error": {"code": 401, "message": "Unauthorized"}}`),
+					Value:   []byte(`{"error": {"code": "401", "message": "Unauthorized"}}`),
 				},
 			},
 		},

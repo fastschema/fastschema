@@ -36,7 +36,7 @@ func (cs *ContentService) CreateResource(api *fs.Resource) {
 		})).
 		Add(fs.NewResource("detail", cs.Detail, &fs.Meta{
 			Get:  "/:id",
-			Args: fs.Args{"id": fs.CreateArg(fs.TypeUint64, "The content ID")},
+			Args: fs.Args{"id": fs.CreateArg(fs.TypeString, "The content ID")},
 		})).
 		Add(fs.NewResource("create", cs.Create, &fs.Meta{Post: "/"})).
 		Add(fs.NewResource("bulk-update", cs.BulkUpdate, &fs.Meta{
@@ -44,14 +44,14 @@ func (cs *ContentService) CreateResource(api *fs.Resource) {
 		})).
 		Add(fs.NewResource("update", cs.Update, &fs.Meta{
 			Put:  "/:id",
-			Args: fs.Args{"id": fs.CreateArg(fs.TypeUint64, "The content ID")},
+			Args: fs.Args{"id": fs.CreateArg(fs.TypeString, "The content ID")},
 		})).
 		Add(fs.NewResource("bulk-delete", cs.BulkDelete, &fs.Meta{
 			Delete: "/delete",
 		})).
 		Add(fs.NewResource("delete", cs.Delete, &fs.Meta{
 			Delete: "/:id",
-			Args:   fs.Args{"id": fs.CreateArg(fs.TypeUint64, "The content ID")},
+			Args:   fs.Args{"id": fs.CreateArg(fs.TypeString, "The content ID")},
 		}))
 }
 

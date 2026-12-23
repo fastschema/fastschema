@@ -146,18 +146,25 @@ func (oas *OpenAPISpec) CreateResourcesForSchemas() {
 	}
 
 	contentGroup := api.Group("content")
-	contentIDArg := fs.Arg{
-		Required:    true,
-		Type:        fs.TypeUint64,
-		Description: "The content ID",
-	}
 	contentFilterArg := fs.Arg{
 		Type:        fs.TypeJSON,
 		Description: "Filter the results by a field",
 		Example:     `{"name":{"$like":"%test%"}}`,
 	}
 
+	selectArg := fs.Arg{
+		Type:        fs.TypeString,
+		Description: "Select the fields to return",
+		Example:     "id,name",
+	}
+	selectOptionsArg := fs.Arg{
+		Type:        fs.TypeJSON,
+		Description: "Select, filter, sort and limit the records of the selected relations",
+	}
+
 	listArgs := fs.Args{
+		"select":         selectArg,
+		"select_options": selectOptionsArg,
 		"sort": {
 			Type:        fs.TypeString,
 			Description: "Sort the results by a field",
@@ -179,6 +186,7 @@ func (oas *OpenAPISpec) CreateResourcesForSchemas() {
 			continue
 		}
 
+		contentIDArg := contentIDArg(s)
 		schemaGroup := contentGroup.Group(s.Name)
 		contentCreateSchema := ContentCreateSchema(s)
 		contentDetailSchema := ContentDetailSchema(s)
@@ -192,12 +200,9 @@ func (oas *OpenAPISpec) CreateResourcesForSchemas() {
 			Get:        "/:id",
 			Signatures: []any{nil, contentDetailSchema},
 			Args: fs.Args{
-				"id": contentIDArg,
-				"select": {
-					Type:        fs.TypeString,
-					Description: "Select the fields to return",
-					Example:     "id,name",
-				},
+				"id":             contentIDArg,
+				"select":         selectArg,
+				"select_options": selectOptionsArg,
 			},
 		})
 		schemaGroup.AddResource("create", nil, &fs.Meta{
@@ -225,6 +230,23 @@ func (oas *OpenAPISpec) CreateResourcesForSchemas() {
 			Signatures: []any{nil, 0},
 		})
 	}
+}
+
+// contentIDArg returns the argument for the ID of a record, which has the type of
+// the primary key.
+func contentIDArg(s *schema.Schema) fs.Arg {
+	arg := fs.Arg{Required: true, Type: fs.TypeString, Description: "The content ID"}
+	if field := s.PrimaryField(); field != nil {
+		switch {
+		case field.Type == schema.TypeUUID:
+			arg.Type = fs.TypeUUID
+		case field.Type.IsInteger():
+			// Both kinds of types have the same names.
+			_ = arg.Type.UnmarshalJSON([]byte(`"` + field.Type.String() + `"`))
+		}
+	}
+
+	return arg
 }
 
 // CreatePathItem creates a PathItem object for the given ResourceInfo.

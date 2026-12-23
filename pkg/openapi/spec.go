@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/fastschema/fastschema/pkg/utils"
+	"github.com/google/uuid"
 	"github.com/ogen-go/ogen"
 )
 
@@ -49,6 +50,11 @@ func (oas *OpenAPISpec) TypeToOgenSchema(t any, configs ...*TypeToOgenConfig) (s
 	// Create schema for time.Time type
 	if dtType.String() == "time.Time" {
 		return ogen.DateTime()
+	}
+
+	// UUIDs are arrays of bytes, but JSON contains them as strings
+	if dtType == reflect.TypeFor[uuid.UUID]() || dtType == reflect.TypeFor[[16]byte]() {
+		return ogen.UUID()
 	}
 
 	// Create schema for ogen.Bytes type
