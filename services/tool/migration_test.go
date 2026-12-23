@@ -21,6 +21,20 @@ func TestGenerateVersion(t *testing.T) {
 	assert.NoError(t, err, "Version should be a valid timestamp")
 }
 
+func TestGenerateVersionIsUnique(t *testing.T) {
+	first, second := toolservice.GenerateVersion(), toolservice.GenerateVersion()
+	assert.Less(t, first, second, "also within one second")
+}
+
+func TestLoadMigrationFiles_SameVersion(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"one", "two"} {
+		require.NoError(t, toolservice.WriteMigrationFiles(dir, &fs.MigrationFile{Version: "20251212093000", Name: name}))
+	}
+	_, err := toolservice.LoadMigrationFiles(dir)
+	assert.ErrorContains(t, err, "20251212093000")
+}
+
 func TestParseMigrationFilename(t *testing.T) {
 	tests := []struct {
 		name          string

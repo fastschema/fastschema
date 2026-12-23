@@ -294,10 +294,10 @@ func MigrationStatus(c context.Context, client db.Client) (applied, pending []*f
 	return applied, pending, nil
 }
 
-// GenerateVersion creates a timestamp-based version string. It is in UTC like the
-// versions of generated files.
+// GenerateVersion creates a timestamp-based version string. It is in UTC and
+// differs from the versions of the files that the process has generated.
 func GenerateVersion() string {
-	return time.Now().UTC().Format("20060102150405")
+	return entdbadapter.NextMigrationVersion("")
 }
 
 // ParseMigrationFilename extracts version and name from filename
@@ -331,6 +331,10 @@ func LoadMigrationFiles(dir string) ([]*fs.MigrationFile, error) {
 		if err != nil {
 			fmt.Printf("Skipping invalid migration file: %s\n", upFile)
 			continue
+		}
+
+		if other, ok := migrations[version]; ok {
+			return nil, fmt.Errorf("the migrations %s and %s have the same version %s", other.Name, name, version)
 		}
 
 		downFile := strings.TrimSuffix(upFile, ".up.sql") + ".down.sql"

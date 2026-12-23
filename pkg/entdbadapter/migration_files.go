@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"sync"
 	"time"
 
 	atlasMigrate "ariga.io/atlas/sql/migrate"
@@ -24,11 +25,27 @@ const migrationVersionLayout = "20060102150405"
 
 var migrationFileVersion = regexp.MustCompile(`^(\d{14})_`)
 
-// NextMigrationVersion returns the current time, or a later one if the directory
-// has a file that is not older.
+var (
+	lastMigrationVersion   time.Time
+	lastMigrationVersionMu sync.Mutex
+)
+
+// NextMigrationVersion returns the current time, or a later one if the process
+// has used it or the directory has a file that is not older. The directory is
+// optional.
 func NextMigrationVersion(dir string) string {
+	lastMigrationVersionMu.Lock()
+	defer lastMigrationVersionMu.Unlock()
+
 	version := time.Now().UTC().Truncate(time.Second)
-	files, _ := filepath.Glob(filepath.Join(dir, "*.sql")) // The pattern is valid.
+	if !version.After(lastMigrationVersion) {
+		version = lastMigrationVersion.Add(time.Second)
+	}
+
+	var files []string
+	if dir != "" {
+		files, _ = filepath.Glob(filepath.Join(dir, "*.sql")) // The pattern is valid.
+	}
 	for _, file := range files {
 		matches := migrationFileVersion.FindStringSubmatch(filepath.Base(file))
 		if matches == nil {
@@ -39,6 +56,7 @@ func NextMigrationVersion(dir string) string {
 		}
 	}
 
+	lastMigrationVersion = version
 	return version.Format(migrationVersionLayout)
 }
 
