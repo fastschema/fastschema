@@ -105,6 +105,13 @@ func CreateInfoObject() ogen.Info {
 	}
 }
 
+// bearerAuth is the name of the security scheme of the access tokens.
+const bearerAuth = "bearerAuth"
+
+// CreateParamsObject returns a parameter for the Authorization header.
+//
+// Deprecated: OpenAPI ignores header parameters with this name. The document has a
+// security scheme instead.
 func CreateParamsObject() map[string]*ogen.Parameter {
 	return map[string]*ogen.Parameter{
 		// Auth bearer header parameter

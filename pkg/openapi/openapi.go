@@ -83,7 +83,13 @@ func NewSpec(config *OpenAPISpecConfig) (*OpenAPISpec, error) {
 				Schemas: map[string]*ogen.Schema{
 					SchemaIDOnlyName: IDOnlySchema,
 				},
-				Parameters: CreateParamsObject(),
+				SecuritySchemes: map[string]*ogen.SecurityScheme{
+					bearerAuth: {
+						Type:        "http",
+						Scheme:      "bearer",
+						Description: "The access token of a login",
+					},
+				},
 				Responses: ogen.Responses{
 					"401": unAuthorizedResponse,
 				},
@@ -323,10 +329,7 @@ func (oas *OpenAPISpec) CreatePathItem(r *ResourceInfo) (map[string]*ogen.PathIt
 
 	if !r.Public {
 		operation.Responses["401"] = &ogen.Response{Ref: "#/components/responses/401"}
-		operation.Parameters = append(
-			operation.Parameters,
-			&ogen.Parameter{Ref: "#/components/parameters/authBearerHeader"},
-		)
+		operation.Security = ogen.SecurityRequirements{{bearerAuth: []string{}}}
 	}
 
 	parameters, err := CreateParameters(r.Args, pathParams)

@@ -135,3 +135,30 @@ func BenchmarkNewSpec(b *testing.B) {
 		}
 	}
 }
+
+// Tools ignore parameters for the Authorization header, so they need a security
+// scheme to send the token.
+func TestDocumentSecurity(t *testing.T) {
+	config := newDocument(t)
+	config.Resources.Add(fs.Get("open", func(fs.Context, any) (any, error) { return nil, nil }, &fs.Meta{Public: true}))
+	spec := utils.Must(ogen.Parse(utils.Must(openapi.NewSpec(config)).Spec()))
+
+	require.Len(t, spec.Components.SecuritySchemes, 1)
+	for name, scheme := range spec.Components.SecuritySchemes {
+		assert.Equal(t, "http", scheme.Type)
+		assert.Equal(t, "bearer", scheme.Scheme)
+		operation := spec.Paths["/api/content/post/{id}"].Get
+		assert.Equal(t, ogen.SecurityRequirements{{name: []string{}}}, operation.Security)
+	}
+	assert.Empty(t, spec.Paths["/open"].Get.Security)
+	for path, item := range spec.Paths {
+		for _, operation := range []*ogen.Operation{item.Get, item.Post, item.Put, item.Delete} {
+			if operation == nil {
+				continue
+			}
+			for _, parameter := range operation.Parameters {
+				assert.Empty(t, parameter.Ref, path)
+			}
+		}
+	}
+}
