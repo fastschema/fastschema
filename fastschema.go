@@ -359,9 +359,10 @@ func (a *App) Reload(ctx context.Context, dbChanges *db.Changes) (err error) {
 	a.config.DB, a.schemaBuilder = newDB, newSchemaBuilder
 	a.clientMu.Unlock()
 
-	if _, err := a.CreateOpenAPISpec(true); err != nil {
-		return err
-	}
+	// The next request for the spec generates it.
+	a.openAPIMu.Lock()
+	a.openAPISpec = nil
+	a.openAPIMu.Unlock()
 
 	return nil
 }
@@ -455,7 +456,8 @@ func (a *App) applyPermissionOverrides(roles []*fs.Role) {
 	}
 }
 
-// CreateOpenAPISpec generates the openapi spec for the app.
+// CreateOpenAPISpec returns the openapi spec for the app. It is generated if the
+// schemas changed since the last call, or if the override is true.
 func (a *App) CreateOpenAPISpec(overrides ...bool) ([]byte, error) {
 	a.openAPIMu.Lock()
 	defer a.openAPIMu.Unlock()
