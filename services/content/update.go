@@ -38,6 +38,10 @@ func (cs *ContentService) Update(c fs.Context, _ any) (*entity.Entity, error) {
 		return nil, errors.BadRequest(err.Error())
 	}
 
+	if err := cs.checkRoleAssignment(c, model.Schema(), entity); err != nil {
+		return nil, err
+	}
+
 	entity.SetIDField(pkName)
 	if _, err := model.Mutation().Where(db.EQ(pkName, idValue)).Update(c, entity); err != nil {
 		if isValidationError(err) {
@@ -74,6 +78,10 @@ func (cs *ContentService) BulkUpdate(c fs.Context, _ any) (int, error) {
 	}
 	if entity.Empty() {
 		return 0, nil
+	}
+
+	if err := cs.checkRoleAssignment(c, model.Schema(), entity); err != nil {
+		return 0, err
 	}
 
 	updatedCount, err := model.Mutation().Where(predicates...).Update(c, entity)

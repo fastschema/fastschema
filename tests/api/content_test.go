@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/fs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"net/url"
 )
 
 func TestContentList(t *testing.T) {
@@ -457,5 +460,85 @@ func TestContentEdgeCases(t *testing.T) {
 
 		paginated := app.ParsePaginated(apiResp)
 		assert.Empty(t, paginated.Items)
+	})
+}
+
+// Being allowed to edit users or roles through the content API must not be
+// enough to change who holds a role.
+func TestContentRoleAssignment(t *testing.T) {
+	app := CreateTestApp(t)
+	app.authService.Roles = func() []*fs.Role {
+		return []*fs.Role{
+			{ID: app.adminRoleID, Name: fs.RoleAdmin.Name, Root: true},
+			{ID: app.userRoleID, Name: fs.RoleUser.Name, Permissions: []*fs.Permission{
+				{Resource: "api.content.*", Value: "allow"},
+			}},
+		}
+	}
+	userURL := fmt.Sprintf("/api/content/user/%v", app.normalUser.ID)
+	bulkURL := "/api/content/user/update?filter=" + url.QueryEscape(`{"username":"user"}`)
+	adminRoleURL := fmt.Sprintf("/api/content/role/%v", app.adminRoleID)
+	adminRole := map[string]any{"id": app.adminRoleID}
+	self := map[string]any{"id": app.normalUser.ID}
+	add := map[string]any{"$add": []any{adminRole}}
+	newUser := func(roles any) map[string]any {
+		return map[string]any{"username": "created", "password": "secret", "provider": "local", "roles": roles}
+	}
+	rolesOf := func(username string) []string {
+		users, err := db.Builder[*fs.User](app.db).Where(db.EQ("username", username)).Select("roles").Get(t.Context())
+		assert.NoError(t, err)
+		names := []string{}
+		for _, user := range users {
+			for _, role := range user.Roles {
+				names = append(names, role.Name)
+			}
+		}
+		return names
+	}
+
+	forbidden := []struct {
+		name, method, url string
+		body              map[string]any
+	}{
+		{"set", "PUT", userURL, map[string]any{"roles": []any{adminRole}}},
+		{"nested add", "PUT", userURL, map[string]any{"roles": add}},
+		{"$set block", "PUT", userURL, map[string]any{"$set": map[string]any{"roles": []any{adminRole}}}},
+		{"$add block", "PUT", userURL, map[string]any{"$add": map[string]any{"roles": []any{adminRole}}}},
+		{"$clear block", "PUT", userURL, map[string]any{"$clear": map[string]any{"roles": true}}},
+		{"bulk", "PUT", bulkURL, map[string]any{"$add": map[string]any{"roles": []any{adminRole}}}},
+		{"create user", "POST", "/api/content/user", newUser([]any{adminRole})},
+		{"from the role", "PUT", adminRoleURL, map[string]any{"$add": map[string]any{"users": []any{self}}}},
+		{"bulk from the role", "PUT", "/api/content/role/update", map[string]any{"users": map[string]any{"$add": []any{self}}}},
+		{"create role", "POST", "/api/content/role", map[string]any{"name": "own", "root": true, "users": []any{self}}},
+		{"junction table", "POST", "/api/content/roles_users", map[string]any{"roles": app.adminRoleID, "users": app.normalUser.ID}},
+	}
+	for _, tt := range forbidden {
+		t.Run(tt.name, func(t *testing.T) {
+			send := app.Put
+			if tt.method == "POST" {
+				send = app.Post
+			}
+			resp, _ := send(tt.url, tt.body, app.normalToken)
+			assert.Equal(t, 403, resp.Code)
+			assert.Equal(t, []string{fs.RoleUser.Name}, rolesOf("user"))
+			assert.Empty(t, rolesOf("created"))
+		})
+	}
+
+	t.Run("other fields stay editable", func(t *testing.T) {
+		resp, _ := app.Put(userURL, map[string]any{"first_name": "First", "roles": nil}, app.normalToken)
+		app.AssertStatus(resp, 200)
+		assert.Equal(t, []string{fs.RoleUser.Name}, rolesOf("user"))
+	})
+
+	t.Run("create user without roles", func(t *testing.T) {
+		resp, _ := app.Post("/api/content/user", newUser([]any{}), app.normalToken)
+		app.AssertStatus(resp, 200)
+	})
+
+	t.Run("root user", func(t *testing.T) {
+		resp, _ := app.Put(userURL, map[string]any{"roles": add}, app.adminToken)
+		app.AssertStatus(resp, 200)
+		assert.ElementsMatch(t, []string{fs.RoleUser.Name, fs.RoleAdmin.Name}, rolesOf("user"))
 	})
 }
