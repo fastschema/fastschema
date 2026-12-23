@@ -3,6 +3,7 @@ package contentservice
 import (
 	"strings"
 
+	"entgo.io/ent/dialect/sql/sqlgraph"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
@@ -15,6 +16,9 @@ import (
 func isValidationError(err error) bool {
 	if err == nil {
 		return false
+	}
+	if sqlgraph.IsConstraintError(err) {
+		return true
 	}
 	msg := err.Error()
 	// Invalid column/field errors are client input errors
@@ -39,6 +43,10 @@ func (cs *ContentService) Update(c fs.Context, _ any) (*entity.Entity, error) {
 		return nil, errors.BadRequest(err.Error())
 	}
 
+	if entity == nil {
+		return nil, errors.BadRequest("The request has no body")
+	}
+
 	if err := cs.checkUpdate(c, model, entity, db.EQ(pkName, idValue)); err != nil {
 		return nil, err
 	}
@@ -48,11 +56,11 @@ func (cs *ContentService) Update(c fs.Context, _ any) (*entity.Entity, error) {
 		if isValidationError(err) {
 			return nil, errors.BadRequest(err.Error())
 		}
-		return nil, errors.InternalServerError(err.Error())
+		return nil, errors.InternalServerError().Wrap(err)
 	}
 
 	if err := entity.SetID(idValue); err != nil {
-		return nil, errors.InternalServerError(err.Error())
+		return nil, errors.InternalServerError().Wrap(err)
 	}
 
 	return entity.Delete("password"), nil
@@ -83,6 +91,9 @@ func (cs *ContentService) BulkUpdate(c fs.Context, _ any) (int, error) {
 	if err != nil {
 		return 0, errors.BadRequest(err.Error())
 	}
+	if entity == nil {
+		return 0, errors.BadRequest("The request has no body")
+	}
 	if entity.Empty() {
 		return 0, nil
 	}
@@ -96,7 +107,7 @@ func (cs *ContentService) BulkUpdate(c fs.Context, _ any) (int, error) {
 		if isValidationError(err) {
 			return 0, errors.BadRequest(err.Error())
 		}
-		return 0, errors.InternalServerError(err.Error())
+		return 0, errors.InternalServerError().Wrap(err)
 	}
 
 	return updatedCount, nil

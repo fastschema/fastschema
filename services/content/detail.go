@@ -8,7 +8,6 @@ import (
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/relationaccess"
-	"github.com/fastschema/fastschema/pkg/utils"
 )
 
 func (cs *ContentService) Detail(c fs.Context, _ any) (*entity.Entity, error) {
@@ -53,8 +52,7 @@ func (cs *ContentService) Detail(c fs.Context, _ any) (*entity.Entity, error) {
 
 	entity, err := query.First(c)
 	if err != nil {
-		e := utils.If(db.IsNotFound(err), errors.NotFound, errors.InternalServerError)
-		return nil, e(err.Error())
+		return nil, queryError(err)
 	}
 
 	if schemaName == "user" {

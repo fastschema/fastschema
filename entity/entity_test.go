@@ -926,3 +926,14 @@ func TestGetStringNonStringValue(t *testing.T) {
 	result = entity.GetString("count", "default")
 	assert.Equal(t, "default", result)
 }
+
+func TestUnmarshalMalformedJSON(t *testing.T) {
+	for _, data := range []string{
+		`{"a": {"b": }}`, `{"a": {"b": {"c": 1x}}}`, `{"a": [{"b": }]}`, `{"a": [1, 2x]}`, `{"a": "\x"}`,
+	} {
+		assert.NotPanics(t, func() {
+			_, err := NewEntityFromJSON(data)
+			assert.Error(t, err, data)
+		}, data)
+	}
+}

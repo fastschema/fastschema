@@ -57,11 +57,7 @@ func (cs *ContentService) Delete(c fs.Context, _ any) (any, error) {
 
 	record, err := query.Only(c)
 	if err != nil {
-		e := errors.NotFound
-		if !db.IsNotFound(err) {
-			e = errors.InternalServerError
-		}
-		return nil, e(err.Error())
+		return nil, queryError(err)
 	}
 
 	// Check if trying to delete a root user
@@ -130,7 +126,7 @@ func (cs *ContentService) BulkDelete(c fs.Context, _ any) (int, error) {
 		Where(db.In(primaryKeyName, ids)).
 		Delete(c)
 	if err != nil {
-		return 0, errors.InternalServerError(err.Error())
+		return 0, errors.InternalServerError().Wrap(err)
 	}
 
 	return recordDelete, nil

@@ -16,6 +16,35 @@ const exprKey = "$expr"
 // maxJSONDepth is the nesting limit of encoding/json.
 const maxJSONDepth = 10000
 
+// maxPayloadDepth is the nesting limit of the content of a schema. Every level is
+// parsed again with all levels in it, so the time grows with the depth.
+const maxPayloadDepth = 200
+
+var errPayloadTooDeep = errors.BadRequest("The request body has more than %d levels", maxPayloadDepth)
+
+// jsonDepthExceeds reports whether arrays and objects are nested deeper than the
+// limit. It does not check if the JSON is valid.
+func jsonDepthExceeds(body []byte, limit int) bool {
+	depth, inString := 0, false
+	for i := 0; i < len(body); i++ {
+		switch c := body[i]; {
+		case inString && c == '\\':
+			i++
+		case c == '"':
+			inString = !inString
+		case inString:
+		case c == '{' || c == '[':
+			if depth++; depth > limit {
+				return true
+			}
+		case c == '}' || c == ']':
+			depth--
+		}
+	}
+
+	return false
+}
+
 var errExprInBody = errors.BadRequest(exprKey + " is not allowed in the request body")
 
 // containsExpr reports whether a decoded value has an $expr key at any level.

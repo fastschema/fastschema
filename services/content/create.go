@@ -16,6 +16,9 @@ func (cs *ContentService) Create(c fs.Context, _ any) (any, error) {
 	if err != nil {
 		return nil, errors.BadRequest(err.Error())
 	}
+	if entity == nil {
+		return nil, errors.BadRequest("The request has no body")
+	}
 	if err := cs.checkWrite(c, model.Schema(), entity); err != nil {
 		return nil, err
 	}

@@ -22,6 +22,11 @@ type Pagination struct {
 
 // NewPagination creates a new pagination struct.
 func NewPagination(total, perPage, currentPage uint, items []*entity.Entity) *Pagination {
+	// Without a limit, there is one page with all items.
+	if perPage == 0 {
+		return &Pagination{Total: total, CurrentPage: currentPage, LastPage: min(total, 1), Items: items}
+	}
+
 	return &Pagination{
 		Total:       total,
 		PerPage:     perPage,
@@ -29,6 +34,21 @@ func NewPagination(total, perPage, currentPage uint, items []*entity.Entity) *Pa
 		LastPage:    uint(math.Ceil(float64(total) / float64(perPage))),
 		Items:       items,
 	}
+}
+
+// pageAndLimit returns the requested page, which starts with 1, and its size. The
+// limit 0 means that there is no limit.
+func pageAndLimit(c fs.Context) (page, limit uint, err error) {
+	pageArg, limitArg := max(c.ArgInt("page", 1), 1), c.ArgInt("limit", 10)
+	if limitArg < 0 {
+		return 0, 0, errors.BadRequest("limit must not be negative")
+	}
+
+	if limitArg > 0 && pageArg-1 > math.MaxInt64/limitArg {
+		return 0, 0, errors.BadRequest("page is too large")
+	}
+
+	return uint(pageArg), uint(limitArg), nil
 }
 
 func (cs *ContentService) List(c fs.Context, _ any) (*Pagination, error) {
@@ -65,16 +85,19 @@ func (cs *ContentService) List(c fs.Context, _ any) (*Pagination, error) {
 		return nil, err
 	}
 
+	page, limit, err := pageAndLimit(c)
+	if err != nil {
+		return nil, err
+	}
+
 	total, err := model.Query(predicates...).Count(c, &db.QueryOption{})
 	if err != nil {
 		return nil, errors.BadRequest(err.Error())
 	}
 
-	page := uint(c.ArgInt("page", 1))
-	limit := uint(c.ArgInt("limit", 10))
 	query := model.Query(predicates...).
 		Select(columns...).
-		Limit(uint(c.ArgInt("limit", 10))).
+		Limit(limit).
 		Offset((page - 1) * limit).
 		Order(c.Arg("sort", "-"+model.Schema().PrimaryKeyName()))
 
@@ -85,7 +108,7 @@ func (cs *ContentService) List(c fs.Context, _ any) (*Pagination, error) {
 
 	records, err := query.Get(c)
 	if err != nil {
-		return nil, errors.InternalServerError(err.Error())
+		return nil, errors.InternalServerError().Wrap(err)
 	}
 
 	return NewPagination(uint(total), limit, page, records), nil

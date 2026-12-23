@@ -125,6 +125,10 @@ func (c *Context) Payload() (*entity.Entity, error) {
 		return nil, nil
 	}
 
+	if jsonDepthExceeds(body, maxPayloadDepth) {
+		return nil, errPayloadTooDeep
+	}
+
 	payload := entity.New()
 	if err := payload.UnmarshalJSON(body); err != nil {
 		return nil, err

@@ -1,6 +1,8 @@
 package contentservice
 
 import (
+	"strings"
+
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
@@ -23,6 +25,19 @@ func (cs *ContentService) checkRead(c fs.Context, s *schema.Schema) error {
 	return nil
 }
 
+// maxRelationDepth is the number of names in the path of a selected field. Every
+// relation in it multiplies the records to load, also if it leads back to the
+// schema where it began.
+const maxRelationDepth = 10
+
+func checkRelationDepth(path string) error {
+	if strings.Count(path, ".") >= maxRelationDepth {
+		return errors.BadRequest("A selected field must not have more than %d levels", maxRelationDepth)
+	}
+
+	return nil
+}
+
 // checkRelations checks if the user may read the related records that a request
 // selects or uses in a filter.
 func checkRelations(
@@ -32,6 +47,28 @@ func checkRelations(
 	options db.RelationOptions,
 	predicates []*db.Predicate,
 ) error {
+	for _, column := range columns {
+		if err := checkRelationDepth(column); err != nil {
+			return err
+		}
+	}
+
+	for path, option := range options {
+		if err := checkRelationDepth(path); err != nil {
+			return err
+		}
+
+		if option == nil {
+			continue
+		}
+
+		for _, column := range option.Select {
+			if err := checkRelationDepth(path + "." + column); err != nil {
+				return err
+			}
+		}
+	}
+
 	if err := access.Fields(s, columns...); err != nil {
 		return err
 	}
@@ -84,7 +121,7 @@ func (cs *ContentService) checkUpdate(
 	predicates = append([]*db.Predicate{db.EQ("roles.root", true)}, predicates...)
 	rootUsers, err := model.Query(predicates...).Count(c, &db.QueryOption{})
 	if err != nil {
-		return errors.InternalServerError(err.Error())
+		return errors.InternalServerError().Wrap(err)
 	}
 
 	if rootUsers > 0 {

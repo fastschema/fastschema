@@ -55,6 +55,15 @@ func (cs *ContentService) CreateResource(api *fs.Resource) {
 		}))
 }
 
+// queryError returns the error for a query of one record.
+func queryError(err error) error {
+	if db.IsNotFound(err) {
+		return errors.NotFound(err.Error())
+	}
+
+	return errors.InternalServerError().Wrap(err)
+}
+
 func parseIDArg(s *schema.Schema, rawID string) (any, error) {
 	if rawID == "" {
 		return nil, errors.BadRequest("missing id")

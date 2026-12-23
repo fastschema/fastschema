@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	"github.com/buger/jsonparser"
-	"github.com/fastschema/fastschema/pkg/utils"
 )
 
 // MarshalJSON implements the json.Marshaler interface.
@@ -18,7 +17,12 @@ func (e *Entity) UnmarshalJSON(data []byte) (err error) {
 		data,
 		func(keyData []byte, valueData []byte, dataType jsonparser.ValueType, offset int) error {
 			if dataType == jsonparser.Object {
-				e.Set(string(keyData), utils.Must(NewEntityFromJSON(string(valueData))))
+				value, err := NewEntityFromJSON(string(valueData))
+				if err != nil {
+					return err
+				}
+
+				e.Set(string(keyData), value)
 				return nil
 			}
 
@@ -26,6 +30,7 @@ func (e *Entity) UnmarshalJSON(data []byte) (err error) {
 			if dataType == jsonparser.Array {
 				entityValues := []*Entity{}
 				nonEntityValues := []any{}
+				var itemErr error
 
 				// Process array data
 				if _, err := jsonparser.ArrayEach(valueData, func(
@@ -34,15 +39,28 @@ func (e *Entity) UnmarshalJSON(data []byte) (err error) {
 					itemOffset int,
 					err error,
 				) {
-					if itemDataType == jsonparser.Object {
-						entityValues = append(entityValues, utils.Must(NewEntityFromJSON(string(itemValue))))
+					if itemErr != nil {
 						return
 					}
 
-					iArrayItemValue := utils.Must(UnmarshalJSONValue(data, itemValue, itemDataType, itemOffset))
-					nonEntityValues = append(nonEntityValues, iArrayItemValue)
+					if itemDataType == jsonparser.Object {
+						var value *Entity
+						if value, itemErr = NewEntityFromJSON(string(itemValue)); itemErr == nil {
+							entityValues = append(entityValues, value)
+						}
+						return
+					}
+
+					var value any
+					if value, itemErr = UnmarshalJSONValue(data, itemValue, itemDataType, itemOffset); itemErr == nil {
+						nonEntityValues = append(nonEntityValues, value)
+					}
 				}); err != nil {
 					return err
+				}
+
+				if itemErr != nil {
+					return itemErr
 				}
 
 				/** Process array data **/
@@ -72,7 +90,12 @@ func (e *Entity) UnmarshalJSON(data []byte) (err error) {
 				return nil
 			}
 
-			e.Set(string(keyData), utils.Must(UnmarshalJSONValue(data, valueData, dataType, offset)))
+			value, err := UnmarshalJSONValue(data, valueData, dataType, offset)
+			if err != nil {
+				return err
+			}
+
+			e.Set(string(keyData), value)
 
 			return nil
 		},
