@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -59,7 +60,7 @@ func TestFastSchemaCustomDirAbsolute(t *testing.T) {
 	clearEnvs(t)
 	config := &fs.Config{
 		HideResourcesInfo: true,
-		Dir:               t.TempDir(),
+		Dir:               openDir(t),
 	}
 	app, err := fastschema.New(config)
 	assert.NoError(t, err)
@@ -966,4 +967,58 @@ func TestFastSchemaHTTPAdaptor(t *testing.T) {
 	handler, err := a.HTTPAdaptor()
 	assert.NoError(t, err)
 	assert.NotNil(t, handler)
+}
+
+func TestFastschemaRolesWhileUpdatingCache(t *testing.T) {
+	clearEnvs(t)
+	ctx := context.Background()
+	a, err := fastschema.New(&fs.Config{HideResourcesInfo: true, Dir: openDir(t)})
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, a.Shutdown()) }()
+	insert := func(name, rule string) {
+		_, err := a.DB().Exec(ctx, "INSERT INTO roles (id, name, rule) VALUES (?, ?, ?)", uuid.NewString(), name, rule)
+		require.NoError(t, err)
+	}
+	insert("ruled", "true")
+	require.NoError(t, a.UpdateCache(ctx))
+
+	// Requests must never see roles that are not compiled.
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-done:
+					return
+				default:
+					roles := a.Roles()
+					assert.Len(t, roles, 1)
+					assert.NotNil(t, roles[0].RuleProgram)
+				}
+			}
+		}()
+	}
+	for range 20 {
+		assert.NoError(t, a.UpdateCache(ctx))
+	}
+
+	// The roles stay as they are if the new ones are invalid.
+	insert("invalid", "invalid")
+	assert.Error(t, a.UpdateCache(ctx))
+	close(done)
+	wg.Wait()
+	assert.Len(t, a.Roles(), 1)
+}
+
+// openDir is a directory that can still be in use after the test. Windows does
+// not remove the files that the app has open.
+func openDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "app")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
 }
