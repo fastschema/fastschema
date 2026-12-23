@@ -1,8 +1,11 @@
 package authservice
 
 import (
+	"fmt"
+	"net/http"
 	"time"
 
+	"entgo.io/ent/dialect/sql"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
@@ -37,12 +40,68 @@ func (as *AuthService) LocalLoginWrapper(
 // If refresh token is enabled, it generates both access and refresh tokens.
 // Otherwise, it generates only an access token.
 func (as *AuthService) GenerateJWTTokens(c fs.Context, user *fs.User) (*fs.JWTTokens, error) {
-	session, err := as.createSession(c, as.DB(), user, uuid.Nil)
+	var session *newSession
+	err := db.WithTx(as.DB(), c, func(tx db.Client) error {
+		stored, err := lockUser(c, tx, user)
+		if err != nil {
+			return err
+		}
+		// The password can have changed after the login checked it.
+		if user.Password != "" && (stored == nil || user.Password != stored.Password) {
+			return errors.UnprocessableEntity(auth.MSG_INVALID_LOGIN_OR_PASSWORD)
+		}
+
+		session, err = as.createSession(c, tx, user, uuid.Nil)
+		return err
+	})
+	if err != nil {
+		if isClientError(err) {
+			return nil, err
+		}
+		c.Logger().Errorf("failed to create session: %v", err)
+		return nil, errors.InternalServerError("failed to create session")
+	}
+	as.deleteExpiredSessions(c, user.ID)
+
+	return as.generateSessionTokens(c, user, session)
+}
+
+// lockUser reads the user of a new session again and locks it until the transaction
+// ends. A change of the password updates the user before it deletes the sessions, so
+// it either deletes the new session too, or it is visible here. The lock has to be
+// the first statement of the transaction: MySQL reads the state of the first query.
+// The result is nil if there is no such user.
+func lockUser(c fs.Context, tx db.Client, user *fs.User) (*fs.User, error) {
+	userSchema, err := tx.SchemaBuilder().Schema("user")
 	if err != nil {
 		return nil, err
 	}
+	// SQLite has no SELECT ... FOR UPDATE, but every database locks an updated row.
+	query, args := sql.Dialect(tx.Dialect()).Update(userSchema.Namespace).
+		Set("active", sql.ExprFunc(func(b *sql.Builder) { b.Ident("active") })).
+		Where(sql.EQ("id", user.ID)).
+		Query()
+	if _, err := tx.Exec(c, query, args...); err != nil {
+		return nil, err
+	}
 
-	return as.generateSessionTokens(c, user, session)
+	fields := []string{"id", "active", "tokens_valid_after"}
+	if user.Password != "" {
+		c.Local("keeppassword", "true")
+		fields = append(fields, "password")
+	}
+	stored, err := db.Builder[*fs.User](tx).Where(db.EQ("id", user.ID)).Select(fields...).First(c)
+	if db.IsNotFound(err) {
+		return nil, nil
+	}
+
+	return stored, err
+}
+
+// isClientError reports whether the error is an answer for the client.
+func isClientError(err error) bool {
+	var e *errors.Error
+	return errors.As(err, &e) && (e.Status == http.StatusUnauthorized || e.Status == http.StatusUnprocessableEntity)
 }
 
 // newSession is a session that was just created.
@@ -82,20 +141,10 @@ func (as *AuthService) createSession(
 
 	sessionID, err := uuid.NewV7()
 	if err != nil {
-		c.Logger().Errorf("failed to generate session ID: %v", err)
-		return nil, errors.InternalServerError("failed to create session")
+		return nil, err
 	}
 	if familyID == uuid.Nil {
 		familyID = sessionID
-	}
-
-	// Every login adds a session, so remove the ones that are of no use anymore.
-	// The sessions without a user are the email tokens that were used.
-	if _, err := db.Builder[*fs.Session](client).
-		Where(db.In("user_id", []any{user.ID, uuid.Nil})).
-		Where(db.LT("expires_at", now)).
-		Delete(c); err != nil {
-		c.Logger().Errorf("failed to delete expired sessions: %v", err)
 	}
 
 	_, err = db.Builder[*fs.Session](client).Create(c, entity.New().
@@ -110,11 +159,22 @@ func (as *AuthService) createSession(
 		Set("expires_at", sessionExpiresAt),
 	)
 	if err != nil {
-		c.Logger().Errorf("failed to create session: %v", err)
-		return nil, errors.InternalServerError("failed to create session")
+		return nil, err
 	}
 
 	return &newSession{sessionID, familyID, accessExpiresAt, refreshExpiresAt}, nil
+}
+
+// deleteExpiredSessions removes the sessions that are of no use anymore, because
+// every login adds one. The sessions without a user are used email tokens. It is not
+// part of the transaction of a login, which would have to wait for other logins.
+func (as *AuthService) deleteExpiredSessions(c fs.Context, userID uuid.UUID) {
+	if _, err := db.Builder[*fs.Session](as.DB()).
+		Where(db.In("user_id", []any{userID, uuid.Nil})).
+		Where(db.LT("expires_at", time.Now())).
+		Delete(c); err != nil {
+		c.Logger().Errorf("failed to delete expired sessions: %v", err)
+	}
 }
 
 func (as *AuthService) generateSessionTokens(
@@ -178,9 +238,22 @@ func (as *AuthService) deleteSession(c fs.Context, sessionID uuid.UUID, predicat
 func (as *AuthService) replaceSession(
 	c fs.Context,
 	user *fs.User,
-	sessionID, familyID uuid.UUID,
+	claims *jwt.RefreshTokenClaims,
 ) (session *newSession, err error) {
 	err = db.WithTx(as.DB(), c, func(tx db.Client) error {
+		stored, err := lockUser(c, tx, user)
+		if err != nil {
+			return err
+		}
+		if stored == nil || !stored.Active {
+			return errors.Unauthorized("user is inactive")
+		}
+		// The sessions are deleted after the user was updated.
+		if stored.TokensValidAfter != nil && claims.IssuedAt != nil &&
+			claims.IssuedAt.Unix() < stored.TokensValidAfter.Unix() {
+			return errors.Unauthorized("invalid refresh token")
+		}
+
 		model, err := tx.Model("session")
 		if err != nil {
 			return err
@@ -188,46 +261,61 @@ func (as *AuthService) replaceSession(
 
 		// Only one of the requests with the same refresh token finds it active.
 		used, err := model.Mutation().
-			Where(db.EQ("id", sessionID), db.EQ("status", string(fs.SessionStatusActive))).
+			Where(db.EQ("id", claims.SessionID), db.EQ("status", string(fs.SessionStatusActive))).
 			Update(c, entity.New().Set("status", string(fs.SessionStatusInactive)))
 		if err != nil {
 			return err
 		}
 		if used == 0 {
-			return errors.Unauthorized("invalid refresh token")
+			return errSessionReplaced
 		}
 
-		if _, err := db.Builder[*fs.Session](tx).Where(db.EQ("id", sessionID)).Delete(c); err != nil {
+		if _, err := db.Builder[*fs.Session](tx).Where(db.EQ("id", claims.SessionID)).Delete(c); err != nil {
 			return err
 		}
 
-		session, err = as.createSession(c, tx, user, familyID)
+		session, err = as.createSession(c, tx, user, claims.Family())
 		return err
 	})
 
 	return session, err
 }
 
+var errSessionReplaced = fmt.Errorf("the session does not exist anymore")
+
 // refreshReuseLeeway is the time in which a refresh token can be used again
 // without ending the login. A client repeats a request if it did not get the
 // answer, or sends more than one at the same time. It gets no new tokens.
 const refreshReuseLeeway = 10 * time.Second
 
-// refreshTokenReused ends the login of a refresh token that was used before. The
-// token was probably stolen, and it is not known who has the new one.
-func (as *AuthService) refreshTokenReused(c fs.Context, claims *jwt.RefreshTokenClaims) {
-	ended, err := db.Builder[*fs.Session](as.DB()).
-		Where(db.EQ("family_id", claims.Family())).
-		Where(db.EQ("user_id", claims.UserID)).
-		Where(db.LT("last_activity_at", time.Now().Add(-refreshReuseLeeway))).
-		Delete(c)
+// refreshTokenReused returns the error for a refresh token without a session. After
+// the leeway it also ends the login: the token was probably stolen, and it is not
+// known who has the new one.
+func (as *AuthService) refreshTokenReused(c fs.Context, claims *jwt.RefreshTokenClaims) error {
+	login := []*db.Predicate{db.EQ("family_id", claims.Family()), db.EQ("user_id", claims.UserID)}
+	leeway := time.Now().Add(-refreshReuseLeeway)
+	ended, err := db.Builder[*fs.Session](as.DB()).Where(login...).Where(db.LT("last_activity_at", leeway)).Delete(c)
 	if err != nil {
 		c.Logger().Errorf("failed to end the login of a reused refresh token: %v", err)
-		return
+		return errors.InternalServerError("failed to validate token")
 	}
 	if ended > 0 {
 		c.Logger().Warn("a refresh token was used again, the login has been ended", map[string]any{"user_id": claims.UserID})
+		return errors.Unauthorized("invalid refresh token")
 	}
+
+	// Clients such as the dashboard forget their tokens after a 4xx. These can already
+	// be the new ones if two tabs of a browser refresh at the same time.
+	replaced, err := db.Builder[*fs.Session](as.DB()).Where(login...).Count(c)
+	if err != nil {
+		c.Logger().Errorf("failed to lookup the login of a refresh token: %v", err)
+		return errors.InternalServerError("failed to validate token")
+	}
+	if replaced > 0 {
+		return errors.ServiceUnavailable("the tokens have just been refreshed by another request, try again with the current tokens")
+	}
+
+	return errors.Unauthorized("invalid refresh token")
 }
 
 // RefreshToken handles the token refresh endpoint
@@ -253,8 +341,7 @@ func (as *AuthService) RefreshToken(c fs.Context, req *RefreshTokenRequest) (*fs
 		First(c)
 	if err != nil {
 		if db.IsNotFound(err) {
-			as.refreshTokenReused(c, claims)
-			return nil, errors.Unauthorized("invalid refresh token")
+			return nil, as.refreshTokenReused(c, claims)
 		}
 		c.Logger().Errorf("failed to lookup session: %v", err)
 		return nil, errors.InternalServerError("failed to validate token")
@@ -298,14 +385,18 @@ func (as *AuthService) RefreshToken(c fs.Context, req *RefreshTokenRequest) (*fs
 
 	// Replace the old session (token rotation for security)
 	previousTokens := as.tokenChecks.ofSession(storedSession.ID)
-	session, err := as.replaceSession(c, user, storedSession.ID, claims.Family())
+	session, err := as.replaceSession(c, user, claims)
 	if err != nil {
-		if errors.Is(err, errors.Unauthorized()) {
+		if errors.Is(err, errSessionReplaced) {
+			return nil, as.refreshTokenReused(c, claims)
+		}
+		if isClientError(err) {
 			return nil, err
 		}
 		c.Logger().Errorf("failed to replace session: %v", err)
 		return nil, errors.InternalServerError("failed to validate token")
 	}
+	as.deleteExpiredSessions(c, user.ID)
 
 	// Generate new token pair
 	tokens, err := as.generateSessionTokens(c, user, session)
@@ -349,20 +440,21 @@ func (as *AuthService) LogoutAll(c fs.Context, _ any) (bool, error) {
 		return false, errors.Unauthorized("user not authenticated")
 	}
 
-	// Delete all sessions for this user
-	if _, err := db.Builder[*fs.Session](as.DB()).
-		Where(db.EQ("user_id", user.ID)).
-		Delete(c); err != nil {
-		c.Logger().Errorf("failed to delete all sessions: %v", err)
-		return false, errors.InternalServerError("failed to logout from all sessions")
-	}
+	// The user is updated first, which makes a refresh at the same time wait: its new
+	// session would not be deleted.
+	if err := db.WithTx(as.DB(), c, func(tx db.Client) error {
+		// Tokens without a session are revoked by their time of issue, which has a
+		// precision of one second.
+		if _, err := db.Builder[*fs.User](tx).
+			Where(db.EQ("id", user.ID)).
+			Update(c, entity.New().Set("tokens_valid_after", time.Now().Truncate(time.Second))); err != nil {
+			return fmt.Errorf("failed to revoke access tokens: %w", err)
+		}
 
-	// Tokens without a session are revoked by their time of issue, which has a
-	// precision of one second.
-	if _, err := db.Builder[*fs.User](as.DB()).
-		Where(db.EQ("id", user.ID)).
-		Update(c, entity.New().Set("tokens_valid_after", time.Now().Truncate(time.Second))); err != nil {
-		c.Logger().Errorf("failed to revoke access tokens: %v", err)
+		_, err := db.Builder[*fs.Session](tx).Where(db.EQ("user_id", user.ID)).Delete(c)
+		return err
+	}); err != nil {
+		c.Logger().Errorf("failed to delete all sessions: %v", err)
 		return false, errors.InternalServerError("failed to logout from all sessions")
 	}
 	as.tokenChecks.remove(user.ID)

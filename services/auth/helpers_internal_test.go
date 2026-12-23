@@ -29,7 +29,6 @@ func newSecurityTestContext() *securityTestContext {
 	return &securityTestContext{context: context.Background(), locals: map[string]any{}}
 }
 
-func (c *securityTestContext) Value(key any) any               { return c.context.Value(key) }
 func (c *securityTestContext) Done() <-chan struct{}           { return nil }
 func (c *securityTestContext) Err() error                      { return nil }
 func (c *securityTestContext) Logger() logger.Logger           { return logger.CreateMockLogger(true) }
@@ -42,6 +41,13 @@ func (c *securityTestContext) Local(key string, values ...any) any {
 		c.locals[key] = values[0]
 	}
 	return c.locals[key]
+}
+
+func (c *securityTestContext) Value(key any) any {
+	if name, ok := key.(string); ok && c.locals[name] != nil {
+		return c.locals[name]
+	}
+	return c.context.Value(key)
 }
 
 // newSecurityTestService creates a service with the hooks of the app.

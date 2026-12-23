@@ -28,6 +28,15 @@ func tokenIsValid(t *testing.T, service *AuthService, token string) bool {
 	return check.state == tokenValid
 }
 
+// assertStatus does not use errors.Is, which reports nil as any client error.
+func assertStatus(t *testing.T, status int, err error) {
+	t.Helper()
+	var e *errors.Error
+	if assert.True(t, errors.As(err, &e), "%v", err) {
+		assert.Equal(t, status, e.Status, "%v", err)
+	}
+}
+
 func TestRefreshTokenCanBeUsedOnce(t *testing.T) {
 	service, client := newSecurityTestService(t, &fs.AuthConfig{EnableRefreshToken: true})
 	user := newSecurityTestUser(t, service, "user")
@@ -48,8 +57,8 @@ func TestRefreshTokenCanBeUsedOnce(t *testing.T) {
 					succeeded.Add(1)
 					return
 				}
-				// SQLite must not refuse parallel requests with another error.
-				assert.True(t, errors.Is(err, errors.Unauthorized()), err)
+				// Clients forget their tokens after a 4xx, also the ones of the winner.
+				assertStatus(t, 503, err)
 			}()
 		}
 		close(start)
@@ -84,16 +93,16 @@ func TestReusedRefreshTokenEndsTheSession(t *testing.T) {
 
 	// The answer of a refresh can get lost, so a repeated request is not an attack.
 	_, err = refresh(second.RefreshToken)
-	require.Error(t, err)
+	assertStatus(t, 503, err)
 	assert.True(t, tokenIsValid(t, service, third.AccessToken))
 
 	_, err = client.Exec(context.Background(), "UPDATE sessions SET last_activity_at = ?", time.Now().Add(-time.Minute))
 	require.NoError(t, err)
 	_, err = refresh(first.RefreshToken)
-	require.Error(t, err)
+	assertStatus(t, 401, err)
 	assert.False(t, tokenIsValid(t, service, third.AccessToken))
 	_, err = refresh(third.RefreshToken)
-	assert.Error(t, err)
+	assertStatus(t, 401, err)
 	assert.True(t, tokenIsValid(t, service, otherDevice.AccessToken))
 	_, err = refresh(otherDevice.RefreshToken)
 	assert.NoError(t, err)
@@ -141,6 +150,108 @@ func TestPasswordChangeEndsSessions(t *testing.T) {
 				assert.True(t, tokenIsValid(t, service, tokens.AccessToken))
 			})
 		}
+	}
+}
+
+func TestLoginDuringPasswordChange(t *testing.T) {
+	service, client := newSecurityTestService(t, &fs.AuthConfig{EnableRefreshToken: true})
+	user := newSecurityTestUser(t, service, "user")
+	byID := []*db.Predicate{db.EQ("id", user.ID)}
+	sessions := func() int {
+		count, err := db.Builder[*fs.Session](client).Where(db.EQ("user_id", user.ID)).Count(context.Background())
+		require.NoError(t, err)
+		return count
+	}
+	// The password of the login was checked, and the session is created later.
+	checked := func() *fs.User {
+		ctx := newSecurityTestContext()
+		ctx.Local("keeppassword", "true")
+		stored, err := db.Builder[*fs.User](client).Where(byID...).Select("id", "password").First(ctx)
+		require.NoError(t, err)
+		require.NotEmpty(t, stored.Password)
+		login := *user
+		login.Password = stored.Password
+		return &login
+	}
+	changePassword := func(password string) {
+		_, err := db.Update[*fs.User](context.Background(), client, entity.New().Set("password", password), byID)
+		require.NoError(t, err)
+	}
+
+	login := checked()
+	_, err := service.GenerateJWTTokens(newSecurityTestContext(), login)
+	require.NoError(t, err)
+	changePassword("second password")
+	_, err = service.GenerateJWTTokens(newSecurityTestContext(), login)
+	assertStatus(t, 422, err)
+	assert.Zero(t, sessions())
+
+	for i := range 5 {
+		login := checked()
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				_, err := service.GenerateJWTTokens(newSecurityTestContext(), login)
+				if err != nil {
+					assertStatus(t, 422, err)
+				}
+			}()
+		}
+		close(start)
+		changePassword(fmt.Sprintf("password %d", i))
+		wg.Wait()
+		assert.Zero(t, sessions())
+	}
+}
+
+func TestRefreshDuringPasswordChange(t *testing.T) {
+	service, client := newSecurityTestService(t, &fs.AuthConfig{EnableRefreshToken: true})
+	user := newSecurityTestUser(t, service, "user")
+	refresh := func(tokens *fs.JWTTokens) error {
+		_, err := service.RefreshToken(newSecurityTestContext(), &RefreshTokenRequest{tokens.RefreshToken})
+		return err
+	}
+	tokens, err := service.GenerateJWTTokens(newSecurityTestContext(), user)
+	require.NoError(t, err)
+
+	// The user is updated before the sessions are deleted.
+	_, err = db.Update[*fs.User](context.Background(), client,
+		entity.New().Set("tokens_valid_after", time.Now().Add(2*time.Second)), []*db.Predicate{db.EQ("id", user.ID)})
+	require.NoError(t, err)
+	err = refresh(tokens)
+	assertStatus(t, 401, err)
+}
+
+func TestLogoutAllDuringRefresh(t *testing.T) {
+	service, client := newSecurityTestService(t, &fs.AuthConfig{EnableRefreshToken: true})
+	user := newSecurityTestUser(t, service, "user")
+	for range 5 {
+		tokens, err := service.GenerateJWTTokens(newSecurityTestContext(), user)
+		require.NoError(t, err)
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, err := service.RefreshToken(newSecurityTestContext(), &RefreshTokenRequest{tokens.RefreshToken})
+			if err != nil {
+				assertStatus(t, 401, err)
+			}
+		}()
+		ctx := newSecurityTestContext()
+		ctx.user = user
+		close(start)
+		_, err = service.LogoutAll(ctx, nil)
+		require.NoError(t, err)
+		wg.Wait()
+		count, err := db.Builder[*fs.Session](client).Where(db.EQ("user_id", user.ID)).Count(context.Background())
+		require.NoError(t, err)
+		assert.Zero(t, count)
 	}
 }
 

@@ -180,8 +180,9 @@ The `AUTH` environment variable (or `AuthConfig` in Go) configures how long a lo
 - With `enable_refresh_token`, the access token is valid for 15 minutes and the refresh token for 7 days by default.
 - A refresh token can be used once. Every refresh returns a new one, which is valid for the full lifetime again. If a
   refresh token is used a second time, it may have been stolen: the login ends, and the user has to log in again on that
-  device. Repeating a request within 10 seconds only returns an error, so a client that sends two refresh requests at
-  the same time stays logged in.
+  device. Repeating a request within 10 seconds only answers with status 503: another request, for example of a second
+  browser tab, has just received the new tokens. The login continues, so a client must keep its tokens and try again
+  with the current ones. After a 401 the user has to log in again.
 - A logout ends the session of the access token, and the one of the refresh token if it is sent.
 - A new password ends all sessions of the user on all devices, also the one that changed it.
 - The access tokens of a session that has ended are refused at once. If more than one instance of the app is running, the
