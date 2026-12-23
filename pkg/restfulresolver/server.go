@@ -1,8 +1,12 @@
 package restfulresolver
 
 import (
+	"context"
+	"fmt"
+	"net"
 	"net/http"
 	"net/netip"
+	"sync"
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
@@ -16,6 +20,10 @@ type Server struct {
 	*fiber.App
 
 	logger logger.Logger
+	unused *unusedConns
+
+	canceled   chan struct{} // closed when running requests should give up
+	cancelOnce sync.Once
 }
 
 type Config struct {
@@ -80,6 +88,16 @@ func New(config Config) *Server {
 		return nil
 	})
 
+	// Clients must not send another request on a connection that is about to be
+	// closed.
+	app.Server().CloseOnShutdown = true
+
+	canceled := make(chan struct{})
+	app.Use(func(c *fiber.Ctx) error {
+		c.Locals(localCanceled, (<-chan struct{})(canceled))
+		return c.Next()
+	})
+
 	app.Use(compress.New(compress.Config{
 		Level: compress.LevelBestSpeed, // 1
 	}))
@@ -89,9 +107,29 @@ func New(config Config) *Server {
 	}
 
 	return &Server{
-		App:    app,
-		logger: config.Logger,
+		App:      app,
+		logger:   config.Logger,
+		unused:   &unusedConns{},
+		canceled: canceled,
 	}
+}
+
+// ShutdownWithContext stops accepting connections and waits until all requests
+// are finished or the context is done. The contexts of the requests that are
+// still running are canceled then.
+func (s *Server) ShutdownWithContext(ctx context.Context) error {
+	done := make(chan struct{})
+	defer close(done)
+	go s.unused.closeUntil(done)
+
+	defer s.cancelOnce.Do(func() { close(s.canceled) })
+
+	return s.App.ShutdownWithContext(ctx)
+}
+
+// Shutdown is ShutdownWithContext without a limit.
+func (s *Server) Shutdown() error {
+	return s.ShutdownWithContext(context.Background())
 }
 
 func (s *Server) Test(req *http.Request, msTimeout ...int) (resp *http.Response, err error) {
@@ -99,7 +137,12 @@ func (s *Server) Test(req *http.Request, msTimeout ...int) (resp *http.Response,
 }
 
 func (s *Server) Listen(address string) error {
-	return s.App.Listen(address)
+	listener, err := net.Listen(s.Config().Network, address)
+	if err != nil {
+		return fmt.Errorf("failed to listen: %w", err)
+	}
+
+	return s.Listener(&trackedListener{Listener: listener, unused: s.unused})
 }
 
 func (s *Server) Use(handlers ...Handler) {

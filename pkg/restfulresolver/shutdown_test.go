@@ -1,0 +1,91 @@
+package restfulresolver_test
+
+import (
+	"context"
+	"io"
+	"net"
+	"testing"
+	"time"
+
+	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/logger"
+	"github.com/fastschema/fastschema/pkg/restfulresolver"
+	"github.com/gofiber/fiber/v2"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func receive[T any](t *testing.T, values <-chan T) (value T) {
+	t.Helper()
+	select {
+	case value = <-values:
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "nothing received in time")
+	}
+	return value
+}
+
+func TestShutdownConnections(t *testing.T) {
+	canceled := make(chan error, 1)
+	started := make(chan struct{})
+	resources := fs.NewResourcesManager()
+	resources.Add(fs.Post("echo", func(c fs.Context, _ any) (any, error) {
+		return "ok", nil
+	}, &fs.Meta{Public: true}))
+	resources.Add(fs.Get("hang", func(c fs.Context, _ any) (any, error) {
+		assert.NoError(t, c.Err())
+		close(started)
+		<-c.Done()
+		canceled <- c.Err()
+		return nil, nil
+	}, &fs.Meta{Public: true}))
+	require.NoError(t, resources.Init())
+	server := restfulresolver.NewRestfulResolver(&restfulresolver.ResolverConfig{
+		ResourceManager: resources,
+		Logger:          logger.CreateMockLogger(),
+	})
+
+	addresses := make(chan string, 1)
+	server.Server().Hooks().OnListen(func(data fiber.ListenData) error {
+		addresses <- net.JoinHostPort(data.Host, data.Port)
+		return nil
+	})
+	go func() { _ = server.Start("127.0.0.1:0") }()
+	address := receive(t, addresses)
+	dial := func(data string) net.Conn {
+		conn, err := net.Dial("tcp", address)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = conn.Close() })
+		require.NoError(t, conn.SetDeadline(time.Now().Add(10*time.Second)))
+		_, err = conn.Write([]byte(data))
+		require.NoError(t, err)
+		return conn
+	}
+	head := "POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\n\r\n"
+	unused, upload := dial(""), dial(head+"12")
+	dial("GET /hang HTTP/1.1\r\nHost: localhost\r\n\r\n")
+	receive(t, started)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	shutdown := make(chan error, 1)
+	go func() { shutdown <- server.ShutdownWithContext(ctx) }()
+
+	// A connection without a request is closed.
+	require.NoError(t, unused.SetReadDeadline(time.Now().Add(1500*time.Millisecond)))
+	_, err := unused.Read(make([]byte, 1))
+	assert.ErrorIs(t, err, io.EOF)
+
+	// A request that is still being sent is not cut off.
+	_, err = upload.Write([]byte("34"))
+	require.NoError(t, err)
+	response, err := io.ReadAll(upload)
+	require.NoError(t, err)
+	assert.Contains(t, string(response), "200 OK")
+	assert.Contains(t, string(response), "Connection: close")
+
+	// Running requests are canceled only when the time is up.
+	assert.Empty(t, canceled)
+	assert.ErrorIs(t, receive(t, shutdown), context.DeadlineExceeded)
+	assert.ErrorIs(t, receive(t, canceled), context.Canceled)
+}

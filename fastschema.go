@@ -2,11 +2,16 @@ package fastschema
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
 	"os"
+	"os/signal"
 	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
@@ -23,6 +28,9 @@ var (
 	_       fs.App = (*App)(nil)
 	Version string = "0.0.0"
 )
+
+// defaultShutdownTimeout is in seconds.
+const defaultShutdownTimeout = 10
 
 type App struct {
 	mu            sync.Mutex
@@ -56,6 +64,12 @@ type App struct {
 	authProviders       map[string]fs.AuthProvider
 	jwtCustomClaimsFunc fs.JwtCustomClaimsFunc
 	trustedProxies      []netip.Prefix
+
+	serverMu     sync.Mutex // held while the server is created or shut down
+	shutdownOnce sync.Once
+	shutdownDone chan struct{} // closed when Shutdown is finished
+	shutdownErr  error
+	stopping     atomic.Bool
 }
 
 func New(config *fs.Config) (_ *App, err error) {
@@ -64,6 +78,7 @@ func New(config *fs.Config) (_ *App, err error) {
 		disks:         []fs.Disk{},
 		roles:         []*fs.Role{},
 		authProviders: map[string]fs.AuthProvider{},
+		shutdownDone:  make(chan struct{}),
 	}
 
 	if a.wd, err = os.Getwd(); err != nil {
@@ -416,8 +431,37 @@ func (a *App) CreateOpenAPISpec(overrides ...bool) ([]byte, error) {
 	return a.openAPISpec, nil
 }
 
+// Start serves requests until the app is shut down with Shutdown or, unless
+// Config.DisableSignalHandling is set, by SIGINT or SIGTERM. It returns when the
+// shutdown is finished, so the process can exit then.
 func (a *App) Start() error {
 	addr := ":" + a.config.Port
+	if err := a.prepareServer(); err != nil {
+		return err
+	}
+
+	if !a.config.DisableSignalHandling {
+		defer a.shutdownOnSignal()()
+	}
+
+	var err error
+	if !a.stopping.Load() {
+		err = a.restResolver.Start(addr)
+	}
+	if a.stopping.Load() {
+		// The server returns as soon as it does not accept connections anymore.
+		<-a.shutdownDone
+		return errors.Join(err, a.shutdownErr)
+	}
+
+	return err
+}
+
+// prepareServer creates the server of Start.
+func (a *App) prepareServer() error {
+	a.serverMu.Lock()
+	defer a.serverMu.Unlock()
+
 	if err := a.resources.Init(); err != nil {
 		return err
 	}
@@ -446,10 +490,33 @@ func (a *App) Start() error {
 	}
 	fmt.Printf("\n")
 
-	return a.restResolver.Start(addr)
+	return nil
+}
+
+// shutdownOnSignal shuts the app down on the first SIGINT or SIGTERM. A second
+// signal ends the process at once. The returned function stops listening.
+func (a *App) shutdownOnSignal() func() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	started := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			stop()
+			_ = a.Shutdown() // Start returns the error.
+		case <-started:
+		}
+	}()
+
+	return func() {
+		close(started)
+		stop()
+	}
 }
 
 func (a *App) HTTPAdaptor() (http.HandlerFunc, error) {
+	a.serverMu.Lock()
+	defer a.serverMu.Unlock()
+
 	if err := a.resources.Init(); err != nil {
 		return nil, err
 	}
@@ -475,22 +542,49 @@ func (a *App) HTTPAdaptor() (http.HandlerFunc, error) {
 	return a.restResolver.HTTPAdaptor()
 }
 
+// Shutdown stops accepting requests, waits up to Config.ShutdownTimeout for the
+// running ones and closes the database after that. If it is called again, it
+// waits for the same result.
+//
+// The requests of an app that is served with HTTPAdaptor belong to the server of
+// the caller, which has to be shut down first.
 func (a *App) Shutdown() error {
+	a.shutdownOnce.Do(func() {
+		a.stopping.Store(true)
+		defer close(a.shutdownDone)
+		a.shutdownErr = a.shutdown()
+	})
+	<-a.shutdownDone
+
+	return a.shutdownErr
+}
+
+func (a *App) shutdown() (err error) {
+	a.serverMu.Lock()
+	defer a.serverMu.Unlock()
+
 	if a.services != nil {
 		a.services.Activity().StopRetentionCleanup()
 	}
 
-	if a.DB() != nil {
-		if err := a.DB().Close(); err != nil {
-			return err
-		}
-	}
-
 	if a.restResolver != nil {
-		if err := a.restResolver.Shutdown(); err != nil {
-			return err
+		ctx, cancel := context.Background(), func() {}
+		if timeout := a.config.ShutdownTimeout; timeout >= 0 {
+			if timeout == 0 {
+				timeout = defaultShutdownTimeout
+			}
+			ctx, cancel = context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+		}
+		defer cancel()
+
+		if err = a.restResolver.ShutdownWithContext(ctx); err != nil {
+			err = fmt.Errorf("shutdown server: %w", err)
 		}
 	}
 
-	return nil
+	if a.DB() != nil {
+		err = errors.Join(err, a.DB().Close())
+	}
+
+	return err
 }

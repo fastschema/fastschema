@@ -1,6 +1,7 @@
 package restfulresolver
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -14,9 +15,12 @@ import (
 	"github.com/valyala/fasthttp"
 )
 
+const localCanceled = "fastschema.canceled"
+
 type Context struct {
 	ctx         *fiber.Ctx           `json:"-"`
 	fasthttpCtx *fasthttp.RequestCtx `json:"-"`
+	canceled    <-chan struct{}      `json:"-"`
 
 	args     map[string]string
 	resource *fs.Resource
@@ -68,12 +72,28 @@ func (c *Context) Deadline() (deadline time.Time, ok bool) {
 	return c.fasthttpCtx.Deadline()
 }
 
+// Done is closed when the server shuts down and does not wait for the request
+// any longer. The context of fasthttp is already canceled when the shutdown
+// begins, which would make the queries of all running requests fail.
 func (c *Context) Done() <-chan struct{} {
+	if c.canceled != nil {
+		return c.canceled
+	}
+
 	return c.fasthttpCtx.Done()
 }
 
 func (c *Context) Err() error {
-	return c.fasthttpCtx.Err()
+	if c.canceled == nil {
+		return c.fasthttpCtx.Err()
+	}
+
+	select {
+	case <-c.canceled:
+		return context.Canceled
+	default:
+		return nil
+	}
 }
 
 func (c *Context) Value(key any) any {

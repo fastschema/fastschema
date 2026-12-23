@@ -259,7 +259,7 @@ func TestContextMiscMethods(t *testing.T) {
 		deadline, ok := c.Deadline()
 		assert.False(t, ok)                       // No deadline set
 		assert.True(t, deadline.IsZero())         // Zero value
-		assert.Nil(t, c.Done())                   // No cancellation
+		assert.NotNil(t, c.Done())                // No cancellation
 		assert.Nil(t, c.Err())                    // No error
 		assert.Nil(t, c.Value("nonexistent_key")) // No value for key
 

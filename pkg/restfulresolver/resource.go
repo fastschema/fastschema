@@ -1,6 +1,7 @@
 package restfulresolver
 
 import (
+	"context"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -139,6 +140,12 @@ func (r *RestfulResolver) Start(address string) error {
 
 func (r *RestfulResolver) Shutdown() error {
 	return r.server.Shutdown()
+}
+
+// ShutdownWithContext stops accepting connections and waits until all requests
+// are finished or the context is done.
+func (r *RestfulResolver) ShutdownWithContext(ctx context.Context) error {
+	return r.server.ShutdownWithContext(ctx)
 }
 
 func RegisterResourceRoutes(

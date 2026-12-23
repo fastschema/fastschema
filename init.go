@@ -204,6 +204,10 @@ func (a *App) prepareConfig() (err error) {
 		a.config.TrustedProxies = splitCSVEnv("APP_TRUSTED_PROXIES")
 	}
 
+	if a.config.ShutdownTimeout == 0 {
+		a.config.ShutdownTimeout = utils.EnvInt("APP_SHUTDOWN_TIMEOUT")
+	}
+
 	if a.trustedProxies, err = restfulresolver.ParseTrustedProxies(a.config.TrustedProxies); err != nil {
 		return err
 	}

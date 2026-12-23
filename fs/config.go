@@ -32,6 +32,12 @@ type Config struct {
 	HideResourcesInfo      bool                          `json:"hide_resources_info"`
 	MaxRequestBodySize     int                           `json:"max_request_body_size"` // in bytes, default is 4MB
 	TrustedProxies         []string                      `json:"trusted_proxies"`       // IP addresses or CIDR ranges of the reverse proxies in front of the app
+
+	// ShutdownTimeout is how many seconds App.Shutdown waits for running requests.
+	// The default is 10, a negative value waits without a limit.
+	ShutdownTimeout int `json:"shutdown_timeout"`
+	// DisableSignalHandling keeps App.Start from shutting down on SIGINT and SIGTERM.
+	DisableSignalHandling bool `json:"disable_signal_handling"`
 }
 
 func (ac *Config) Clone() *Config {
@@ -54,6 +60,9 @@ func (ac *Config) Clone() *Config {
 		SystemSchemas:      append([]any{}, ac.SystemSchemas...),
 		MaxRequestBodySize: ac.MaxRequestBodySize,
 		TrustedProxies:     append([]string(nil), ac.TrustedProxies...),
+
+		ShutdownTimeout:       ac.ShutdownTimeout,
+		DisableSignalHandling: ac.DisableSignalHandling,
 	}
 
 	if ac.DBConfig != nil {

@@ -80,6 +80,10 @@ func CreateContext(r *fs.Resource, c *fiber.Ctx, logger logger.Logger, wsClients
 		logger:      logger,
 	}
 
+	if canceled, ok := c.Locals(localCanceled).(<-chan struct{}); ok {
+		ctx.canceled = canceled
+	}
+
 	return ctx
 }
 
