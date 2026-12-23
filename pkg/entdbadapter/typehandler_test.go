@@ -34,7 +34,7 @@ func TestGetTypeHandler(t *testing.T) {
 		{"Uint16", schema.TypeUint16, "*sql.NullInt64"},
 		{"Uint32", schema.TypeUint32, "*sql.NullInt64"},
 		{"Uint", schema.TypeUint, "*sql.NullInt64"},
-		{"Uint64", schema.TypeUint64, "*sql.NullInt64"},
+		{"Uint64", schema.TypeUint64, "*entdbadapter.nullUint64"},
 		{"Float32", schema.TypeFloat32, "*sql.NullFloat64"},
 		{"Float64", schema.TypeFloat64, "*sql.NullFloat64"},
 	}

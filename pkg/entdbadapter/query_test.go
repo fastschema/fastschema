@@ -65,7 +65,7 @@ func TestScanValues(t *testing.T) {
 		new(sql.NullInt64),
 		new(sql.NullInt64),
 		new(sql.NullInt64),
-		new(sql.NullInt64),
+		new(nullUint64),
 
 		new(sql.NullTime),
 		new(uuid.UUID),

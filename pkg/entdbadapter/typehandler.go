@@ -3,6 +3,7 @@ package entdbadapter
 import (
 	"database/sql"
 	"fmt"
+	"strconv"
 
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/schema"
@@ -37,7 +38,7 @@ var typeHandlers = map[schema.FieldType]TypeHandler{
 	schema.TypeUint16:  {ScanValue: scanInt64, AssignValue: assignUint16},
 	schema.TypeUint32:  {ScanValue: scanInt64, AssignValue: assignUint32},
 	schema.TypeUint:    {ScanValue: scanInt64, AssignValue: assignUint},
-	schema.TypeUint64:  {ScanValue: scanInt64, AssignValue: assignUint64},
+	schema.TypeUint64:  {ScanValue: scanUint64, AssignValue: assignUint64},
 	schema.TypeFloat32: {ScanValue: scanFloat64, AssignValue: assignFloat32},
 	schema.TypeFloat64: {ScanValue: scanFloat64, AssignValue: assignFloat64Value},
 }
@@ -61,6 +62,7 @@ func scanBytes() any   { return new([]byte) }
 func scanUUID() any    { return new(uuid.UUID) }
 func scanString() any  { return new(sql.NullString) }
 func scanInt64() any   { return new(sql.NullInt64) }
+func scanUint64() any  { return new(nullUint64) }
 func scanFloat64() any { return new(sql.NullFloat64) }
 func scanAny() any     { return new(any) }
 
@@ -243,7 +245,39 @@ func assignUint(_ string, value any, _ *entity.Entity) (any, error) {
 	return uint(v.Int64), nil
 }
 
+// nullUint64 also scans the values that do not fit in an int64, which only MySQL
+// can store.
+type nullUint64 struct {
+	Uint64 uint64
+	Valid  bool
+}
+
+func (n *nullUint64) Scan(value any) error {
+	switch v := value.(type) {
+	case uint64:
+		n.Uint64, n.Valid = v, true
+		return nil
+	case []byte:
+		if number, err := strconv.ParseUint(string(v), 10, 64); err == nil {
+			n.Uint64, n.Valid = number, true
+			return nil
+		}
+	}
+
+	signed := sql.NullInt64{}
+	err := signed.Scan(value)
+	n.Uint64, n.Valid = uint64(signed.Int64), signed.Valid
+	return err
+}
+
 func assignUint64(_ string, value any, _ *entity.Entity) (any, error) {
+	if v, ok := value.(*nullUint64); ok {
+		if v.Valid {
+			return v.Uint64, nil
+		}
+		return nil, nil
+	}
+
 	v, ok := value.(*sql.NullInt64)
 	if !ok {
 		return nil, fieldTypeError("*sql.NullInt64", value)
