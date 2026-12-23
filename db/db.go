@@ -183,6 +183,7 @@ func (c *Config) Clone() *Config {
 		MigrationDir:       c.MigrationDir,
 		MigrationMode:      c.MigrationMode,
 		DisableForeignKeys: c.DisableForeignKeys,
+		UseSoftDeletes:     c.UseSoftDeletes,
 		Hooks:              c.Hooks,
 		MaxOpenConns:       c.MaxOpenConns,
 		MaxIdleConns:       c.MaxIdleConns,
