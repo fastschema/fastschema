@@ -33,6 +33,7 @@ func TestDashBaseNameMustDifferFromAPIBaseName(t *testing.T) {
 func TestDashBaseNameDefaultsDoNotCollide(t *testing.T) {
 	app, err := New(newGuardTestConfig(t))
 	assert.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, app.Shutdown()) })
 	assert.Equal(t, "api", app.Config().APIBaseName)
 	assert.Equal(t, "dash", app.Config().DashBaseName)
 }
@@ -53,6 +54,7 @@ func TestRootPublicPathWarns(t *testing.T) {
 
 	app, err := New(config)
 	assert.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, app.Shutdown()) })
 
 	warned := false
 	for _, message := range app.startupMessages {
@@ -77,6 +79,7 @@ func TestNonRootPublicPathDoesNotWarn(t *testing.T) {
 
 	app, err := New(config)
 	assert.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, app.Shutdown()) })
 
 	for _, message := range app.startupMessages {
 		assert.NotContains(t, message, "published at the root path")

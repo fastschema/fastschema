@@ -40,6 +40,7 @@ func TestRateLimitConfig(t *testing.T) {
 			tt.config.Dir = t.TempDir()
 			app, err := fastschema.New(&tt.config)
 			require.NoError(t, err)
+			shutdownAfter(t, app)
 			assert.Equal(t, tt.ipAttempts, app.Config().AuthConfig.RateLimit.IPAttempts)
 
 			require.NoError(t, app.Resources().Init())

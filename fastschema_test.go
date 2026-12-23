@@ -57,6 +57,23 @@ func clearEnvs(t *testing.T) {
 	}
 }
 
+// shutdownAfter shuts the app down at the end of the test. Windows does not remove
+// the files that an app has open, so call it after t.TempDir.
+func shutdownAfter(t *testing.T, app *fastschema.App) {
+	t.Helper()
+	if app != nil {
+		t.Cleanup(func() { assert.NoError(t, app.Shutdown()) })
+	}
+}
+
+// notADir returns a path that no system can create anything below.
+func notADir(t *testing.T) string {
+	t.Helper()
+	file := path.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	return file
+}
+
 // Case 1: Test app custom dir with absolute path
 func TestFastSchemaCustomDirAbsolute(t *testing.T) {
 	clearEnvs(t)
@@ -66,6 +83,7 @@ func TestFastSchemaCustomDirAbsolute(t *testing.T) {
 	}
 	app, err := fastschema.New(config)
 	assert.NoError(t, err)
+	shutdownAfter(t, app)
 	assert.NotNil(t, app)
 	assert.Equal(t, config.Dir, app.Dir())
 	envFile := path.Join(config.Dir, "data", ".env")
@@ -83,6 +101,7 @@ func TestFastSchemaCustomDirRelative(t *testing.T) {
 	}
 	app, err := fastschema.New(config)
 	assert.NoError(t, err)
+	shutdownAfter(t, app)
 	assert.NotNil(t, app)
 	assert.Equal(t, path.Join(app.Dir(), config.Dir), app.Dir())
 }
@@ -95,15 +114,15 @@ func TestFastSchemaCustomDirDefault(t *testing.T) {
 	}
 	app, err := fastschema.New(config)
 	assert.NoError(t, err)
+	shutdownAfter(t, app)
 	assert.NotNil(t, app)
 	assert.Equal(t, app.Dir(), app.Dir())
 }
 
 func TestFastSchemaPrepareConfig(t *testing.T) {
-	readonlyDir := "/dev/null"
 	config := &fs.Config{
 		HideResourcesInfo: true,
-		Dir:               readonlyDir,
+		Dir:               notADir(t),
 	}
 	_, err := fastschema.New(config)
 	assert.Error(t, err)
@@ -126,6 +145,7 @@ func TestFastSchemaPrepareConfig(t *testing.T) {
 
 	app, err := fastschema.New(config)
 	assert.NoError(t, err)
+	shutdownAfter(t, app)
 	assert.NotNil(t, app)
 	assert.Equal(t, config.Dir, app.Dir())
 	assert.Equal(t, "testKey", app.Config().AppKey)
@@ -144,6 +164,7 @@ func TestFastschema(t *testing.T) {
 	}
 	app, err := fastschema.New(config)
 	assert.NoError(t, err)
+	shutdownAfter(t, app)
 	assert.NotNil(t, app)
 
 	assert.NotNil(t, app.Name())
@@ -169,6 +190,7 @@ func TestFastschemaSchemaBuilder(t *testing.T) {
 	}
 	a, err := fastschema.New(config)
 	assert.NoError(t, err)
+	shutdownAfter(t, a)
 	assert.NotNil(t, a)
 	assert.NotNil(t, a.SchemaBuilder())
 
@@ -191,6 +213,7 @@ func TestFastschemaDisk(t *testing.T) {
 		Dir:               t.TempDir(),
 	}
 	a := utils.Must(fastschema.New(config))
+	shutdownAfter(t, a)
 	assert.GreaterOrEqual(t, len(a.Disks()), 1)
 	assert.Equal(t, "public", a.Disks()[0].Name())
 	assert.Equal(t, path.Join(config.Dir, "data", "public"), a.Disk().Root())
@@ -233,6 +256,7 @@ func TestFastschemaMailer(t *testing.T) {
 	}
 	a, err := fastschema.New(config)
 	assert.NoError(t, err)
+	shutdownAfter(t, a)
 	assert.NotNil(t, a)
 	assert.Nil(t, a.Mailer())
 
@@ -257,6 +281,7 @@ func TestFastschemaMailer(t *testing.T) {
 
 	a, err = fastschema.New(config)
 	assert.NoError(t, err)
+	shutdownAfter(t, a)
 	assert.NotNil(t, a)
 	assert.NotNil(t, a.Mailer())
 	assert.NotNil(t, a.Mailer("test"))
@@ -284,6 +309,7 @@ func TestFastschemaMailer(t *testing.T) {
 	config.MailConfig.DefaultClientName = ""
 	a, err = fastschema.New(config)
 	assert.NoError(t, err)
+	shutdownAfter(t, a)
 	assert.NotNil(t, a)
 	assert.Equal(t, "test", a.Mailer().Name())
 
@@ -293,6 +319,7 @@ func TestFastschemaMailer(t *testing.T) {
 		HideResourcesInfo: true,
 	})
 	assert.NoError(t, err)
+	shutdownAfter(t, a)
 	assert.NotNil(t, a)
 	assert.NotNil(t, a.Mailer())
 
@@ -312,6 +339,7 @@ func TestFastschemaLogger(t *testing.T) {
 	}
 	a, err := fastschema.New(config)
 	assert.NoError(t, err)
+	shutdownAfter(t, a)
 	assert.NotNil(t, a)
 	assert.NotNil(t, a.Logger())
 
@@ -322,16 +350,17 @@ func TestFastschemaLogger(t *testing.T) {
 	}
 	a, err = fastschema.New(config)
 	assert.NoError(t, err)
+	shutdownAfter(t, a)
 	mockLogger, ok := a.Logger().(*logger.MockLogger)
 	assert.True(t, ok)
 	assert.NotNil(t, mockLogger)
 
-	// Logger with read-only file'
+	// Logger with a file that cannot be created
 	config = &fs.Config{
 		HideResourcesInfo: true,
 		Dir:               t.TempDir(),
 		LoggerConfig: &logger.Config{
-			LogFile: "/dev/null/test.log",
+			LogFile: path.Join(notADir(t), "test.log"),
 		},
 	}
 	_, err = fastschema.New(config)
@@ -346,6 +375,7 @@ func TestFastschemaDBClient(t *testing.T) {
 	}
 	a, err := fastschema.New(config)
 	assert.NoError(t, err)
+	shutdownAfter(t, a)
 	assert.NotNil(t, a)
 	assert.NotNil(t, a.DB())
 
@@ -358,6 +388,7 @@ func TestFastschemaDBClient(t *testing.T) {
 	}
 	a, err = fastschema.New(config)
 	assert.NoError(t, err)
+	shutdownAfter(t, a)
 	assert.NotNil(t, a)
 	assert.NotNil(t, a.DB())
 
@@ -397,6 +428,7 @@ func TestFastschemaReload(t *testing.T) {
 	}
 	a, err := fastschema.New(config)
 	assert.NoError(t, err)
+	shutdownAfter(t, a)
 	assert.NotNil(t, a)
 
 	// reload
@@ -410,8 +442,8 @@ func TestFastschemaReload(t *testing.T) {
 		}},
 	}))
 
-	// Reload error because app dir is removed
-	assert.NoError(t, os.RemoveAll(a.Dir()))
+	// Reload error because the schema dir is removed
+	assert.NoError(t, os.RemoveAll(a.SchemaBuilder().Dir()))
 	assert.Error(t, a.Reload(context.Background(), nil))
 }
 
@@ -424,6 +456,7 @@ func TestFastschemaUpdateCache(t *testing.T) {
 	}
 	a, err := fastschema.New(config)
 	assert.NoError(t, err)
+	shutdownAfter(t, a)
 	assert.NotNil(t, a)
 
 	// reload
@@ -463,6 +496,7 @@ func TestFastschemaSetup(t *testing.T) {
 	}
 	a, err := fastschema.New(config)
 	assert.NoError(t, err)
+	shutdownAfter(t, a)
 	assert.NotNil(t, a)
 	assert.NotEmpty(t, utils.Must(a.GetSetupToken(ctx)))
 
@@ -477,6 +511,7 @@ func TestFastschemaSetup(t *testing.T) {
 	}
 	a, err = fastschema.New(config)
 	assert.NoError(t, err)
+	shutdownAfter(t, a)
 
 	_, err = db.Create[*fs.Role](ctx, a.DB(), fs.Map{"name": "admin"})
 	assert.NoError(t, err)
@@ -502,6 +537,7 @@ func TestFastschemaResources(t *testing.T) {
 	}
 	a, err := fastschema.New(config)
 	assert.NoError(t, err)
+	shutdownAfter(t, a)
 	assert.NotNil(t, a)
 
 	a.AddMiddlewares(func(c fs.Context) error {
@@ -763,6 +799,7 @@ func TestFastschemaStart(t *testing.T) {
 	}
 	a, err := fastschema.New(config)
 	require.NoError(t, err)
+	shutdownAfter(t, a)
 
 	stopped := make(chan error, 1)
 	go func() { stopped <- a.Start() }()
@@ -773,6 +810,7 @@ func TestFastschemaStart(t *testing.T) {
 
 	a2, err := fastschema.New(config)
 	assert.NoError(t, err)
+	shutdownAfter(t, a2)
 	assert.Error(t, a2.Start(), "the port is in use")
 	assert.NoError(t, a.Shutdown())
 	assert.NoError(t, <-stopped)
@@ -806,6 +844,7 @@ func TestFastSchemaCustomConfiguration(t *testing.T) {
 	}
 	app, err := fastschema.New(config)
 	assert.NoError(t, err)
+	shutdownAfter(t, app)
 	assert.NotNil(t, app)
 	assert.NotNil(t, app.DB())
 }
@@ -874,6 +913,7 @@ func TestFastSchemaGetAuthProvider(t *testing.T) {
 	}
 	app, err = fastschema.New(config)
 	assert.NoError(t, err)
+	shutdownAfter(t, app)
 	assert.NotNil(t, app)
 
 	provider := app.GetAuthProvider("github")
@@ -893,6 +933,7 @@ func TestFastSchemaAuthEnvVariables(t *testing.T) {
 		}
 		app, err := fastschema.New(config)
 		assert.NoError(t, err)
+		shutdownAfter(t, app)
 		assert.NotNil(t, app)
 		assert.True(t, app.Config().AuthConfig.EnableRefreshToken)
 	})
@@ -906,6 +947,7 @@ func TestFastSchemaAuthEnvVariables(t *testing.T) {
 		}
 		app, err := fastschema.New(config)
 		assert.NoError(t, err)
+		shutdownAfter(t, app)
 		assert.NotNil(t, app)
 		assert.Equal(t, 3600, app.Config().AuthConfig.AccessTokenLifetime)
 	})
@@ -919,6 +961,7 @@ func TestFastSchemaAuthEnvVariables(t *testing.T) {
 		}
 		app, err := fastschema.New(config)
 		assert.NoError(t, err)
+		shutdownAfter(t, app)
 		assert.NotNil(t, app)
 		assert.Equal(t, 86400, app.Config().AuthConfig.RefreshTokenLifetime)
 	})
@@ -934,6 +977,7 @@ func TestFastSchemaAuthEnvVariables(t *testing.T) {
 		}
 		app, err := fastschema.New(config)
 		assert.NoError(t, err)
+		shutdownAfter(t, app)
 		assert.NotNil(t, app)
 		assert.True(t, app.Config().AuthConfig.EnableRefreshToken)
 		assert.Equal(t, 1800, app.Config().AuthConfig.AccessTokenLifetime)
@@ -952,6 +996,7 @@ func TestFastSchemaAuthEnvVariables(t *testing.T) {
 		}
 		app, err := fastschema.New(config)
 		assert.NoError(t, err)
+		shutdownAfter(t, app)
 		assert.NotNil(t, app)
 		assert.Equal(t, 7200, app.Config().AuthConfig.AccessTokenLifetime)
 	})
@@ -964,6 +1009,7 @@ func TestFastSchemaHTTPAdaptor(t *testing.T) {
 	}
 	a, err := fastschema.New(config)
 	assert.NoError(t, err)
+	shutdownAfter(t, a)
 	assert.NotNil(t, a)
 
 	// Test HTTPAdaptor with initialized resources
