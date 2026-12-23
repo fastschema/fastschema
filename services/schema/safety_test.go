@@ -240,3 +240,17 @@ func TestGeneratedNamesAreNotStored(t *testing.T) {
 		assert.NotContains(t, content, "_column", name)
 	}
 }
+
+// The other side of the relation would still use the old table.
+func TestUpdateRefusesOtherJunctionTables(t *testing.T) {
+	app, _, server := createSchemaService(t, &testSchemaSeviceConfig{extraSchemas: map[string]string{"tag": testTagJSON}})
+	status, body := send(t, server, "POST", "/schema", blogWith(testBlogJSONFields["tags"], testBlogJSONFields["category"]))
+	require.Equal(t, 200, status, body)
+
+	for _, name := range []string{"junction_table", "source_column", "target_column"} {
+		tags := strings.Replace(testBlogJSONFields["tags"], `"type": "m2m",`, `"type": "m2m", "`+name+`": "other",`, 1)
+		status, body = send(t, server, "PUT", "/schema/blog", `{"schema":`+blogWith(tags, testBlogJSONFields["category"])+`}`)
+		assert.Equal(t, 400, status, body)
+		assert.Equal(t, "blogs_tags", app.Schema("blog").Field("tags").Relation.JunctionTable)
+	}
+}

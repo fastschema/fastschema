@@ -107,9 +107,12 @@ func setGenerated(name *string, generated *bool, value string) {
 // KeepNames completes the relation of an updated field with the names of its
 // current relation in the database. Clients can send names that were generated
 // for the current relation, or leave out names that they do not know.
-func (r *Relation) KeepNames(current *Relation) {
+//
+// Both sides of a many-to-many relation use the same names, so it reports an error
+// if one of them was changed.
+func (r *Relation) KeepNames(current *Relation) error {
 	if r == nil || current == nil || r.Type != current.Type || r.Owner != current.Owner {
-		return
+		return nil
 	}
 
 	for _, name := range []struct {
@@ -126,7 +129,16 @@ func (r *Relation) KeepNames(current *Relation) {
 		} else if !name.generated && *name.updated == "" {
 			*name.updated = name.current
 		}
+
+		if r.Type.IsM2M() && *name.updated != "" && *name.updated != name.current {
+			return fmt.Errorf(
+				"the junction table and its columns cannot be changed from '%s' to '%s' after a relation is created",
+				name.current, *name.updated,
+			)
+		}
 	}
+
+	return nil
 }
 
 // Clone clone the relation
