@@ -2,6 +2,7 @@ package fs
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"path"
 	"regexp"
 	"strconv"
@@ -26,7 +27,7 @@ var dashRegexp = regexp.MustCompile(`\-+`)
 //   - IsAllowedMime(mime string): Checks if the provided MIME type is allowed for upload based on a predefined list of allowed file types.
 //     Returns true if the MIME type is allowed, false otherwise.
 //   - UploadFilePath(filename string): Generates a path for uploading a file based on the current time and the provided filename.
-//     The path includes the year and month as directories, followed by a timestamp and the sanitized filename.
+//     The path includes the year and month as directories, followed by a timestamp, a random number and the sanitized filename.
 //
 // Usage:
 // DiskBase is intended to be used as a foundational component for managing file storage. It can be embedded in other structs
@@ -67,6 +68,7 @@ func (r *DiskBase) UploadFilePath(filename string) string {
 	return path.Join(
 		strconv.Itoa(now.Year()),
 		fmt.Sprintf("%02d", int(now.Month())),
-		fmt.Sprintf("%d_%s", now.UnixMicro(), filename),
+		// The time alone is not unique, files can be uploaded at the same moment.
+		fmt.Sprintf("%d-%08x_%s", now.UnixMicro(), rand.Uint32(), filename),
 	)
 }

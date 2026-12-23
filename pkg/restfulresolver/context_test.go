@@ -369,6 +369,7 @@ func TestContextFiles(t *testing.T) {
 	mw := multipart.NewWriter(body)
 	file, err := os.Open(filePath)
 	assert.NoError(t, err)
+	defer func() { assert.NoError(t, file.Close()) }()
 
 	w, err := mw.CreateFormFile("field", filePath)
 	assert.NoError(t, err)

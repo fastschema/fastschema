@@ -81,20 +81,17 @@ func (r *BaseRcloneDisk) PutMultipart(
 		return nil, err
 	}
 
-	fileHeader := make([]byte, 512)
+	defer func() { _ = f.Close() }()
 
-	if _, err := f.Read(fileHeader); err != nil {
-		return nil, err
-	}
-
-	if _, err := f.Seek(0, 0); err != nil {
+	fileType, err := fs.DetectReaderContentType(f)
+	if err != nil {
 		return nil, err
 	}
 
 	dst := ""
-	fileType := fs.DetectContentType(fileHeader)
+	mediaType, _, _ := strings.Cut(strings.ToLower(fileType), ";")
 
-	if fs.IsPage(m.Filename, fileType) || !r.IsAllowedMime(strings.ToLower(fileType)) {
+	if fs.IsPage(m.Filename, fileType) || !r.IsAllowedMime(mediaType) {
 		return nil, errors.New("file type is not allowed")
 	}
 

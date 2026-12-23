@@ -3,6 +3,8 @@ package restfulresolver
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -199,8 +201,9 @@ func (c *Context) Base() string {
 	return c.ctx.Protocol() + "://" + c.ctx.Hostname()
 }
 
+// Method returns the method of the request. It stays valid after the request.
 func (c *Context) Method() string {
-	return c.ctx.Method()
+	return strings.Clone(c.ctx.Method())
 }
 
 func (c *Context) RouteName() string {
@@ -211,8 +214,9 @@ func (c *Context) OriginalURL() string {
 	return c.ctx.OriginalURL()
 }
 
+// Path returns the path of the request. It stays valid after the request.
 func (c *Context) Path() string {
-	return c.ctx.Path()
+	return strings.Clone(c.ctx.Path())
 }
 
 func (c *Context) Response() *Response {
@@ -303,37 +307,40 @@ func (c *Context) Bind(v any) error {
 	return c.BodyParser(v)
 }
 
-func (c *Context) Files() ([]*fs.File, error) {
+// Files opens the uploaded files. Their readers are closed with fs.File.Close.
+func (c *Context) Files() (_ []*fs.File, err error) {
 	form, err := c.ctx.MultipartForm()
 	if err != nil {
 		return nil, err
 	}
 
 	files := make([]*fs.File, 0)
+	defer func() {
+		if err != nil {
+			for _, file := range files {
+				_ = file.Close()
+			}
+		}
+	}()
 
-	for _, fileHeaders := range form.File {
-		for _, fileHeader := range fileHeaders {
+	// The map has no order.
+	for _, field := range slices.Sorted(maps.Keys(form.File)) {
+		for _, fileHeader := range form.File[field] {
 			f, err := fileHeader.Open()
 			if err != nil {
 				return nil, err
 			}
 
-			m := make([]byte, 512)
-
-			if _, err := f.Read(m); err != nil {
-				return nil, err
-			}
-
-			if _, err := f.Seek(0, 0); err != nil {
-				return nil, err
-			}
-
-			files = append(files, &fs.File{
+			file := &fs.File{
 				Name:   fileHeader.Filename,
 				Size:   uint64(fileHeader.Size),
-				Type:   fs.DetectContentType(m),
 				Reader: f,
-			})
+			}
+			files = append(files, file)
+
+			if file.Type, err = fs.DetectReaderContentType(f); err != nil {
+				return nil, err
+			}
 		}
 	}
 

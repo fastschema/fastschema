@@ -56,6 +56,15 @@ type File struct {
 	Reader    io.Reader  `json:"-"`
 }
 
+// Close closes the reader of the file, if it can be closed.
+func (f *File) Close() error {
+	if closer, ok := f.Reader.(io.Closer); ok {
+		return closer.Close()
+	}
+
+	return nil
+}
+
 // DiskConfig holds the disk configuration
 type DiskConfig struct {
 	Name            string        `json:"name"`

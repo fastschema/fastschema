@@ -17,10 +17,22 @@ func (m *FileService) Upload(c fs.Context, _ any) (_ fs.Map, err error) {
 		return nil, errors.InternalServerError("Disk is not configured")
 	}
 
+	// Every file has an owner.
+	user := c.User()
+	if user == nil {
+		return nil, errors.Unauthorized("Only users can upload files")
+	}
+
 	files, err := c.Files()
 	if err != nil {
 		return nil, err
 	}
+
+	defer func() {
+		for _, file := range files {
+			_ = file.Close()
+		}
+	}()
 
 	for _, file := range files {
 		if fs.IsPage(file.Name, file.Type) {
@@ -35,10 +47,15 @@ func (m *FileService) Upload(c fs.Context, _ any) (_ fs.Map, err error) {
 			continue
 		}
 
-		savedFile, err := m.saveFile(c, file, c.User().ID)
+		savedFile, err := m.saveFile(c, file, user.ID)
 		if err != nil {
 			c.Logger().Errorf("Error saving file: %s", err)
 			errorFiles = append(errorFiles, file)
+
+			// Nothing refers to the stored file.
+			if err := m.Disk().Delete(c, file.Path); err != nil {
+				c.Logger().Errorf("Error deleting file that is not saved: %s", err)
+			}
 		} else {
 			uploadedFiles = append(uploadedFiles, savedFile)
 		}

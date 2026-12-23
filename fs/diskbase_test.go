@@ -61,3 +61,12 @@ func TestDiskBaseUploadFilePath(t *testing.T) {
 		assert.True(t, strings.HasSuffix(path, "_"+test))
 	}
 }
+
+// Files with the same name must not overwrite each other.
+func TestDiskBaseUploadFilePathUnique(t *testing.T) {
+	paths := map[string]bool{}
+	for range 1000 {
+		paths[(&DiskBase{}).UploadFilePath("image.png")] = true
+	}
+	assert.Len(t, paths, 1000)
+}

@@ -21,7 +21,6 @@ import (
 func TestBaseRcloneDiskPut(t *testing.T) {
 	ctx := context.TODO()
 	tmpDir := t.TempDir()
-	tmpFile := tmpDir + "/test.txt"
 	mockReader := bytes.NewReader([]byte("test"))
 	cfgMap := configmap.New()
 	cfgMap.Set("root", tmpDir)
@@ -47,7 +46,7 @@ func TestBaseRcloneDiskPut(t *testing.T) {
 
 	// Create a mock file1
 	file1 := &fs.File{
-		Path:   tmpFile,
+		Path:   "dir/test.txt", // relative to the root of the disk
 		Name:   "test.txt",
 		Reader: mockReader, // Provide a valid reader here
 		Size:   uint64(mockReader.Len()),
@@ -150,11 +149,34 @@ func TestBaseRcloneDiskPutMultipart(t *testing.T) {
 		IsAllowedMime:  b.IsAllowedMime,
 	}
 
-	newFile, err := r.PutMultipart(ctx, mockFileHeader(t, tmpFile), tmpFile)
+	newFile, err := r.PutMultipart(ctx, mockFileHeader(t, tmpFile), "dir/test.png")
 	assert.NoError(t, err)
 	assert.Equal(t, "test_local_disk", newFile.Disk)
 	assert.NotEmpty(t, newFile.Path)
 	assert.NotEmpty(t, newFile.URL)
+}
+
+func TestBaseRcloneDiskPutMultipartText(t *testing.T) {
+	disk, err := NewLocal(&RcloneLocalConfig{Name: "test", Root: t.TempDir()})
+	assert.NoError(t, err)
+
+	for _, content := range []string{"", "Some notes"} {
+		var b bytes.Buffer
+		w := multipart.NewWriter(&b)
+		part, err := w.CreateFormFile("file", "notes.txt")
+		assert.NoError(t, err)
+		_, err = io.WriteString(part, content)
+		assert.NoError(t, err)
+		assert.NoError(t, w.Close())
+		form, err := multipart.NewReader(&b, w.Boundary()).ReadForm(1024)
+		assert.NoError(t, err)
+
+		file, err := disk.PutMultipart(t.Context(), form.File["file"][0])
+		if assert.NoError(t, err) {
+			assert.Equal(t, "text/plain; charset=utf-8", file.Type)
+			assert.Equal(t, uint64(len(content)), file.Size)
+		}
+	}
 }
 
 func TestBaseRcloneDiskDelete(t *testing.T) {

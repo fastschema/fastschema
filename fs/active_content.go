@@ -1,6 +1,8 @@
 package fs
 
 import (
+	"errors"
+	"io"
 	"mime"
 	"net/http"
 	"path/filepath"
@@ -25,6 +27,22 @@ func DetectContentType(header []byte) string {
 	}
 
 	return http.DetectContentType(header)
+}
+
+// DetectReaderContentType detects the content type of what the reader returns. The
+// reader is at the start again after that.
+func DetectReaderContentType(reader io.ReadSeeker) (string, error) {
+	header := make([]byte, 512)
+	n, err := io.ReadFull(reader, header)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return "", err
+	}
+
+	if _, err := reader.Seek(0, io.SeekStart); err != nil {
+		return "", err
+	}
+
+	return DetectContentType(header[:n]), nil
 }
 
 // IsPage reports whether a file is an HTML page, an SVG image or the like, by its

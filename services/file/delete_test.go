@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/fastschema/fastschema/db"
@@ -104,6 +105,31 @@ func TestFileServiceDeleteURLRecord(t *testing.T) {
 	resp := utils.Must(server.Test(req))
 	defer func() { assert.NoError(t, resp.Body.Close()) }()
 	assert.Equal(t, 200, resp.StatusCode)
+}
+
+// An object that cannot be deleted must not keep the objects of the other files.
+func TestFileServiceDeleteContinuesAfterError(t *testing.T) {
+	ms, server := createFileService(t)
+	userID := utils.Must(utils.Must(ms.DB().Model("user")).CreateFromJSON(t.Context(),
+		`{"id": "00000000-0000-0000-0000-000000000001", "username": "test", "password": "test", "provider": "local"}`,
+	))
+	fileModel := utils.Must(ms.DB().Model("file"))
+	ids := []any{}
+	for _, name := range []string{"a.txt", "missing.txt", "z.txt"} {
+		ids = append(ids, utils.Must(fileModel.CreateFromJSON(t.Context(), fmt.Sprintf(
+			`{"disk": "local_test", "path": %q, "name": %q, "size": 4, "type": "text/plain", "owner_id": "%v"}`, name, name, userID,
+		))))
+		if name != "missing.txt" {
+			utils.Must(ms.Disk().PutReader(t.Context(), strings.NewReader("test"), 4, "text/plain", name))
+		}
+	}
+
+	resp := utils.Must(server.Test(httptest.NewRequest("DELETE", "/file", bytes.NewReader(utils.Must(json.Marshal(ids)))), -1))
+	defer func() { assert.NoError(t, resp.Body.Close()) }()
+	assert.Equal(t, 500, resp.StatusCode)
+	assert.Contains(t, utils.Must(utils.ReadCloserToString(resp.Body)), "1 of 3 files")
+	assert.Empty(t, storedFiles(t, ms.Disk().Root()))
+	assert.Equal(t, 0, utils.Must(fileModel.Query().Count(t.Context(), &db.QueryOption{})))
 }
 
 func TestFileServiceDeleteOfOtherUsers(t *testing.T) {

@@ -9,8 +9,10 @@ import (
 	"image/png"
 	"io"
 	"mime/multipart"
+	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/fastschema/fastschema/fs"
@@ -47,6 +49,7 @@ func createFileBody(t *testing.T) (*multipart.Writer, *bytes.Buffer) {
 	mw := multipart.NewWriter(body)
 	file, err := os.Open(filePath)
 	assert.NoError(t, err)
+	defer func() { assert.NoError(t, file.Close()) }()
 
 	w, err := mw.CreateFormFile("field", filePath)
 	assert.NoError(t, err)
@@ -71,6 +74,7 @@ func TestFileServiceUpload(t *testing.T) {
 	response := utils.Must(utils.ReadCloserToString(resp.Body))
 	assert.NoError(t, json.Unmarshal([]byte(response), &fileUploadResponse))
 	assert.Len(t, fileUploadResponse.Data["error"], 1)
+	assert.Empty(t, storedFiles(t, ms.Disk().Root()), "nothing refers to the file")
 
 	// Case 2: Error due to invalid file
 	userModel := utils.Must(ms.DB().Model("user"))
@@ -94,6 +98,58 @@ func TestFileServiceUpload(t *testing.T) {
 	response = utils.Must(utils.ReadCloserToString(resp.Body))
 	assert.NoError(t, json.Unmarshal([]byte(response), &fileUploadResponse))
 	assert.Len(t, fileUploadResponse.Data["success"], 1)
+	assert.Len(t, storedFiles(t, ms.Disk().Root()), 1)
+}
+
+func storedFiles(t *testing.T, root string) (files []string) {
+	t.Helper()
+	assert.NoError(t, filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() {
+			files = append(files, path)
+		}
+		return err
+	}))
+	return files
+}
+
+func TestFileServiceUploadSmallFiles(t *testing.T) {
+	ms, server := createFileService(t)
+	utils.Must(utils.Must(ms.DB().Model("user")).CreateFromJSON(t.Context(),
+		`{"id": "00000000-0000-0000-0000-000000000001", "username": "test", "password": "test", "provider": "local"}`,
+	))
+	body := new(bytes.Buffer)
+	mw := multipart.NewWriter(body)
+	utils.Must(mw.CreateFormFile("a", "empty.txt"))
+	_, err := io.WriteString(utils.Must(mw.CreateFormFile("b", "notes.txt")), "Some notes")
+	assert.NoError(t, err)
+	assert.NoError(t, mw.Close())
+
+	upload := func(user string) *http.Response {
+		req := httptest.NewRequest("POST", "/file/upload", bytes.NewReader(body.Bytes()))
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		req.Header.Set("X-Test-User", user)
+		return utils.Must(server.Test(req, -1))
+	}
+
+	resp := upload("")
+	defer func() { assert.NoError(t, resp.Body.Close()) }()
+	assert.Equal(t, 200, resp.StatusCode)
+	var result uploadResponse
+	assert.NoError(t, json.NewDecoder(resp.Body).Decode(&result))
+	assert.Empty(t, result.Data["error"])
+	if files := result.Data["success"]; assert.Len(t, files, 2) {
+		assert.Equal(t, "empty.txt", files[0].Name)
+		assert.Equal(t, uint64(0), files[0].Size)
+		assert.Equal(t, "notes.txt", files[1].Name)
+		assert.Equal(t, uint64(10), files[1].Size)
+		assert.Equal(t, "text/plain; charset=utf-8", files[1].Type)
+	}
+
+	// Guests can have the permission to upload files, but they are no users.
+	guestResp := upload("guest")
+	defer func() { assert.NoError(t, guestResp.Body.Close()) }()
+	assert.Equal(t, 401, guestResp.StatusCode)
+	assert.Len(t, storedFiles(t, ms.Disk().Root()), 2)
 }
 
 // Browsers run the scripts of these files on the origin of the dashboard.
