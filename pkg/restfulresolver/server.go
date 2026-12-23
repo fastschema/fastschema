@@ -58,7 +58,12 @@ func ErrorStatus(err error) int {
 // served as 500, because fiber only recognizes its own error type.
 func errorHandler(c *fiber.Ctx, err error) error {
 	c.Set(fiber.HeaderContentType, fiber.MIMETextPlainCharsetUTF8)
-	return c.Status(ErrorStatus(err)).SendString(err.Error())
+	message := err.Error()
+	if isDatabaseError(err) {
+		message = http.StatusText(http.StatusInternalServerError)
+	}
+
+	return c.Status(ErrorStatus(err)).SendString(message)
 }
 
 func New(config Config) *Server {

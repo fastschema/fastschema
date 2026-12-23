@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
+	"time"
 
 	fhws "github.com/fasthttp/websocket"
 	"github.com/fastschema/fastschema/fs"
@@ -12,12 +14,19 @@ import (
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/gofiber/contrib/websocket"
 	"github.com/gofiber/fiber/v2"
+	"github.com/valyala/fasthttp"
 )
 
 var closeNormals = []fs.WSCloseType{
 	fs.WSCloseNormalClosure,
 	fs.WSCloseGoingAway,
 }
+
+const (
+	// wsWriteTimeout is how long a client has to receive a message.
+	wsWriteTimeout    = 10 * time.Second
+	maxWSCloseMessage = 123
+)
 
 var errWSClientReleased = errors.New("wsclient: connection is closed")
 
@@ -45,7 +54,8 @@ func (c *WSClient) Close(msgs ...string) error {
 	return c.CloseWithCode(fs.WSCloseNormalClosure, append(msgs, "")[0])
 }
 
-// CloseWithCode closes the connection with the given code and message.
+// CloseWithCode closes the connection with the given code and message. The
+// connection is also closed if the message cannot be sent.
 func (c *WSClient) CloseWithCode(code fs.WSCloseType, msg string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -54,18 +64,32 @@ func (c *WSClient) CloseWithCode(code fs.WSCloseType, msg string) error {
 		return errWSClientReleased
 	}
 
-	if e := c.conn.WriteMessage(
-		websocket.CloseMessage,
-		websocket.FormatCloseMessage(code.Int(), msg),
-	); e != nil {
-		return fmt.Errorf("wsclient: failed to write close message: %w", e)
+	// The control frames of the protocol are limited to 125 bytes, including
+	// two bytes for the code.
+	if len(msg) > maxWSCloseMessage {
+		msg = strings.ToValidUTF8(msg[:maxWSCloseMessage], "")
 	}
 
-	if closeError := c.conn.Close(); closeError != nil {
-		return fmt.Errorf("wsclient: failed to close conn: %w", closeError)
+	writeErr := c.write(websocket.CloseMessage, websocket.FormatCloseMessage(code.Int(), msg))
+	closeErr := c.conn.Close()
+	if writeErr != nil {
+		return fmt.Errorf("wsclient: failed to write close message: %w", writeErr)
+	}
+
+	if closeErr != nil {
+		return fmt.Errorf("wsclient: failed to close conn: %w", closeErr)
 	}
 
 	return nil
+}
+
+// write writes a message. A peer that does not read must not block it forever.
+func (c *WSClient) write(messageType int, data []byte) error {
+	if err := c.conn.SetWriteDeadline(time.Now().Add(wsWriteTimeout)); err != nil {
+		return err
+	}
+
+	return c.conn.WriteMessage(messageType, data)
 }
 
 // Read reads the next message from the WebSocket connection.
@@ -86,7 +110,7 @@ func (c *WSClient) Write(data []byte, messageTypes ...fs.WSMessageType) error {
 		return errWSClientReleased
 	}
 
-	return c.conn.WriteMessage(messageTypes[0].Int(), data)
+	return c.write(messageTypes[0].Int(), data)
 }
 
 // release detaches the client from the connection. It must be called before the
@@ -121,29 +145,60 @@ type WSContext struct {
 	wsClient *WSClient
 }
 
+// CreateWSContext creates the context of a websocket handler. The handler runs
+// when the request is finished and fiber uses its context for other requests, so
+// c must be a copy that is made with copyRequestContext.
 func CreateWSContext(r *fs.Resource, c *fiber.Ctx, logger logger.Logger, wsClient *WSClient) *WSContext {
-	ctx := &WSContext{
+	canceled, _ := wsClient.conn.Locals(localCanceled).(<-chan struct{})
+
+	return &WSContext{
 		BaseContext: &Context{
-			ctx:      c,
-			args:     make(map[string]string),
-			resource: r,
-			logger:   logger,
+			ctx:         c,
+			fasthttpCtx: c.Context(),
+			canceled:    canceled,
+			args:        make(map[string]string),
+			resource:    r,
+			logger:      logger,
 		},
 		wsClient: wsClient,
 	}
+}
 
-	return ctx
+// copyRequestContext returns a context with a copy of the request, which stays
+// valid after the request is finished. Its response is not sent.
+func copyRequestContext(c *fiber.Ctx) *fiber.Ctx {
+	requestCtx := &fasthttp.RequestCtx{}
+	c.Request().CopyTo(&requestCtx.Request)
+
+	return c.App().AcquireCtx(requestCtx)
+}
+
+// Value returns the locals of the request like the context of other requests.
+func (c *WSContext) Value(key any) any {
+	if key, ok := key.(string); ok {
+		return c.Locals(key)
+	}
+
+	return nil
+}
+
+// IP returns the address of the client.
+func (c *WSContext) IP() string {
+	if ip, ok := c.Locals(localClientIP).(string); ok {
+		return ip
+	}
+
+	return c.wsClient.conn.IP()
+}
+
+// Next does nothing, there are no other handlers for a websocket.
+func (c *WSContext) Next() error {
+	return nil
 }
 
 func (c *WSContext) Arg(name string, defaults ...string) string {
-	pv := c.wsClient.conn.Params(name)
-	if pv != "" {
-		return pv
-	}
-
-	qv := c.wsClient.conn.Query(name, "")
-	if qv != "" {
-		return qv
+	if v := c.args[name]; v != "" {
+		return v
 	}
 
 	if len(defaults) > 0 {
@@ -200,10 +255,28 @@ func WSResourceHandler(r *fs.Resource, hooks *fs.Hooks, router *Router) {
 	})
 
 	router.fiberGroup.Get(path, func(ctx *fiber.Ctx) error {
+		request := copyRequestContext(ctx)
+		args := make(map[string]string)
+		for name, value := range CreateContext(r, ctx, router.logger).Args() {
+			args[strings.Clone(name)] = strings.Clone(value)
+		}
+
+		bodyLimit := ctx.App().Config().BodyLimit
 		handler := websocket.New(func(conn *websocket.Conn) {
+			// A message is limited like the body of other requests.
+			conn.SetReadLimit(int64(bodyLimit))
+
 			client := NewWSClient(conn)
 			defer client.release()
-			c := CreateWSContext(r, ctx, router.logger, client)
+			c := CreateWSContext(r, request, router.logger, client)
+			c.args = args
+
+			defer func() {
+				if r := recover(); r != nil {
+					logPanic(c.Logger(), r)
+					_ = client.CloseWithCode(fs.WSCloseInternalServerErr, "internal server error")
+				}
+			}()
 
 			if hooks != nil {
 				for _, hook := range hooks.PreResolve {

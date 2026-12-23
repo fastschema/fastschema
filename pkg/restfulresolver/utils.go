@@ -43,13 +43,7 @@ func TransformMiddlewares(inputs []fs.Middleware) []Handler {
 					err = errors.GetErrorByStatus(fiberError.Code, err)
 				}
 
-				result := fs.NewResult(nil, err)
-
-				if result.Error != nil && result.Error.Status != 0 {
-					c.Status(result.Error.Status)
-				}
-
-				return c.JSON(result)
+				return c.JSON(c.setErrorResult(fs.NewResult(nil, err)))
 			}
 
 			return nil

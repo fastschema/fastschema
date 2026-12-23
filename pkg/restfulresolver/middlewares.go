@@ -3,19 +3,25 @@ package restfulresolver
 import (
 	"fmt"
 	"net/http"
-	"runtime"
+	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
+	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/google/uuid"
 )
 
 const HeaderRequestID = "X-Request-Id"
 
+// maxRequestIDLength limits the IDs of clients, which are written to every log.
+const maxRequestIDLength = 128
+
 func MiddlewareRequestID(c *Context) error {
-	requestID := c.Header(HeaderRequestID)
-	if requestID == "" {
+	// The ID can be used after the request is finished, but the header can not.
+	requestID := strings.Clone(c.Header(HeaderRequestID))
+	if requestID == "" || len(requestID) > maxRequestIDLength {
 		requestIDUUID, err := uuid.NewV7()
 		if err != nil {
 			return err
@@ -111,23 +117,20 @@ func MiddlewareCors(c *Context) error {
 	return c.Next()
 }
 
-func MiddlewareRecover(c *Context) error {
+// MiddlewareRecover answers requests whose handler panics with an internal server
+// error. The reason is only written to the log.
+func MiddlewareRecover(c *Context) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err, ok := r.(error)
-			if !ok {
-				err = fmt.Errorf("%v", r)
-			}
-
-			stack := make([]byte, 4<<10)
-			length := runtime.Stack(stack, true)
-			msg := fmt.Sprintf("%v %s\n", err, stack[:length])
-			c.Logger().Error(msg, logger.LogContext{"recovered": true})
-			if err := c.Status(http.StatusBadRequest).JSON(fs.Map{"error": err.Error()}); err != nil {
-				c.Logger().Error(err)
-			}
+			logPanic(c.Logger(), r)
+			c.ctx.Response().ResetBody()
+			err = c.Status(http.StatusInternalServerError).JSON(fs.NewResult(nil, errors.InternalServerError()))
 		}
 	}()
 
 	return c.Next()
+}
+
+func logPanic(log logger.Logger, reason any) {
+	log.Error(fmt.Sprintf("%v %s\n", reason, debug.Stack()), logger.LogContext{"recovered": true})
 }

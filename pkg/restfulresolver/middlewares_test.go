@@ -2,6 +2,7 @@ package restfulresolver_test
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -59,8 +60,10 @@ func TestMiddlewares(t *testing.T) {
 	resp, err = server.Test(req3)
 	assert.NoError(t, err)
 	defer closeResponse(t, resp)
-	assert.Equal(t, 400, resp.StatusCode)
-	assert.Equal(t, `{"error":"test panic"}`, utils.Must(utils.ReadCloserToString(resp.Body)))
+	assert.Equal(t, 500, resp.StatusCode)
+	assert.Equal(t, `{"error":{"code":"500","message":"Internal Server Error"}}`, utils.Must(utils.ReadCloserToString(resp.Body)))
+	// The reason is only logged.
+	assert.Contains(t, fmt.Sprint(mockLogger.Messages), "test panic")
 }
 
 // requestLogs returns the log contexts of every "Request completed" entry.

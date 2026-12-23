@@ -53,6 +53,7 @@ func (r *RestfulResolver) init(logger logger.Logger) *RestfulResolver {
 		MiddlewareRequestID,
 		MiddlewareCookie,
 		CreateMiddlewareRequestLog(r.config.StaticFSs),
+		MiddlewareRecover, // The log needs the response of a panic, too.
 	}, TransformMiddlewares(r.config.ResourceManager.Middlewares)...)...)
 
 	var getHooks = func() *fs.Hooks {
@@ -234,11 +235,7 @@ func httpResourceHandler(r *fs.Resource, hooks *fs.Hooks, methodHandler MethodDa
 	methodHandler.Handler(methodHandler.Path, func(c *Context) error {
 		for _, hook := range hooks.PreResolve {
 			if err := hook(c); err != nil {
-				if c.result = fs.NewResult(nil, err); c.result.Error.Status != 0 {
-					c.Status(c.result.Error.Status)
-				}
-
-				return c.JSON(c.result)
+				return c.JSON(c.setErrorResult(fs.NewResult(nil, err)))
 			}
 		}
 
@@ -251,16 +248,13 @@ func httpResourceHandler(r *fs.Resource, hooks *fs.Hooks, methodHandler MethodDa
 		}
 
 		if c.result.Error != nil {
-			if c.result.Error.Status != 0 {
-				c.Status(c.result.Error.Status)
-			}
-			return c.JSON(c.result)
+			return c.JSON(c.setErrorResult(c.result))
 		}
 
 		// Check for SSE streaming - when Content-Type is text/event-stream,
 		// the handler has already set up streaming via SetBodyStreamWriter,
 		// so we should not write any additional body content.
-		contentType := string(c.ctx.Response().Header.ContentType())
+		contentType, _, _ := strings.Cut(string(c.ctx.Response().Header.ContentType()), ";")
 		if contentType == "text/event-stream" {
 			return nil
 		}
@@ -279,14 +273,17 @@ func httpResourceHandler(r *fs.Resource, hooks *fs.Hooks, methodHandler MethodDa
 				status = fiber.StatusOK
 			}
 
-			if httpResponse.Header != nil {
-				for key, values := range httpResponse.Header {
-					for _, value := range values {
+			for key, values := range httpResponse.Header {
+				for i, value := range values {
+					if i == 0 {
 						c.ctx.Set(key, value)
+					} else {
+						c.ctx.Response().Header.Add(key, value)
 					}
 				}
 			}
 
+			c.Status(status)
 			if httpResponse.File != "" {
 				return c.ctx.SendFile(httpResponse.File)
 			}
@@ -295,7 +292,7 @@ func httpResourceHandler(r *fs.Resource, hooks *fs.Hooks, methodHandler MethodDa
 				return c.ctx.SendStream(httpResponse.Stream)
 			}
 
-			return c.Status(status).Send(httpResponse.Body)
+			return c.Send(httpResponse.Body)
 		}
 
 		return c.JSON(c.result)
