@@ -1,8 +1,12 @@
 package mailer_test
 
 import (
+	"mime"
+	"net"
 	"net/mail"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/mailer"
@@ -93,4 +97,64 @@ func TestSmtpMethods(t *testing.T) {
 	err = smtpMailer.Send(sampleMail, from)
 	assert.NoError(t, err)
 	assert.Contains(t, string(mock.Backend.Messages[0]), "Test body")
+}
+
+func TestSMTPMessage(t *testing.T) {
+	mock, err := mailer.CreateMockSMTPServer()
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, mock.Close()) }()
+	smtpMailer, err := mailer.NewSMTPMailer("test", &mailer.SMTPConfig{
+		DefaultSenderMail: "sender@site.local",
+		Host:              mock.Host,
+		Port:              mock.Port,
+	})
+	require.NoError(t, err)
+
+	to := append(make([]string, 0, 3), "to@site.local")
+	require.NoError(t, smtpMailer.Send(&fs.Mail{
+		Subject: "Chào bạn\r\nX-Injected: yes",
+		To:      to,
+		CC:      []string{"cc@site.local"},
+		BCC:     []string{"hidden@site.local"},
+	}))
+	assert.Equal(t, []string{"to@site.local", "cc@site.local", "hidden@site.local"}, mock.Backend.Rcpts)
+	assert.Empty(t, to[:2][1], "the list of the caller has changed")
+
+	message := string(mock.Backend.Messages[0])
+	assert.NotContains(t, message, "hidden@site.local")
+	parsed, err := mail.ReadMessage(strings.NewReader(message))
+	require.NoError(t, err)
+	assert.Empty(t, parsed.Header.Get("X-Injected"))
+	assert.Equal(t, "cc@site.local", parsed.Header.Get("Cc"))
+	for _, char := range parsed.Header.Get("Subject") {
+		require.Less(t, char, rune(128), "header must be ASCII")
+	}
+	subject, err := new(mime.WordDecoder).DecodeHeader(parsed.Header.Get("Subject"))
+	require.NoError(t, err)
+	assert.Contains(t, subject, "Chào bạn")
+
+	assert.Error(t, smtpMailer.Send(&fs.Mail{To: []string{"to@site.local\r\nBcc: other@site.local"}}))
+}
+
+func TestSMTPTimeout(t *testing.T) {
+	// A server that accepts connections but never answers.
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer listener.Close()
+
+	mailer.SetSMTPTimeout(t, 200*time.Millisecond)
+	smtpMailer, err := mailer.NewSMTPMailer("test", &mailer.SMTPConfig{
+		Host: "127.0.0.1",
+		Port: listener.Addr().(*net.TCPAddr).Port,
+	})
+	require.NoError(t, err)
+
+	done := make(chan error, 1)
+	go func() { done <- smtpMailer.Send(&fs.Mail{To: []string{"to@site.local"}}) }()
+	select {
+	case err := <-done:
+		assert.Error(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Send waits forever")
+	}
 }
