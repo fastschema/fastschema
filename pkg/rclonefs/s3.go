@@ -87,7 +87,10 @@ func NewS3(config *RcloneS3Config) (fs.Disk, error) {
 		cfgMap.Set("use_already_exists", "false")
 	}
 
-	fsDriver, err := s3.NewFs(context.Background(), config.Name, config.Bucket+"/"+config.Root, cfgMap)
+	// The slash at the end tells rclone that the root is a directory. It asks the
+	// server otherwise, and takes an empty or unreachable directory for a file.
+	root := config.Bucket + "/" + strings.TrimRight(config.Root, "/") + "/"
+	fsDriver, err := s3.NewFs(context.Background(), config.Name, root, cfgMap)
 	if err != nil {
 		return nil, err
 	}
