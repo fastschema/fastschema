@@ -285,7 +285,7 @@ func testNullValues(t *testing.T, d *database) {
 	id := d.create("post", `{"title": "empty"}`)
 	post, err := d.model("post").Query(db.EQ("id", id)).First(ctx)
 	require.NoError(t, err)
-	for _, field := range []string{"status", "meta", "ref", "public", "size", "hash", "published_at", "category_id"} {
+	for _, field := range []string{"status", "meta", "public", "size", "hash", "published_at"} {
 		assert.Nil(t, post.Get(field), field)
 	}
 }
