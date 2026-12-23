@@ -1,6 +1,7 @@
 package entity
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/buger/jsonparser"
@@ -925,6 +926,61 @@ func TestGetStringNonStringValue(t *testing.T) {
 	// Should return default when value is not a string
 	result = entity.GetString("count", "default")
 	assert.Equal(t, "default", result)
+}
+
+func TestUnmarshalJSONReportsInvalidValues(t *testing.T) {
+	for _, data := range []string{
+		`{"a":{"b":nope}}`,
+		`{"a":{"b":"\x"}}`,
+		`{"a":["b","\x"]}`,
+		`{"a":[{"b":nope}]}`,
+		`{"a":[{"b":1},{"b" 2}]}`,
+		`{"a":01}`,
+		`{"a":[[1,nope]]}`,
+	} {
+		assert.NotPanics(t, func() {
+			_, err := NewEntityFromJSON(data)
+			assert.Error(t, err, data)
+		}, data)
+	}
+}
+
+func TestUnmarshalJSONKeepsValues(t *testing.T) {
+	for _, data := range []string{
+		`{"nested":{"empty":[],"list":[{"empty":[]}]},"lists":[[],[1]]}`,
+		`{"a":9007199254740993,"b":-9007199254740993,"c":[9223372036854775807],"d":[[9007199254740993]]}`,
+		`{"a":18446744073709551615,"b":9223372036854775808}`,
+		`{"a":1.5,"b":0,"c":-1,"d":null,"e":true,"f":"9007199254740993"}`,
+	} {
+		e, err := NewEntityFromJSON(data)
+		assert.NoError(t, err)
+		assert.Equal(t, data, e.String())
+	}
+
+	e, err := NewEntityFromJSON(`{"small":12,"exact":9007199254740992,"max":9223372036854775807,"unsigned":18446744073709551615}`)
+	assert.NoError(t, err)
+	assert.Equal(t, float64(12), e.Get("small"))
+	assert.Equal(t, float64(9007199254740992), e.Get("exact"))
+	assert.Equal(t, int64(9223372036854775807), e.Get("max"))
+	assert.Equal(t, uint64(18446744073709551615), e.Get("unsigned"))
+}
+
+func TestUnmarshalJSONLimitsDepth(t *testing.T) {
+	nested := func(depth int, open, end string) string {
+		return `{"a":` + strings.Repeat(open, depth) + "1" + strings.Repeat(end, depth) + "}"
+	}
+
+	for _, brackets := range [][2]string{{`{"a":`, "}"}, {"[", "]"}, {`[{"a":`, "}]"}} {
+		levels := len(brackets[1])
+		_, err := NewEntityFromJSON(nested(maxJSONDepth/levels-1, brackets[0], brackets[1]))
+		assert.NoError(t, err)
+		_, err = NewEntityFromJSON(nested(maxJSONDepth/levels, brackets[0], brackets[1]))
+		assert.ErrorIs(t, err, errJSONTooDeep)
+	}
+
+	// Brackets in strings are not levels.
+	_, err := NewEntityFromJSON(`{"a":"` + strings.Repeat(`{[\"`, 200) + `"}`)
+	assert.NoError(t, err)
 }
 
 func TestUnmarshalMalformedJSON(t *testing.T) {

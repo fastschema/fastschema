@@ -327,13 +327,14 @@ func (m *Mutation) ProcessUpdateFieldSet(entAdapter EntAdapter, k string, v any)
 
 			// Only short-circuit when the nested payload contains exclusively $clear/$add keys
 			if handledKeys > 0 && nested.Data().Len() == handledKeys {
-				if clearVal != nil {
+				// An empty list clears nothing, but without IDs all edges are cleared.
+				if clearVal != nil && !isEmptyEntities(clearVal) {
 					if err := m.ProcessFieldClear(entAdapter, k, clearVal); err != nil {
 						return err
 					}
 				}
 
-				if addVal != nil {
+				if addVal != nil && !isEmptyEntities(addVal) {
 					if err := m.ProcessFieldAdd(entAdapter, k, addVal); err != nil {
 						return err
 					}
@@ -374,4 +375,9 @@ func (m *Mutation) ProcessUpdateFieldSet(entAdapter EntAdapter, k string, v any)
 	}
 
 	return nil
+}
+
+func isEmptyEntities(value any) bool {
+	entities, ok := value.([]*entity.Entity)
+	return ok && len(entities) == 0
 }

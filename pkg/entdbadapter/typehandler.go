@@ -2,7 +2,6 @@ package entdbadapter
 
 import (
 	"database/sql"
-	"encoding/json"
 	"fmt"
 
 	"github.com/fastschema/fastschema/entity"
@@ -91,17 +90,17 @@ func assignTime(_ string, value any, _ *entity.Entity) (any, error) {
 	return nil, nil
 }
 
-func assignJSON(column string, value any, e *entity.Entity) (any, error) {
+func assignJSON(_ string, value any, _ *entity.Entity) (any, error) {
 	v, ok := value.(*[]byte)
 	if !ok {
 		return nil, fieldTypeError("*[]byte", value)
 	}
 	if v != nil && len(*v) > 0 {
-		existing := e.Get(column)
-		if err := json.Unmarshal(*v, &existing); err != nil {
+		decoded, err := entity.DecodeJSON(*v)
+		if err != nil {
 			return nil, fmt.Errorf("unmarshal field field_type_JSON: %w", err)
 		}
-		return existing, nil
+		return decoded, nil
 	}
 	return nil, nil
 }

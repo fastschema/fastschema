@@ -176,8 +176,11 @@ func (f *Field) IsValidValue(value any) bool {
 	// 	return utils.IsValidUInt(value)
 
 	case TypeFloat32, TypeFloat64:
-		_, ok := value.(float64)
-		return ok
+		// Large integers in JSON are not decoded to a float64.
+		switch value.(type) {
+		case float64, int64, uint64:
+			return true
+		}
 	}
 
 	return false

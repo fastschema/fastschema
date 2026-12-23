@@ -1,7 +1,6 @@
 package entity
 
 import (
-	"encoding/json"
 	"fmt"
 	"reflect"
 
@@ -73,11 +72,5 @@ func UnmarshalJSONValue(
 		valueData = fmt.Appendf(nil, "\"%s\"", string(valueData))
 	}
 
-	var value any
-
-	if err := json.Unmarshal(valueData, &value); err != nil {
-		return nil, err
-	}
-
-	return value, nil
+	return DecodeJSON(valueData)
 }
