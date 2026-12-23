@@ -73,12 +73,13 @@ type App struct {
 	pluginsManager      *plugins.Manager
 	migrationsNeeded    bool // the roles could not be read, see finishInit
 
-	serverMu     sync.Mutex // held while the server is created or shut down
-	shutdownOnce sync.Once
-	shutdownDone chan struct{} // closed when Shutdown is finished
-	shutdownErr  error
-	closeLogger  func() error // set if the app created the logger
-	stopping     atomic.Bool
+	serverMu           sync.Mutex // held while the server is created or shut down
+	shutdownOnce       sync.Once
+	shutdownDone       chan struct{} // closed when Shutdown is finished
+	shutdownErr        error
+	closeLogger        func() error // set if the app created the logger
+	stopSessionCleanup func()
+	stopping           atomic.Bool
 }
 
 func New(config *fs.Config) (_ *App, err error) {
@@ -520,11 +521,7 @@ func (a *App) prepareServer() error {
 		return err
 	}
 
-	// Start the audit-trail retention cleanup loop (no-op if disabled or
-	// retention is non-positive).
-	if a.config.AuditConfig.IsEnabled() {
-		a.services.Activity().StartRetentionCleanup(a.config.AuditConfig.RetentionDays)
-	}
+	a.startCleanup()
 
 	if !a.config.HideResourcesInfo {
 		a.resources.Print()
@@ -570,6 +567,23 @@ func (a *App) shutdownOnSignal() func() {
 	}
 }
 
+// startCleanup removes old data in the background until the app is shut down. The
+// caller holds serverMu.
+func (a *App) startCleanup() {
+	if a.stopSessionCleanup != nil || a.stopping.Load() {
+		return
+	}
+
+	a.stopSessionCleanup = a.services.Auth().StartSessionCleanup(a.Logger())
+
+	// No-op if the retention is non-positive.
+	if a.config.AuditConfig.IsEnabled() {
+		a.services.Activity().StartRetentionCleanup(a.config.AuditConfig.RetentionDays)
+	}
+}
+
+// HTTPAdaptor returns a handler that serves the app with the server of the caller.
+// Shutdown stops the background work and closes the database.
 func (a *App) HTTPAdaptor() (http.HandlerFunc, error) {
 	a.serverMu.Lock()
 	defer a.serverMu.Unlock()
@@ -581,6 +595,8 @@ func (a *App) HTTPAdaptor() (http.HandlerFunc, error) {
 	if err := a.resources.Init(); err != nil {
 		return nil, err
 	}
+
+	a.startCleanup()
 
 	if !a.config.HideResourcesInfo {
 		a.resources.Print()
@@ -629,6 +645,9 @@ func (a *App) shutdown() (err error) {
 
 	if a.services != nil {
 		a.services.Activity().StopRetentionCleanup()
+	}
+	if a.stopSessionCleanup != nil {
+		a.stopSessionCleanup()
 	}
 
 	if a.restResolver != nil {

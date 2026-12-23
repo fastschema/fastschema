@@ -369,14 +369,3 @@ func (as *AuthService) LogoutAll(c fs.Context, _ any) (bool, error) {
 
 	return true, nil
 }
-
-// CleanupExpiredSessions removes expired sessions from the database
-func (as *AuthService) CleanupExpiredSessions(c fs.Context) (int, error) {
-	result, err := db.Builder[*fs.Session](as.DB()).
-		Where(db.LT("expires_at", time.Now())).
-		Delete(c)
-	if err != nil {
-		return 0, err
-	}
-	return result, nil
-}

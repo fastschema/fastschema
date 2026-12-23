@@ -22,34 +22,18 @@ func (s *ActivityService) StartRetentionCleanup(retentionDays int) {
 		return
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	s.cleanupCancel = cancel
-
-	go s.runRetentionLoop(ctx, retentionDays)
+	// Purging on start lets a restart reclaim a backlog.
+	s.cleanupCancel = utils.RunPeriodically(cleanupInterval, func(ctx context.Context) error {
+		return s.purgeExpired(ctx, retentionDays)
+	})
 }
 
 // StopRetentionCleanup stops the background cleanup loop (no-op if not running).
+// It returns when the loop does not use the database anymore.
 func (s *ActivityService) StopRetentionCleanup() {
 	if s.cleanupCancel != nil {
 		s.cleanupCancel()
 		s.cleanupCancel = nil
-	}
-}
-
-func (s *ActivityService) runRetentionLoop(ctx context.Context, retentionDays int) {
-	// Purge once on start so a restart reclaims a backlog, then on each tick.
-	s.PurgeExpired(ctx, retentionDays)
-
-	ticker := time.NewTicker(cleanupInterval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			s.PurgeExpired(ctx, retentionDays)
-		}
 	}
 }
 
@@ -60,16 +44,22 @@ const purgeBatchSize = 1000
 // PurgeExpired deletes audit rows created before the retention cutoff. Errors
 // are logged and swallowed; cleanup is best-effort and must never crash the app.
 func (s *ActivityService) PurgeExpired(ctx context.Context, retentionDays int) {
+	_ = s.purgeExpired(ctx, retentionDays)
+}
+
+func (s *ActivityService) purgeExpired(ctx context.Context, retentionDays int) error {
 	cutoff := time.Now().UTC().AddDate(0, 0, -retentionDays)
 
 	affected, err := s.purge(ctx, cutoff)
-	if err != nil {
+	if err != nil && ctx.Err() == nil {
 		s.Logger().Warn(fmt.Sprintf("audit: retention cleanup failed: %v", err))
 	}
 
 	if affected > 0 {
 		s.Logger().Info(fmt.Sprintf("audit: retention cleanup removed %d expired rows", affected))
 	}
+
+	return err
 }
 
 func (s *ActivityService) purge(ctx context.Context, cutoff time.Time) (total int, err error) {
