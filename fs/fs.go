@@ -47,6 +47,7 @@ type File struct {
 	Type      string     `json:"type,omitempty" fs:"sortable;filterable"`
 	Size      uint64     `json:"size,omitempty" fs:"sortable;filterable"`
 	URL       string     `json:"url,omitempty" fs:"-"`
+	Error     string     `json:"error,omitempty" fs:"-"` // why the file was not uploaded
 	CreatedAt *time.Time `json:"created_at,omitempty" fs:"sortable;filterable"`
 	OwnerID   uuid.UUID  `json:"owner_id,omitempty" fs:"type=uuid;sortable;filterable"`
 	Owner     *User      `json:"owner,omitempty" fs.relation:"{'type':'o2m','schema':'user','field':'files','owner':false,'source_column':'owner_id'}"`

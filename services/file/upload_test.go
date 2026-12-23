@@ -74,6 +74,7 @@ func TestFileServiceUpload(t *testing.T) {
 	response := utils.Must(utils.ReadCloserToString(resp.Body))
 	assert.NoError(t, json.Unmarshal([]byte(response), &fileUploadResponse))
 	assert.Len(t, fileUploadResponse.Data["error"], 1)
+	assert.Contains(t, response, `"error":"The file could not be saved"`)
 	assert.Empty(t, storedFiles(t, ms.Disk().Root()), "nothing refers to the file")
 
 	// Case 2: Error due to invalid file
@@ -190,5 +191,8 @@ func TestFileServiceUploadActiveContent(t *testing.T) {
 		assert.NoError(t, resp.Body.Close())
 		assert.Len(t, result.Data["success"], utils.If(tt.allowed, 1, 0), tt.name)
 		assert.Len(t, result.Data["error"], utils.If(tt.allowed, 0, 1), tt.name)
+		for _, file := range result.Data["error"] {
+			assert.Equal(t, "Files of this type are not allowed", file.Error, tt.name)
+		}
 	}
 }

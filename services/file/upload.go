@@ -34,23 +34,29 @@ func (m *FileService) Upload(c fs.Context, _ any) (_ fs.Map, err error) {
 		}
 	}()
 
+	fail := func(file *fs.File, reason string) {
+		file.Error = reason
+		errorFiles = append(errorFiles, file)
+	}
+
+	// The errors of the disk and of the database are only for the log.
 	for _, file := range files {
 		if fs.IsPage(file.Name, file.Type) {
 			c.Logger().Errorf("Error uploading file: %s files are not allowed", file.Type)
-			errorFiles = append(errorFiles, file)
+			fail(file, "Files of this type are not allowed")
 			continue
 		}
 
 		if _, err := m.Disk().Put(c, file); err != nil {
 			c.Logger().Errorf("Error uploading file: %s", err)
-			errorFiles = append(errorFiles, file)
+			fail(file, "The file could not be stored")
 			continue
 		}
 
 		savedFile, err := m.saveFile(c, file, user.ID)
 		if err != nil {
 			c.Logger().Errorf("Error saving file: %s", err)
-			errorFiles = append(errorFiles, file)
+			fail(file, "The file could not be saved")
 
 			// Nothing refers to the stored file.
 			if err := m.Disk().Delete(c, file.Path); err != nil {
