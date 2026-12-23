@@ -24,6 +24,8 @@ type Tx struct {
 	driver dialect.Driver
 	client db.Client
 	config *db.Config
+
+	commitHooks db.CommitHooks
 }
 
 // NewTx creates a new transaction.
@@ -164,6 +166,7 @@ func (tx *Tx) Close() error {
 
 // Rollback rollbacks the transaction.
 func (tx *Tx) Rollback() error {
+	tx.commitHooks.Clear()
 	txDriver := tx.driver.(*TxDriver)
 	return txDriver.dialectTx.Rollback()
 }
@@ -171,7 +174,17 @@ func (tx *Tx) Rollback() error {
 // Commit commits the transaction.
 func (tx *Tx) Commit() error {
 	txDriver := tx.driver.(*TxDriver)
-	return txDriver.dialectTx.Commit()
+	if err := txDriver.dialectTx.Commit(); err != nil {
+		return err
+	}
+
+	tx.commitHooks.Run()
+	return nil
+}
+
+// CommitHooks returns the functions of db.AfterCommit.
+func (tx *Tx) CommitHooks() *db.CommitHooks {
+	return &tx.commitHooks
 }
 
 // IsTx returns true if the client is a transaction.

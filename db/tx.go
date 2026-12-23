@@ -61,7 +61,18 @@ func withSavepoint(tx Client, c context.Context, fn func(tx Client) error) (err 
 	// The savepoint has to be closed even if fn ended because c was canceled.
 	c = context.WithoutCancel(c)
 
+	var hooks *CommitHooks
+	hookCount := 0
+	if notifier, ok := tx.(commitNotifier); ok {
+		hooks = notifier.CommitHooks()
+		hookCount = hooks.len()
+	}
+
 	rollback := func() error {
+		if hooks != nil {
+			hooks.truncate(hookCount)
+		}
+
 		_, e := tx.Exec(c, "ROLLBACK TO SAVEPOINT "+name)
 		if e != nil {
 			// The work of fn cannot be undone separately. End the whole

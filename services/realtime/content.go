@@ -76,14 +76,16 @@ func (rs *RealtimeService) ContentCreateHook(
 	dataCreate *entity.Entity,
 	id any,
 ) error {
-	go rs.Broadcast([]string{
-		"content." + schema.Name,
-		fmt.Sprintf("content.%s.create", schema.Name),
-		fmt.Sprintf("content.%s.create.%v", schema.Name, id),
-	}, &RealtimeCreateData{
-		Schema: schema,
-		ID:     id,
-		Data:   dataCreate,
+	db.AfterCommit(ctx, func() {
+		go rs.Broadcast([]string{
+			"content." + schema.Name,
+			fmt.Sprintf("content.%s.create", schema.Name),
+			fmt.Sprintf("content.%s.create.%v", schema.Name, id),
+		}, &RealtimeCreateData{
+			Schema: schema,
+			ID:     id,
+			Data:   dataCreate,
+		})
 	})
 
 	return nil
@@ -113,12 +115,14 @@ func (rs *RealtimeService) ContentUpdateHook(
 		)
 	}
 
-	go rs.Broadcast(topics, &RealtimeUpdateData{
-		Schema:           schema,
-		Predicates:       predicates,
-		UpdateData:       updateData,
-		OriginalEntities: originalEntities,
-		Affected:         affected,
+	db.AfterCommit(ctx, func() {
+		go rs.Broadcast(topics, &RealtimeUpdateData{
+			Schema:           schema,
+			Predicates:       predicates,
+			UpdateData:       updateData,
+			OriginalEntities: originalEntities,
+			Affected:         affected,
+		})
 	})
 
 	return nil
@@ -147,11 +151,13 @@ func (rs *RealtimeService) ContentDeleteHook(
 		)
 	}
 
-	go rs.Broadcast(topics, &RealtimeDeleteData{
-		Schema:           schema,
-		Predicates:       predicates,
-		OriginalEntities: originalEntities,
-		Affected:         affected,
+	db.AfterCommit(ctx, func() {
+		go rs.Broadcast(topics, &RealtimeDeleteData{
+			Schema:           schema,
+			Predicates:       predicates,
+			OriginalEntities: originalEntities,
+			Affected:         affected,
+		})
 	})
 
 	return nil
