@@ -113,6 +113,11 @@ func (r *RestfulResolver) registerStatics() {
 			config = &fs.StaticConfig{}
 		}
 
+		var modifyResponse fiber.Handler
+		if config.Untrusted {
+			modifyResponse = neutralizeActiveContent
+		}
+
 		r.server.App.Static(staticResource.BasePath, staticResource.RootDir, fiber.Static{
 			Index:         config.Index,
 			Browse:        config.Browse,
@@ -121,8 +126,24 @@ func (r *RestfulResolver) registerStatics() {
 			ByteRange:     config.ByteRange,
 			Download:      config.Download,
 			CacheDuration: config.CacheDuration,
+
+			ModifyResponse: modifyResponse,
 		})
 	}
+}
+
+// neutralizeActiveContent keeps browsers from running the scripts of a file. The
+// file can still be used by pages, for example as an image.
+func neutralizeActiveContent(c *fiber.Ctx) error {
+	c.Set(fiber.HeaderXContentTypeOptions, "nosniff")
+
+	// A response that says "not modified" has no content type.
+	if fs.IsActiveContent(c.GetRespHeader(fiber.HeaderContentType)) || fs.IsPage(c.Path(), "") {
+		c.Set(fiber.HeaderContentDisposition, "attachment")
+		c.Set(fiber.HeaderContentSecurityPolicy, "sandbox")
+	}
+
+	return nil
 }
 
 func (r *RestfulResolver) Server() *Server {

@@ -23,6 +23,12 @@ func (m *FileService) Upload(c fs.Context, _ any) (_ fs.Map, err error) {
 	}
 
 	for _, file := range files {
+		if fs.IsPage(file.Name, file.Type) {
+			c.Logger().Errorf("Error uploading file: %s files are not allowed", file.Type)
+			errorFiles = append(errorFiles, file)
+			continue
+		}
+
 		if _, err := m.Disk().Put(c, file); err != nil {
 			c.Logger().Errorf("Error uploading file: %s", err)
 			errorFiles = append(errorFiles, file)

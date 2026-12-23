@@ -114,6 +114,7 @@ func (a *App) init() (err error) {
 					Compress:  true,
 					ByteRange: true,
 					Browse:    false,
+					Untrusted: true,
 				},
 			})
 		}
