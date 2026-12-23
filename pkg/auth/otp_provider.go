@@ -104,11 +104,8 @@ func (op *OTPProvider) RequestOTP(c fs.Context, req *OTPRequest) (*OTPResponse, 
 	}
 
 	// Check if user exists with this email (regardless of provider)
-	user, err := db.Builder[*fs.User](op.db()).
-		Where(db.EQ("email", email)).
-		Select("id", "email", "active").
-		First(c)
-	if err != nil && !db.IsNotFound(err) {
+	user, err := findUserByEmail(c, op.db(), req.Email, []string{"id", "email", "active"})
+	if err != nil {
 		c.Logger().Errorf("Error checking user: %v", err)
 		return nil, errors.InternalServerError(MSG_CHECKING_USER_ERROR)
 	}
@@ -119,16 +116,8 @@ func (op *OTPProvider) RequestOTP(c fs.Context, req *OTPRequest) (*OTPResponse, 
 		c.Logger().Errorf("Error generating session ID: %v", err)
 		return nil, errors.InternalServerError(MSG_OTP_SESSION_CREATE_ERROR)
 	}
-	if user == nil {
-		return &OTPResponse{
-			Message:   MSG_OTP_SENT,
-			SessionID: sessionID.String(),
-			ExpiresIn: otpConfig.GetExpiration(),
-		}, nil
-	}
-
-	// Check if user is active
-	if !user.Active {
+	if user == nil || !user.Active {
+		skipOTP()
 		return &OTPResponse{
 			Message:   MSG_OTP_SENT,
 			SessionID: sessionID.String(),
@@ -184,18 +173,7 @@ func (op *OTPProvider) RequestOTP(c fs.Context, req *OTPRequest) (*OTPResponse, 
 	}
 
 	expirationMinutes := max(otpConfig.GetExpiration()/60, 1)
-	mail := CreateOTPEmail(appName, email, otp, expirationMinutes)
-
-	go func() {
-		mailer := op.mailer()
-		if mailer == nil {
-			c.Logger().Error(MSG_MAILER_NOT_SET)
-			return
-		}
-		if err := mailer.Send(mail); err != nil {
-			c.Logger().Errorf("Error sending OTP email: %v", err)
-		}
-	}()
+	sendMail(c, op.mailer, CreateOTPEmail(appName, user.Email, otp, expirationMinutes))
 
 	return &OTPResponse{
 		Message:   MSG_OTP_SENT,

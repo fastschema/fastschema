@@ -155,6 +155,7 @@ func (la *LocalProvider) Register(c fs.Context, payload *Register) (*Activation,
 	// app-layer dedup and only trips the DB unique index — surfacing as a 500
 	// instead of a clean "user already exists". Hooks may also mutate the
 	// username; apply the result back so the persisted entity matches login.
+	payload.Username = strings.TrimSpace(payload.Username) // as LocalLogin does
 	if la.fireRegister != nil {
 		in := &fs.RegistrationInput{
 			Email:    payload.Email,
@@ -332,8 +333,8 @@ func (la *LocalProvider) sendActivationOTP(c fs.Context, email string) (*Activat
 	otpConfig := la.getOTPConfig()
 
 	// Validate email
-	email = strings.TrimSpace(strings.ToLower(email))
-	if email == "" || !utils.IsValidEmail(email) {
+	email = strings.TrimSpace(email)
+	if !utils.IsValidEmail(email) {
 		return nil, errors.UnprocessableEntity(MSG_INVALID_EMAIL)
 	}
 
@@ -342,13 +343,11 @@ func (la *LocalProvider) sendActivationOTP(c fs.Context, email string) (*Activat
 	}
 
 	// Find inactive user with this email
-	user, err := db.Builder[*fs.User](la.db()).
-		Where(db.EQ("email", email)).
-		Where(db.EQ("provider", la.Name())).
-		Where(db.EQ("active", false)).
-		Select("id", "email").
-		First(c)
-	if err != nil && !db.IsNotFound(err) {
+	user, err := findUserByEmail(
+		c, la.db(), email, []string{"id", "email"},
+		db.EQ("provider", la.Name()), db.EQ("active", false),
+	)
+	if err != nil {
 		c.Logger().Errorf("Error checking user: %v", err)
 		return nil, errors.InternalServerError(MSG_CHECKING_USER_ERROR)
 	}
@@ -356,6 +355,7 @@ func (la *LocalProvider) sendActivationOTP(c fs.Context, email string) (*Activat
 	// For security, always return success message even if user doesn't exist or is already active
 	dummySessionID, _ := uuid.NewV7()
 	if user == nil {
+		skipOTP()
 		return &Activation{
 			Activation: la.activationMethod,
 			SessionID:  dummySessionID.String(),
@@ -376,8 +376,7 @@ func (la *LocalProvider) sendActivationOTP(c fs.Context, email string) (*Activat
 		appName = "FastSchema"
 	}
 	expirationMinutes := max(otpConfig.GetExpiration()/60, 1)
-	mail := CreateActivationOTPEmail(appName, email, otp, expirationMinutes)
-	la.sendOTPEmail(c, mail)
+	sendMail(c, la.mailer, CreateActivationOTPEmail(appName, user.Email, otp, expirationMinutes))
 
 	return &Activation{
 		Activation: la.activationMethod,
@@ -406,24 +405,18 @@ func (la *LocalProvider) LocalLogin(c fs.Context, payload *LoginData) (*fs.User,
 		}
 	}
 	c.Local("keeppassword", "true")
-	user, err := db.Builder[*fs.User](la.db()).
-		Where(db.Or(
-			db.EQ("username", login),
-			db.EQ("email", login),
-		)).
-		Select(
-			"id",
-			"username",
-			"email",
-			"password",
-			"provider",
-			"provider_id",
-			"provider_username",
-			"active",
-			"roles",
-		).
-		First(c)
-	if err != nil && !db.IsNotFound(err) {
+	user, err := findUserByLogin(c, la.db(), login, []string{
+		"id",
+		"username",
+		"email",
+		"password",
+		"provider",
+		"provider_id",
+		"provider_username",
+		"active",
+		"roles",
+	})
+	if err != nil {
 		c.Logger().Error(err)
 		return nil, errors.InternalServerError(MSG_CHECKING_USER_ERROR)
 	}
@@ -433,16 +426,13 @@ func (la *LocalProvider) LocalLogin(c fs.Context, payload *LoginData) (*fs.User,
 		return nil, err
 	}
 
-	if user == nil {
+	if !checkPassword(user, payload.Password) {
 		return nil, errors.UnprocessableEntity(MSG_INVALID_LOGIN_OR_PASSWORD)
 	}
 
+	// Only the owner of the account may know that it is inactive.
 	if !user.Active {
 		return nil, errors.Unauthorized(MSG_USER_IS_INACTIVE)
-	}
-
-	if err := utils.CheckHash(payload.Password, user.Password); err != nil {
-		return nil, errors.UnprocessableEntity(MSG_INVALID_LOGIN_OR_PASSWORD)
 	}
 
 	la.rateLimiter.reset(c, rateLimitLogin, account)
@@ -463,12 +453,11 @@ func (la *LocalProvider) Recover(c fs.Context, data *Recovery) (*Activation, err
 		return nil, err
 	}
 
-	user, err := db.Builder[*fs.User](la.db()).
-		Where(db.EQ("email", data.Email)).
-		Where(db.EQ("provider", la.Name())).
-		Select("id", "email", "username").
-		First(c)
-	if err != nil && !db.IsNotFound(err) {
+	user, err := findUserByEmail(
+		c, la.db(), data.Email, []string{"id", "email", "username"},
+		db.EQ("provider", la.Name()),
+	)
+	if err != nil {
 		c.Logger().Error(err)
 		return nil, errors.InternalServerError(MSG_CHECKING_USER_ERROR)
 	}
@@ -478,6 +467,7 @@ func (la *LocalProvider) Recover(c fs.Context, data *Recovery) (*Activation, err
 	// For security, always return success even if user doesn't exist
 	if user == nil {
 		if la.IsOTPVerification() {
+			skipOTP()
 			dummySessionID, _ := uuid.NewV7()
 			return &Activation{
 				Activation: "sent",
@@ -522,8 +512,7 @@ func (la *LocalProvider) sendRecoveryOTP(c fs.Context, user *fs.User) (*Activati
 		appName = "FastSchema"
 	}
 	expirationMinutes := max(otpConfig.GetExpiration()/60, 1)
-	mail := CreateRecoveryOTPEmail(appName, user.Email, otp, expirationMinutes)
-	la.sendOTPEmail(c, mail)
+	sendMail(c, la.mailer, CreateRecoveryOTPEmail(appName, user.Email, otp, expirationMinutes))
 
 	return &Activation{
 		Activation: "sent",
@@ -800,16 +789,18 @@ func (la *LocalProvider) markSessionInactive(c fs.Context, sessionID uuid.UUID) 
 		Update(c, entity.New().Set("status", string(fs.SessionStatusInactive)))
 }
 
-// sendOTPEmail sends an OTP email asynchronously
-func (la *LocalProvider) sendOTPEmail(c fs.Context, email *fs.Mail) {
+// sendMail sends a mail in the background. It must not use the context there,
+// because the server reuses it for other requests.
+func sendMail(c fs.Context, getMailer func(names ...string) fs.Mailer, mail *fs.Mail) {
+	logger := c.Logger()
 	go func() {
-		mailer := la.mailer()
+		mailer := getMailer()
 		if mailer == nil {
-			c.Logger().Error(MSG_MAILER_NOT_SET)
+			logger.Error(MSG_MAILER_NOT_SET)
 			return
 		}
-		if err := mailer.Send(email); err != nil {
-			c.Logger().Errorf("Error sending OTP email: %v", err)
+		if err := mailer.Send(mail); err != nil {
+			logger.Errorf("Error sending email: %v", err)
 		}
 	}()
 }

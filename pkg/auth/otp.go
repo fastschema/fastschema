@@ -36,6 +36,12 @@ func HashOTP(otp string) (string, error) {
 	return utils.GenerateHash(otp)
 }
 
+// skipOTP takes as long as creating a code. Without it the time of a request tells
+// if there is a user with the email.
+func skipOTP() {
+	_, _ = HashOTP("000000")
+}
+
 // VerifyOTP verifies an OTP against its hash.
 // Returns true if the OTP matches, false otherwise.
 func VerifyOTP(otp, hash string) bool {

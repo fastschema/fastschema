@@ -100,12 +100,8 @@ func ValidateRegisterData(
 		return errors.BadRequest(MSG_INVALID_PASSWORD)
 	}
 
-	existingUser, err := db.Builder[*fs.User](dbClient).
-		Where(db.EQ("email", payload.Email)).
-		Select("id").
-		First(c)
-
-	if err != nil && !db.IsNotFound(err) {
+	existingUser, err := findUserByEmail(c, dbClient, payload.Email, []string{"id", "email", "provider"})
+	if err != nil {
 		logger.Error(MSG_CHECKING_USER_ERROR, err)
 		return errors.BadRequest(MSG_CHECKING_USER_ERROR)
 	}
@@ -116,6 +112,20 @@ func ValidateRegisterData(
 			msg = MSG_EXISTING_USER_WITH_EMAIL
 		}
 		return errors.BadRequest(msg)
+	}
+
+	if payload.Username != "" {
+		sameName, err := db.Builder[*fs.User](dbClient).
+			Where(db.EQ("username", payload.Username)).
+			Select("id").
+			First(c)
+		if err != nil && !db.IsNotFound(err) {
+			logger.Error(MSG_CHECKING_USER_ERROR, err)
+			return errors.BadRequest(MSG_CHECKING_USER_ERROR)
+		}
+		if sameName != nil {
+			return errors.BadRequest(MSG_USERNAME_NOT_AVAILABLE)
+		}
 	}
 
 	return nil
