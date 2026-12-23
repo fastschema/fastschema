@@ -21,6 +21,9 @@ func (rs *RoleService) Update(c fs.Context, _ any) (_ *fs.Role, err error) {
 	if err != nil {
 		return nil, errors.BadRequest(err.Error())
 	}
+	if updateRoleData == nil {
+		return nil, errors.BadRequest("The request has no body")
+	}
 	if err := checkSetsRoot(c, updateRoleData); err != nil {
 		return nil, err
 	}
