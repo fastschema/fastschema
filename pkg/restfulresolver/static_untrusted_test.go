@@ -15,9 +15,7 @@ import (
 
 // Files that users uploaded must not run scripts on the origin of the app.
 func TestStaticUntrustedFiles(t *testing.T) {
-	dir, err := os.MkdirTemp("", "static")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) }) // The server may still have open files.
+	dir := tempDir(t)
 	active := map[string]string{
 		"page.html":  "<script>1</script>",
 		"image.svg":  `<svg xmlns="http://www.w3.org/2000/svg"></svg>`,
@@ -65,4 +63,14 @@ func TestStaticUntrustedFiles(t *testing.T) {
 		assert.Equal(t, "nosniff", header("X-Content-Type-Options"), name)
 	}
 	assert.Empty(t, get("/site/page.html")("Content-Disposition"), "files of the application are trusted")
+}
+
+// tempDir is t.TempDir, but it does not fail if the server still has open files,
+// which cannot be removed on Windows.
+func tempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "static")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
 }

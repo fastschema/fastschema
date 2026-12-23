@@ -4,7 +4,9 @@ import (
 	"context"
 	"net/http"
 	"net/netip"
+	"runtime"
 	"strings"
+	"time"
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
@@ -115,18 +117,30 @@ func (r *RestfulResolver) registerStatics() {
 		}
 
 		var modifyResponse fiber.Handler
+		compress, cacheDuration := config.Compress, config.CacheDuration
 		if config.Untrusted {
 			modifyResponse = neutralizeActiveContent
+
+			// It would store a compressed copy next to the file, which would
+			// still be served after the file is deleted. The server compresses
+			// the response anyway.
+			compress = false
+
+			// Windows does not delete open files. The disk retries it for a
+			// second, so the server must not keep them open for longer.
+			if runtime.GOOS == "windows" && cacheDuration == 0 {
+				cacheDuration = 200 * time.Millisecond
+			}
 		}
 
 		r.server.App.Static(staticResource.BasePath, staticResource.RootDir, fiber.Static{
 			Index:         config.Index,
 			Browse:        config.Browse,
 			MaxAge:        config.MaxAge,
-			Compress:      config.Compress,
+			Compress:      compress,
 			ByteRange:     config.ByteRange,
 			Download:      config.Download,
-			CacheDuration: config.CacheDuration,
+			CacheDuration: cacheDuration,
 
 			ModifyResponse: modifyResponse,
 		})

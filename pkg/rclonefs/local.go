@@ -2,13 +2,16 @@ package rclonefs
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"os"
 	"strings"
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/rclone/rclone/backend/local"
+	rclonefs "github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/config/configmap"
+	"github.com/valyala/fasthttp"
 )
 
 type RcloneLocalConfig struct {
@@ -67,6 +70,23 @@ func (r *RcloneLocal) Root() string {
 
 func (r *RcloneLocal) LocalPublicPath() string {
 	return r.config.PublicPath
+}
+
+// Delete deletes a file. Older versions stored compressed copies next to the
+// files that were served, so they are deleted too.
+func (r *RcloneLocal) Delete(ctx context.Context, filePath string) error {
+	if err := r.BaseRcloneDisk.Delete(ctx, filePath); err != nil {
+		return err
+	}
+
+	for _, suffix := range fasthttp.FSCompressedFileSuffixes {
+		err := r.BaseRcloneDisk.Delete(ctx, filePath+suffix)
+		if err != nil && !errors.Is(err, rclonefs.ErrorObjectNotFound) {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // URL returns the URL of a file. The files are served at the public path, which

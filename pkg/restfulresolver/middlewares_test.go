@@ -89,10 +89,10 @@ func requestLogs(mockLogger *logger.MockLogger) []logger.LogContext {
 func newRequestLogTestResolver(t *testing.T, staticBasePath string) (*restfulresolver.RestfulResolver, *logger.MockLogger) {
 	t.Helper()
 
-	filesDir := t.TempDir()
+	filesDir := tempDir(t)
 	utils.WriteFile(filesDir+"/anh.png", "an image")
 
-	dashDir := t.TempDir()
+	dashDir := tempDir(t)
 	assert.NoError(t, utils.MkDirs(dashDir+"/dash"))
 	utils.WriteFile(dashDir+"/dash/index.html", "<html>spa</html>")
 
@@ -256,9 +256,9 @@ func TestMiddlewareRequestLogRoutePathIsStaticBasePath(t *testing.T) {
 		return err
 	})
 
-	filesDir := t.TempDir()
+	filesDir := tempDir(t)
 	utils.WriteFile(filesDir+"/anh.png", "an image")
-	dashDir := t.TempDir()
+	dashDir := tempDir(t)
 	assert.NoError(t, utils.MkDirs(dashDir+"/dash"))
 	utils.WriteFile(dashDir+"/dash/index.html", "<html>spa</html>")
 

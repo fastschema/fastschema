@@ -28,7 +28,7 @@ func TestNewRestResolver(t *testing.T) {
 		},
 	}
 
-	staticDir := t.TempDir()
+	staticDir := tempDir(t)
 	utils.WriteFile(staticDir+"/test.txt", "test")
 	staticFSs := []*fs.StaticFs{{
 		BasePath: "/static",
@@ -272,7 +272,7 @@ func TestNewRestResolverStart(t *testing.T) {
 func TestNewRestResolverStaticRootDir(t *testing.T) {
 	resourceManager := fs.NewResourcesManager()
 
-	staticDir := t.TempDir()
+	staticDir := tempDir(t)
 	utils.WriteFile(staticDir+"/file.txt", "rootdir content")
 
 	// Test with RootDir (not RootFS) and Config = nil to cover lines 62-77

@@ -18,11 +18,11 @@ import (
 func newShadowTestResolver(t *testing.T, publicPath string) *restfulresolver.RestfulResolver {
 	t.Helper()
 
-	publicDir := t.TempDir()
+	publicDir := tempDir(t)
 	assert.NoError(t, utils.MkDirs(publicDir+"/api/config"))
 	utils.WriteFile(publicDir+"/api/config/brand", `{"iam":"a real file on disk"}`)
 
-	dashDir := t.TempDir()
+	dashDir := tempDir(t)
 	assert.NoError(t, utils.MkDirs(dashDir+"/dash"))
 	utils.WriteFile(dashDir+"/dash/index.html", "<html>spa</html>")
 

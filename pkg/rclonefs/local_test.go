@@ -2,6 +2,7 @@ package rclonefs
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/rclone/rclone/backend/local"
@@ -44,8 +45,28 @@ func TestNewLocal(t *testing.T) {
 	fs, ok := rl.Fs.(*local.Fs)
 	assert.True(t, ok)
 	assert.Equal(t, rl.DiskName, fs.Name())
-	assert.Equal(t, rl.Root(), fs.Root())
+	// On Windows, rclone returns the root as an extended path.
+	wantRoot, err := os.Stat(rl.Root())
+	assert.NoError(t, err)
+	root, err := os.Stat(filepath.FromSlash(fs.Root()))
+	assert.NoError(t, err)
+	assert.True(t, os.SameFile(wantRoot, root), fs.Root())
 	assert.Equal(t, "/public", rl.LocalPublicPath())
+}
+
+func TestRcloneLocalDeleteCompressedCopies(t *testing.T) {
+	dir := t.TempDir()
+	disk, err := NewLocal(&RcloneLocalConfig{Name: "test", Root: dir})
+	assert.NoError(t, err)
+	for _, name := range []string{"a.txt", "a.txt.fasthttp.gz", "a.txt.fasthttp.br", "b.txt", "b.txt.fasthttp.gz"} {
+		assert.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("test"), 0o600))
+	}
+
+	assert.NoError(t, disk.Delete(t.Context(), "a.txt"))
+	entries, err := filepath.Glob(filepath.Join(dir, "*"))
+	assert.NoError(t, err)
+	assert.Equal(t, []string{filepath.Join(dir, "b.txt"), filepath.Join(dir, "b.txt.fasthttp.gz")}, entries)
+	assert.Error(t, disk.Delete(t.Context(), "a.txt"))
 }
 
 func TestRcloneLocalURLPublicPath(t *testing.T) {

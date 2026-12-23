@@ -54,7 +54,7 @@ func TestServerUse(t *testing.T) {
 func TestServerStatic(t *testing.T) {
 	server := restfulresolver.New(restfulresolver.Config{})
 	prefix := "/static"
-	root := t.TempDir()
+	root := tempDir(t)
 
 	err := utils.WriteFile(root+"/index.html", "index")
 	assert.NoError(t, err)
