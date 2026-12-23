@@ -121,6 +121,15 @@ func testGenerated(t *testing.T, create createClient) {
 		created := setUp(t)
 		seed(created)
 		config := created.Config()
+		if created.Dialect() == dialect.SQLite {
+			for _, statement := range []string{
+				"CREATE TRIGGER on_item AFTER UPDATE ON items BEGIN UPDATE shops SET name = 'a;b'; UPDATE shops SET name = name || 'c'; END",
+				"CREATE VIEW item_names AS SELECT name FROM items",
+			} {
+				_, err := created.Exec(ctx(), statement)
+				require.NoError(t, err)
+			}
+		}
 
 		dir := t.TempDir()
 		client := open(t, config, "manual", dir, shopBuilder(t, "float64", unit))
@@ -135,6 +144,12 @@ func testGenerated(t *testing.T, create createClient) {
 		assert.Equal(t, 1, count(client, "SELECT count(*) FROM items_labels"), "relations are kept")
 		_, err = client.DB().ExecContext(ctx(), "INSERT INTO items (id, name, shop_id) VALUES ('00000000-0000-0000-0000-000000000001', 'x', '00000000-0000-0000-0000-000000000009')")
 		assert.Error(t, err, "foreign keys are enforced again")
+
+		if client.Dialect() == dialect.SQLite {
+			_, err = client.Exec(ctx(), "UPDATE items SET name = name")
+			require.NoError(t, err)
+			assert.Equal(t, 1, count(client, "SELECT count(*) FROM shops, item_names WHERE shops.name = 'a;bc'"))
+		}
 
 		_, err = toolservice.MigrationNew(ctx(), client, "by hand")
 		require.NoError(t, err)

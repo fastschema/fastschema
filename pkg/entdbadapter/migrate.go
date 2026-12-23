@@ -32,7 +32,7 @@ func (d *Adapter) Migrate(
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	defer releaseMigrationConn(ctx, driver.Dialect(), conn)
 
 	atlasDriver, err := getAtlasMigrateDriver(driver.Dialect(), conn)
 	if err != nil {
@@ -54,18 +54,24 @@ func (d *Adapter) Migrate(
 	}
 	managed.rename(changes)
 
-	migrate, err := d.newEntMigrate(
-		driver,
-		migrationDir,
-		entSchema.WithForeignKeys(!disableForeignKeys),
-		entSchema.WithDiffHook(managed.diff(ctx)),
-		entSchema.WithApplyHook(func(next entSchema.Applier) entSchema.Applier {
-			return entSchema.ApplyFunc(func(ctx context.Context, conn entDialect.ExecQuerier, plan *atlasMigrate.Plan) error {
-				applied.Changes = append(applied.Changes, plan.Changes...)
-				return next.Apply(ctx, conn, plan)
-			})
-		}),
-	)
+	var migrate *entSchema.Atlas
+	triggers, err := loadTriggers(ctx, driver.Dialect(), conn)
+	if err == nil {
+		migrate, err = d.newEntMigrate(
+			driver,
+			migrationDir,
+			entSchema.WithForeignKeys(!disableForeignKeys),
+			entSchema.WithDiffHook(managed.diff(ctx)),
+			entSchema.WithApplyHook(func(next entSchema.Applier) entSchema.Applier {
+				return entSchema.ApplyFunc(func(ctx context.Context, conn entDialect.ExecQuerier, plan *atlasMigrate.Plan) error {
+					triggers.keep(plan)
+					applied.Changes = append(applied.Changes, plan.Changes...)
+					return next.Apply(ctx, conn, plan)
+				})
+			}),
+		)
+	}
+
 	if err == nil {
 		err = migrate.Create(ctx, append(d.tables, appendEntTables...)...)
 	}
@@ -132,7 +138,7 @@ func (d *Adapter) GenerateMigrationFiles(ctx context.Context, name string) error
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	defer releaseMigrationConn(ctx, driver.Dialect(), conn)
 
 	atlasDriver, err := getAtlasMigrateDriver(driver.Dialect(), conn)
 	if err != nil {
@@ -140,7 +146,16 @@ func (d *Adapter) GenerateMigrationFiles(ctx context.Context, name string) error
 	}
 
 	managed := loadManagedObjects(ctx, d.config, driver, atlasDriver, false)
-	migrate, err := d.newEntMigrate(driver, migrationDir, entSchema.WithDiffHook(managed.diff(ctx)))
+	triggers, err := loadTriggers(ctx, driver.Dialect(), conn)
+	if err != nil {
+		return err
+	}
+	migrate, err := d.newEntMigrate(
+		driver,
+		migrationDir,
+		entSchema.WithDiffHook(managed.diff(ctx)),
+		entSchema.WithFormatter(&migrationFormatter{dir: d.migrationDir, triggers: triggers}),
+	)
 	if err != nil {
 		return fmt.Errorf("failed to create migrate: %w", err)
 	}

@@ -44,11 +44,13 @@ func NextMigrationVersion(dir string) string {
 
 // migrationFormatter formats the files of a plan with their own version.
 type migrationFormatter struct {
-	dir     string
-	version string // of the last plan
+	dir      string
+	triggers sqliteTriggers
+	version  string // of the last plan
 }
 
 func (f *migrationFormatter) Format(plan *atlasMigrate.Plan) ([]atlasMigrate.File, error) {
+	f.triggers.keep(plan)
 	files, err := sqltool.GolangMigrateFormatter.Format(plan)
 	if err != nil {
 		return nil, err
@@ -96,7 +98,7 @@ func (d *Adapter) WithMigrationTx(
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	defer releaseMigrationConn(ctx, driver.Dialect(), conn)
 
 	if disableForeignKeys && driver.Dialect() == dialect.SQLite {
 		if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = off"); err != nil {
