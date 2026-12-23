@@ -5,6 +5,7 @@ import (
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/relationaccess"
 	"github.com/fastschema/fastschema/schema"
 )
 
@@ -20,6 +21,26 @@ func (cs *ContentService) checkRead(c fs.Context, s *schema.Schema) error {
 	}
 
 	return nil
+}
+
+// checkRelations checks if the user may read the related records that a request
+// selects or uses in a filter.
+func checkRelations(
+	access *relationaccess.Checker,
+	s *schema.Schema,
+	columns []string,
+	options db.RelationOptions,
+	predicates []*db.Predicate,
+) error {
+	if err := access.Fields(s, columns...); err != nil {
+		return err
+	}
+
+	if err := access.Options(s, options); err != nil {
+		return err
+	}
+
+	return access.Predicates(s, predicates...)
 }
 
 // checkWrite checks if the user of the request may create, update or delete the

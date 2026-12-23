@@ -8,6 +8,7 @@ import (
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/relationaccess"
 )
 
 // Pagination is a struct that contains pagination info and the data.
@@ -48,20 +49,23 @@ func (cs *ContentService) List(c fs.Context, _ any) (*Pagination, error) {
 		return nil, errors.BadRequest(err.Error())
 	}
 
-	columns := []string{}
-	total, err := model.Query(predicates...).Count(c, &db.QueryOption{})
+	relationOptions, err := db.ParseRelationOptions(c.Arg("select_options", ""))
 	if err != nil {
 		return nil, errors.BadRequest(err.Error())
 	}
 
+	columns := []string{}
+	access := relationaccess.New(c, cs.DB().SchemaBuilder())
 	if fields := c.Arg("select", ""); fields != "" {
 		columns = strings.Split(fields, ",")
-	} else if model.Schema().Name == "user" {
+	} else if model.Schema().Name == "user" && access.CanRead("role") {
 		columns = []string{"roles"}
 	}
+	if err := checkRelations(access, model.Schema(), columns, relationOptions, predicates); err != nil {
+		return nil, err
+	}
 
-	// Parse relation options for controlling relation field loading
-	relationOptions, err := db.ParseRelationOptions(c.Arg("select_options", ""))
+	total, err := model.Query(predicates...).Count(c, &db.QueryOption{})
 	if err != nil {
 		return nil, errors.BadRequest(err.Error())
 	}

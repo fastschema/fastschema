@@ -10,6 +10,7 @@ import (
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
 	"github.com/fastschema/fastschema/pkg/entdbadapter"
+	"github.com/fastschema/fastschema/pkg/relationaccess"
 	"github.com/fastschema/fastschema/pkg/restfulresolver"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
@@ -62,6 +63,14 @@ func createTestApp(t *testing.T) (*testApp, *rs.RealtimeService) {
 
 	realtimeService := rs.New(app)
 	resources := fs.NewResourcesManager()
+	resources.Hooks = func() *fs.Hooks {
+		return &fs.Hooks{PreResolve: []fs.Middleware{func(c fs.Context) error {
+			if c.Arg("deny") != "" {
+				relationaccess.SetPermissionCheck(c, func(string) bool { return false })
+			}
+			return nil
+		}}}
+	}
 	resources.Group("api").
 		Group("realtime").
 		Add(fs.NewResource("content", realtimeService.Content, &fs.Meta{WS: "/content"}))

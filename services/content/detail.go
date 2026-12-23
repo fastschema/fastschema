@@ -7,6 +7,7 @@ import (
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/relationaccess"
 	"github.com/fastschema/fastschema/pkg/utils"
 )
 
@@ -34,6 +35,11 @@ func (cs *ContentService) Detail(c fs.Context, _ any) (*entity.Entity, error) {
 	relationOptions, err := db.ParseRelationOptions(c.Arg("select_options", ""))
 	if err != nil {
 		return nil, errors.BadRequest(err.Error())
+	}
+
+	access := relationaccess.New(c, cs.DB().SchemaBuilder())
+	if err := checkRelations(access, model.Schema(), columns, relationOptions, nil); err != nil {
+		return nil, err
 	}
 
 	query := model.

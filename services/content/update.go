@@ -7,6 +7,7 @@ import (
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/relationaccess"
 )
 
 // isValidationError checks if the error is a client input validation error
@@ -70,6 +71,12 @@ func (cs *ContentService) BulkUpdate(c fs.Context, _ any) (int, error) {
 	)
 	if err != nil {
 		return 0, errors.BadRequest(err.Error())
+	}
+
+	// The number of changed records tells which ones match.
+	access := relationaccess.New(c, cs.DB().SchemaBuilder())
+	if err := access.Predicates(model.Schema(), predicates...); err != nil {
+		return 0, err
 	}
 
 	entity, err := c.Payload()
