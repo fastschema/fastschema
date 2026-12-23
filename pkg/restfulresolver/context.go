@@ -80,7 +80,13 @@ func (c *Context) Value(key any) any {
 	return c.fasthttpCtx.Value(key)
 }
 
+// IP returns the address of the client. The X-Forwarded-For header is only used
+// if the request comes from a trusted proxy.
 func (c *Context) IP() string {
+	if ip, ok := c.ctx.Locals(localClientIP).(string); ok {
+		return ip
+	}
+
 	return c.ctx.IP()
 }
 

@@ -31,6 +31,7 @@ type Config struct {
 	Hooks                  *Hooks                        `json:"-"`
 	HideResourcesInfo      bool                          `json:"hide_resources_info"`
 	MaxRequestBodySize     int                           `json:"max_request_body_size"` // in bytes, default is 4MB
+	TrustedProxies         []string                      `json:"trusted_proxies"`       // IP addresses or CIDR ranges of the reverse proxies in front of the app
 }
 
 func (ac *Config) Clone() *Config {
@@ -52,6 +53,7 @@ func (ac *Config) Clone() *Config {
 		HideResourcesInfo:  ac.HideResourcesInfo,
 		SystemSchemas:      append([]any{}, ac.SystemSchemas...),
 		MaxRequestBodySize: ac.MaxRequestBodySize,
+		TrustedProxies:     append([]string(nil), ac.TrustedProxies...),
 	}
 
 	if ac.DBConfig != nil {

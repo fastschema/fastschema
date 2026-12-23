@@ -18,6 +18,7 @@ import (
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/mailer"
 	"github.com/fastschema/fastschema/pkg/rclonefs"
+	"github.com/fastschema/fastschema/pkg/restfulresolver"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/pkg/zaplogger"
 	"github.com/fastschema/fastschema/plugins"
@@ -197,6 +198,14 @@ func (a *App) prepareConfig() (err error) {
 
 	if a.config.MaxRequestBodySize == 0 {
 		a.config.MaxRequestBodySize = utils.EnvInt("MAX_REQUEST_BODY_SIZE", 4*1024*1024) // 4MB
+	}
+
+	if len(a.config.TrustedProxies) == 0 {
+		a.config.TrustedProxies = splitCSVEnv("APP_TRUSTED_PROXIES")
+	}
+
+	if a.trustedProxies, err = restfulresolver.ParseTrustedProxies(a.config.TrustedProxies); err != nil {
+		return err
 	}
 
 	if a.config.Port == "" {

@@ -2,6 +2,7 @@ package restfulresolver
 
 import (
 	"net/http"
+	"net/netip"
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
@@ -22,6 +23,7 @@ type Config struct {
 	MaxRequestBodySize int
 	JSONEncoder        utils.JSONMarshal
 	Logger             logger.Logger
+	TrustedProxies     []netip.Prefix
 }
 
 // ErrorStatus reports the HTTP status an error is served with. It is the single
@@ -81,6 +83,10 @@ func New(config Config) *Server {
 	app.Use(compress.New(compress.Config{
 		Level: compress.LevelBestSpeed, // 1
 	}))
+
+	if len(config.TrustedProxies) > 0 {
+		app.Use(createMiddlewareClientIP(config.TrustedProxies))
+	}
 
 	return &Server{
 		App:    app,

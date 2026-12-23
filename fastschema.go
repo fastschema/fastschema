@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"os"
 	"sync"
 
@@ -54,6 +55,7 @@ type App struct {
 	openAPISpec         []byte
 	authProviders       map[string]fs.AuthProvider
 	jwtCustomClaimsFunc fs.JwtCustomClaimsFunc
+	trustedProxies      []netip.Prefix
 }
 
 func New(config *fs.Config) (_ *App, err error) {
@@ -435,6 +437,7 @@ func (a *App) Start() error {
 		Logger:             a.Logger(),
 		StaticFSs:          a.statics,
 		MaxRequestBodySize: a.config.MaxRequestBodySize,
+		TrustedProxies:     a.trustedProxies,
 	})
 
 	fmt.Printf("\n")
@@ -460,6 +463,7 @@ func (a *App) HTTPAdaptor() (http.HandlerFunc, error) {
 		Logger:             a.Logger(),
 		StaticFSs:          a.statics,
 		MaxRequestBodySize: a.config.MaxRequestBodySize,
+		TrustedProxies:     a.trustedProxies,
 	})
 
 	fmt.Printf("\n")

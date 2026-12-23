@@ -2,6 +2,7 @@ package restfulresolver
 
 import (
 	"net/http"
+	"net/netip"
 	"strings"
 
 	"github.com/fastschema/fastschema/fs"
@@ -22,6 +23,7 @@ type ResolverConfig struct {
 	StaticFSs          []*fs.StaticFs
 	AppName            string
 	MaxRequestBodySize int
+	TrustedProxies     []netip.Prefix // Proxies whose X-Forwarded-For header is used
 }
 
 func NewRestfulResolver(config *ResolverConfig) *RestfulResolver {
@@ -40,6 +42,7 @@ func (r *RestfulResolver) init(logger logger.Logger) *RestfulResolver {
 		Logger:             logger,
 		AppName:            r.config.AppName,
 		MaxRequestBodySize: r.config.MaxRequestBodySize,
+		TrustedProxies:     r.config.TrustedProxies,
 	})
 	r.server.Use(append([]Handler{
 		MiddlewareCors,
