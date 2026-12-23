@@ -1,0 +1,1 @@
+import{Gr as e,R as t,Yr as n}from"./index-Ds0nPk7Z.js";var r=n(e()),i={create:`default`,update:`secondary`,delete:`destructive`};const a=({action:e})=>(0,r.jsx)(t,{variant:e&&i[e]||`outline`,children:e??`unknown`});export{a as t};
