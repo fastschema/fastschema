@@ -103,8 +103,8 @@ func isPlainText(text string) bool {
 // UnmarshalJSON implements the json.Unmarshaler interface.
 //
 // Objects become entities and arrays of objects become slices of entities. An empty
-// array becomes nil, or an empty slice of entities inside of another value. Numbers become float64, or int64 and
-// uint64 if they are integers that a float64 cannot hold.
+// array becomes nil, or an empty slice of entities inside of another value. Numbers
+// become float64, or int64 and uint64 if they are integers that a float64 cannot hold.
 func (e *Entity) UnmarshalJSON(data []byte) (err error) {
 	if !validJSONDepth(data) {
 		return errJSONTooDeep
