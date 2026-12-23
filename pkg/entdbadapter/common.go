@@ -6,7 +6,6 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"reflect"
-	"strings"
 	"time"
 
 	atlasMigrate "ariga.io/atlas/sql/migrate"
@@ -113,47 +112,6 @@ func createEntColumn(f *schema.Field) *entSchema.Column {
 	}
 
 	return entColumn
-}
-
-// CreateDBDSN create a DSN string for the database connection
-func CreateDBDSN(config *db.Config) string {
-	dsn := ""
-
-	if config.Driver == "mysql" {
-		dsn = fmt.Sprintf(
-			"%s:%s@tcp(%s:%s)/%s?charset=utf8mb4&collation=utf8mb4_unicode_ci&parseTime=true&multiStatements=true",
-			config.User,
-			config.Pass,
-			config.Host,
-			config.Port,
-			config.Name,
-		)
-	}
-
-	if config.Driver == "pgx" {
-		dsn = fmt.Sprintf(
-			"host=%s port=%s user=%s dbname=%s password=%s sslmode=disable",
-			config.Host,
-			config.Port,
-			config.User,
-			config.Name,
-			config.Pass,
-		)
-	}
-
-	if config.Driver == "sqlite" {
-		if after, ok := strings.CutPrefix(config.Name, ":memory:"); ok {
-			name := after
-			return fmt.Sprintf("file:/fastschema_%s.db?vfs=memdb&_fk=1&_pragma=foreign_keys(1)", name)
-		}
-
-		dsn = fmt.Sprintf(
-			"file:%s?cache=shared&_fk=1&_pragma=foreign_keys(1)",
-			config.Name,
-		)
-	}
-
-	return dsn
 }
 
 func CreateDebugFN(config *db.Config) func(ctx context.Context, args ...any) {

@@ -1,0 +1,108 @@
+package entdbadapter
+
+import (
+	"database/sql"
+	"fmt"
+	"net"
+	"net/url"
+	"strings"
+
+	"github.com/fastschema/fastschema/db"
+	"github.com/go-sql-driver/mysql"
+)
+
+// mysqlTLS maps the SSL modes of PostgreSQL to the tls parameter of the MySQL
+// driver. The driver cannot check the certificate without the host name.
+var mysqlTLS = map[string]string{
+	"disable": "",
+	"allow":   "preferred",
+	"prefer":  "preferred",
+	"require": "skip-verify",
+
+	"verify-full": "true",
+}
+
+// sslMode returns the configured SSL mode. Connections are not encrypted by default.
+func sslMode(config *db.Config) string {
+	if config.SSLMode == "" {
+		return "disable"
+	}
+
+	return config.SSLMode
+}
+
+// CreateDBDSN create a DSN string for the database connection
+func CreateDBDSN(config *db.Config) string {
+	switch config.Driver {
+	case "mysql":
+		dsn := fmt.Sprintf(
+			"%s:%s@tcp(%s)/%s?charset=utf8mb4&collation=utf8mb4_unicode_ci&parseTime=true&multiStatements=true",
+			config.User,
+			config.Pass,
+			net.JoinHostPort(config.Host, config.Port),
+			url.PathEscape(config.Name),
+		)
+		if tls := mysqlTLS[sslMode(config)]; tls != "" {
+			dsn += "&tls=" + tls
+		}
+
+		return dsn
+
+	case "pgx":
+		settings := []string{}
+		for _, setting := range [][2]string{
+			{"host", config.Host},
+			{"port", config.Port},
+			{"user", config.User},
+			{"dbname", config.Name},
+			{"password", config.Pass},
+			{"sslmode", sslMode(config)},
+		} {
+			settings = append(settings, setting[0]+"="+quotePostgresSetting(setting[1]))
+		}
+
+		return strings.Join(settings, " ")
+
+	case "sqlite":
+		if name, ok := strings.CutPrefix(config.Name, ":memory:"); ok {
+			return fmt.Sprintf("file:/fastschema_%s.db?vfs=memdb&_fk=1&_pragma=foreign_keys(1)", sqlitePath.Replace(name))
+		}
+
+		return fmt.Sprintf("file:%s?cache=shared&_fk=1&_pragma=foreign_keys(1)", sqlitePath.Replace(config.Name))
+	}
+
+	return ""
+}
+
+// sqlitePath escapes the characters that end the path of a URI.
+var sqlitePath = strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23")
+
+func quotePostgresSetting(value string) string {
+	if value != "" && !strings.ContainsAny(value, " \t\r\n\v\f'\\") {
+		return value
+	}
+
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(value) + "'"
+}
+
+// openMySQL sets the credentials directly, because a DSN has no escapes for them.
+func openMySQL(config *db.Config) (*sql.DB, error) {
+	if _, ok := mysqlTLS[sslMode(config)]; !ok {
+		return nil, fmt.Errorf("the SSL mode %q is not supported for MySQL", config.SSLMode)
+	}
+
+	withoutCredentials := config.Clone()
+	withoutCredentials.User, withoutCredentials.Pass = "", ""
+	mysqlConfig, err := mysql.ParseDSN(CreateDBDSN(withoutCredentials))
+	if err != nil {
+		return nil, err
+	}
+	mysqlConfig.User, mysqlConfig.Passwd = config.User, config.Pass
+
+	connector, err := mysql.NewConnector(mysqlConfig)
+	if err != nil {
+		return nil, err
+	}
+
+	return sql.OpenDB(connector), nil
+}

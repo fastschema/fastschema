@@ -69,9 +69,12 @@ func NewEntClient(
 	}
 
 	schemaVersion := &atomic.Int64{}
-	if driverName == "pgx" {
+	switch driverName {
+	case "pgx":
 		db, err = openPgx(CreateDBDSN(config), schemaVersion)
-	} else {
+	case "mysql":
+		db, err = openMySQL(config)
+	default:
 		db, err = sql.Open(driverName, CreateDBDSN(config))
 	}
 	if err != nil {

@@ -149,6 +149,12 @@ type Config struct {
 	UseSoftDeletes     bool          `json:"use_soft_deletes"`
 	Hooks              func() *Hooks `json:"-"`
 
+	// SSLMode is the sslmode of PostgreSQL: disable (the default), allow, prefer,
+	// require, verify-ca or verify-full. MySQL connections support all of them
+	// except verify-ca. The certificate authority for PostgreSQL can be set with
+	// the environment variable PGSSLROOTCERT.
+	SSLMode string `json:"ssl_mode"`
+
 	// MigrationDropUnmanaged makes the tables of the schemas exactly like the
 	// schemas: indexes, foreign keys and checks that are not declared are dropped,
 	// and other column types are changed back. By default, a migration only does
@@ -191,6 +197,7 @@ func (c *Config) Clone() *Config {
 		DisableForeignKeys:     c.DisableForeignKeys,
 		UseSoftDeletes:         c.UseSoftDeletes,
 		Hooks:                  c.Hooks,
+		SSLMode:                c.SSLMode,
 		MigrationDropUnmanaged: c.MigrationDropUnmanaged,
 		MaxOpenConns:           c.MaxOpenConns,
 		MaxIdleConns:           c.MaxIdleConns,

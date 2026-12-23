@@ -799,6 +799,7 @@ func (a *App) createDBClient() (err error) {
 			Pass:                   utils.Env("DB_PASS"),
 			Host:                   utils.Env("DB_HOST", "localhost"),
 			Port:                   utils.Env("DB_PORT"),
+			SSLMode:                utils.Env("DB_SSLMODE"),
 			LogQueries:             utils.Env("DB_LOGGING", "false") == "true",
 			DisableForeignKeys:     utils.Env("DB_DISABLE_FOREIGN_KEYS", "false") == "true",
 			UseSoftDeletes:         utils.Env("DB_USE_SOFT_DELETES", "false") == "true",
