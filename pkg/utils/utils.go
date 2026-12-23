@@ -278,13 +278,15 @@ func IsValidUInt(v any) bool {
 }
 
 // IsValidEmail check if the given value is a valid email.
+var emailRegexp = regexp.MustCompile(`^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$`)
+
 func IsValidEmail(v any) bool {
 	email, ok := v.(string)
 	if !ok {
 		return false
 	}
 
-	return regexp.MustCompile(`^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$`).MatchString(email)
+	return emailRegexp.MatchString(email)
 }
 
 var dnsLabelRegexp = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -51,6 +52,18 @@ func RandomString(length int) string {
 	return string(result)
 }
 
+// hashSlots limits how many hashes are computed at the same time. Every one needs
+// 64 MB and 4 threads, so that many logins at once could use up the memory. More
+// of them would not finish earlier.
+var hashSlots = make(chan struct{}, max(2, runtime.GOMAXPROCS(0)/4))
+
+func argon2Key(input string, salt []byte, cfg *HashConfig) []byte {
+	hashSlots <- struct{}{}
+	defer func() { <-hashSlots }()
+
+	return argon2.IDKey([]byte(input), salt, cfg.Iterations, cfg.Memory, cfg.Threads, cfg.KeyLen)
+}
+
 type HashConfig struct {
 	Iterations uint32
 	Memory     uint32
@@ -75,7 +88,7 @@ func GenerateHash(input string) (string, error) {
 		return "", err
 	}
 
-	hash := argon2.IDKey([]byte(input), salt, cfg.Iterations, cfg.Memory, cfg.Threads, cfg.KeyLen)
+	hash := argon2Key(input, salt, cfg)
 	b64Salt := base64.RawStdEncoding.EncodeToString(salt)
 	b64Hash := base64.RawStdEncoding.EncodeToString(hash)
 	format := "$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s"
@@ -113,7 +126,7 @@ func CheckHash(input, hash string) error {
 	}
 
 	cfg.KeyLen = uint32(len(decodedHash))
-	comparisonHash := argon2.IDKey([]byte(input), salt, cfg.Iterations, cfg.Memory, cfg.Threads, cfg.KeyLen)
+	comparisonHash := argon2Key(input, salt, cfg)
 	valid := subtle.ConstantTimeCompare(decodedHash, comparisonHash) == 1
 
 	if !valid {

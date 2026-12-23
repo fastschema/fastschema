@@ -218,3 +218,24 @@ func TestRandomStringDoesNotRepeatItself(t *testing.T) {
 func TestCheckHashWithoutHash(t *testing.T) {
 	assert.Error(t, CheckHash("any password", "$argon2id$v=19$m=65536,t=3,p=4$c2FsdHNhbHRzYWx0c2FsdA$"))
 }
+
+// Every hash needs 64 MB, so requests must not be able to start any number of them.
+func TestHashesAreLimited(t *testing.T) {
+	for range cap(hashSlots) {
+		hashSlots <- struct{}{}
+	}
+	done := make(chan error)
+	go func() {
+		_, err := GenerateHash("password")
+		done <- err
+	}()
+	select {
+	case <-done:
+		t.Fatal("the hash did not wait")
+	case <-time.After(100 * time.Millisecond):
+	}
+	for range cap(hashSlots) {
+		<-hashSlots
+	}
+	assert.NoError(t, <-done)
+}
