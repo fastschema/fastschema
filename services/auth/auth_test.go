@@ -420,3 +420,32 @@ func TestCreateResource(t *testing.T) {
 	assert.NotNil(t, api.Find("api.auth.provider.login"))
 	assert.NotNil(t, api.Find("api.auth.provider.callback"))
 }
+
+func TestGetPermissionWildcardBoundary(t *testing.T) {
+	roleID := uuid.New()
+	tests := []struct {
+		permission, resource string
+		match                bool
+	}{
+		{"api.content.exam.*", "api.content.exam.list", true},
+		{"api.content.exam.*", "api.content.exam", true},
+		{"api.content.*", "api.content.exam.list", true},
+		{"api.*", "api.content.exam.list", true},
+		{".*", "api.content.exam.list", true},
+		{"api.content.exam.list", "api.content.exam.list", true},
+		{"api.content.exam.*", "api.content.exam_answer.list", false},
+		{"api.content.exam.*", "api.content.exams.list", false},
+		{"api.content.exam.*", "api.content.exam-2.list", false},
+		{"api.realtime.content.exam.*", "api.realtime.content.exam_answer.*", false},
+		{"api.content.exam.list", "api.content.exam.listing", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.permission+" "+tt.resource, func(t *testing.T) {
+			permission := &fs.Permission{Resource: tt.permission, Value: "allow"}
+			service := &as.AuthService{Roles: func() []*fs.Role {
+				return []*fs.Role{{ID: roleID, Permissions: []*fs.Permission{permission}}}
+			}}
+			assert.Equal(t, tt.match, service.GetPermission(roleID, tt.resource) != nil)
+		})
+	}
+}

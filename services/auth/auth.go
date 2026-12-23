@@ -242,6 +242,18 @@ func (as *AuthService) GetRolesFromIDs(ids []uuid.UUID) []*fs.Role {
 	return result
 }
 
+// matchResource reports whether a permission pattern covers a resource.
+// "a.b.*" covers "a.b" and everything below it, but not its sibling "a.b_c".
+func matchResource(pattern, resource string) bool {
+	if pattern == resource {
+		return true
+	}
+
+	parent, isWildcard := strings.CutSuffix(pattern, ".*")
+
+	return isWildcard && (parent == "" || resource == parent || strings.HasPrefix(resource, parent+"."))
+}
+
 func (as *AuthService) GetPermission(roleID uuid.UUID, resource string) *fs.Permission {
 	matchedRole := &fs.Role{
 		ID:          roleID,
@@ -255,11 +267,7 @@ func (as *AuthService) GetPermission(roleID uuid.UUID, resource string) *fs.Perm
 	}
 
 	for _, permission := range matchedRole.Permissions {
-		allowWildcard := strings.HasSuffix(permission.Resource, ".*") &&
-			strings.HasPrefix(resource, permission.Resource[:len(permission.Resource)-2])
-		allowExact := permission.Resource == resource
-
-		if allowWildcard || allowExact {
+		if matchResource(permission.Resource, resource) {
 			return permission
 		}
 	}
