@@ -51,7 +51,14 @@ func createFileService(t *testing.T) (*ms.FileService, *rr.Server) {
 	}))
 	resources := fs.NewResourcesManager()
 	resources.Middlewares = append(resources.Middlewares, func(c fs.Context) error {
-		c.Local("user", &fs.User{ID: uuid.MustParse("00000000-0000-0000-0000-000000000001")})
+		user := &fs.User{ID: uuid.MustParse("00000000-0000-0000-0000-000000000001")}
+		switch c.Header("X-Test-User") {
+		case "guest":
+			return c.Next()
+		case "root":
+			user = &fs.User{Roles: []*fs.Role{{Root: true}}}
+		}
+		c.Local("user", user)
 		return c.Next()
 	})
 	resources.Group("file").
