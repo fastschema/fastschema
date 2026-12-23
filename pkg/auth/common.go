@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
+	neturl "net/url"
 	"time"
 
 	"github.com/fastschema/fastschema/db"
@@ -16,6 +16,22 @@ import (
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/google/uuid"
 )
+
+const maxResponseSize = 1 << 20
+
+var requestTimeout = 15 * time.Second
+
+// httpClient returns the client for requests to auth providers. The default client
+// has no timeout, so that a login would wait forever if the provider does not
+// answer. An app can have changed its other settings.
+func httpClient() *http.Client {
+	client := *http.DefaultClient
+	if client.Timeout == 0 {
+		client.Timeout = requestTimeout
+	}
+
+	return &client
+}
 
 func SendConfirmationEmail(la *LocalProvider, logger logger.Logger, mail *fs.Mail) {
 	if la.activationMethod != "email" {
@@ -35,7 +51,7 @@ func CreateConfirmationURL(baseURL, appKey string, user *fs.User, purpose utils.
 	if token, err := utils.CreatePurposeToken(user.ID, purpose, appKey); err != nil {
 		return "", err
 	} else {
-		url, err := url.Parse(baseURL)
+		url, err := neturl.Parse(baseURL)
 		if err != nil {
 			return "", err
 		}
@@ -116,9 +132,14 @@ func SendRequest[T any](method, url string, headers map[string]string, requestBo
 		req.Header.Set(key, value)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := httpClient().Do(req)
 	if err != nil {
-		return t, err
+		// The error contains the URL, which can have an access token.
+		var urlError *neturl.Error
+		if errors.As(err, &urlError) {
+			err = urlError.Err
+		}
+		return t, fmt.Errorf("request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
@@ -126,9 +147,12 @@ func SendRequest[T any](method, url string, headers map[string]string, requestBo
 		return t, fmt.Errorf("request failed with status code %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
 	if err != nil {
 		return t, err
+	}
+	if len(body) > maxResponseSize {
+		return t, errors.New("response is too large")
 	}
 
 	if err := json.Unmarshal(body, &t); err != nil {

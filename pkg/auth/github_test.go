@@ -2,7 +2,10 @@ package auth_test
 
 import (
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/auth"
@@ -101,4 +104,68 @@ func TestGithubVerifyIDToken(t *testing.T) {
 	user, err := ga.VerifyIDToken(nil, fs.IDToken{})
 	assert.ErrorContains(t, err, "not implemented")
 	assert.Nil(t, user)
+}
+
+func oauthServer(t *testing.T, handler http.HandlerFunc) string {
+	t.Helper()
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
+func TestGithubUserWithoutID(t *testing.T) {
+	accessTokenURL := oauthServer(t, func(w RW, _ *http.Request) { _, _ = w.Write([]byte(`{"access_token":"mock"}`)) })
+	userURL := oauthServer(t, func(w RW, _ *http.Request) { _, _ = w.Write([]byte(`{"message":"no user"}`)) })
+	ga := createGithubAuth(fs.Map{"access_token_url": accessTokenURL, "user_info_url": userURL})
+	user, err := ga.Callback(&mockContext{args: map[string]string{"code": "mockCode"}})
+	assert.Error(t, err)
+	assert.Nil(t, user)
+}
+
+func TestSendRequestLimits(t *testing.T) {
+	t.Run("size", func(t *testing.T) {
+		url := oauthServer(t, func(w RW, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"login":"` + strings.Repeat("x", 2<<20) + `"}`))
+		})
+		_, err := auth.SendRequest[auth.GithubUserResponse]("GET", url, nil, nil)
+		assert.ErrorContains(t, err, "too large")
+	})
+
+	t.Run("time", func(t *testing.T) {
+		auth.SetRequestTimeout(t, 200*time.Millisecond)
+		release := make(chan struct{})
+		url := oauthServer(t, func(RW, *http.Request) { <-release })
+		defer close(release)
+		done := make(chan error, 1)
+		go func() {
+			_, err := auth.SendRequest[auth.GithubUserResponse]("GET", url+"?access_token=secret", nil, nil)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			assert.Error(t, err)
+			assert.NotContains(t, err.Error(), "secret")
+		case <-time.After(5 * time.Second):
+			t.Fatal("the request waits forever")
+		}
+	})
+
+	t.Run("time of the Google token exchange", func(t *testing.T) {
+		auth.SetRequestTimeout(t, 200*time.Millisecond)
+		release := make(chan struct{})
+		url := oauthServer(t, func(RW, *http.Request) { <-release })
+		defer close(release)
+		done := make(chan error, 1)
+		go func() {
+			_, err := createGoogleAuth(fs.Map{"access_token_url": url}).
+				Callback(&mockContext{args: map[string]string{"code": "mockCode"}})
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			assert.Error(t, err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("the request waits forever")
+		}
+	})
 }

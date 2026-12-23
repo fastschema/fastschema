@@ -145,3 +145,47 @@ func TestGoogleVerifyIDToken(t *testing.T) {
 		assert.Equal(t, "http://example.com/pic.jpg", user.ProviderProfileImage)
 	}
 }
+
+func TestGoogleUserInfo(t *testing.T) {
+	accessTokenURL := oauthServer(t, func(w RW, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token": "mock"}`))
+	})
+	tests := []struct {
+		name, response, id, email string
+	}{
+		{"v2", `{"id":"1","email":"a@site.local","verified_email":true}`, "1", "a@site.local"},
+		{"v3", `{"sub":"1","email":"a@site.local","email_verified":true}`, "1", "a@site.local"},
+		{"v2 not verified", `{"id":"1","email":"a@site.local","verified_email":false}`, "1", ""},
+		{"v3 not verified", `{"sub":"1","email":"a@site.local","email_verified":false}`, "1", ""},
+		{"no id", `{"email":"a@site.local"}`, "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			userURL := oauthServer(t, func(w RW, _ *http.Request) { _, _ = w.Write([]byte(tt.response)) })
+			ga := createGoogleAuth(fs.Map{"access_token_url": accessTokenURL, "user_info_url": userURL + "?access_token="})
+			user, err := ga.Callback(&mockContext{args: map[string]string{"code": "mockCode"}})
+			if tt.id == "" {
+				assert.Error(t, err)
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, tt.id, user.ProviderID)
+			assert.Equal(t, tt.email, user.Email)
+			assert.Equal(t, tt.email, user.Username)
+		})
+	}
+}
+
+func TestGoogleIDTokenWithUnverifiedEmail(t *testing.T) {
+	ga := createGoogleAuth().(*auth.GoogleAuthProvider)
+	for _, verified := range []any{false, "false"} {
+		ga.TokenValidator = func(context.Context, string, string) (*idtoken.Payload, error) {
+			return &idtoken.Payload{Subject: "1", Claims: map[string]any{"email": "a@site.local", "email_verified": verified}}, nil
+		}
+		user, err := ga.VerifyIDToken(&mockContext{}, fs.IDToken{IDToken: "valid"})
+		assert.NoError(t, err)
+		assert.Empty(t, user.Email)
+		assert.Empty(t, user.Username)
+	}
+}

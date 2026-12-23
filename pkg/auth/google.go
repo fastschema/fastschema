@@ -47,6 +47,37 @@ func (gu *GoogleUser) ToFSUser() *fs.User {
 	}
 }
 
+// googleUserInfo is the response of all versions of the userinfo endpoint.
+type googleUserInfo struct {
+	GoogleUser
+
+	Subject         string `json:"sub"`            // ID in version 3
+	VerifiedEmailV2 *bool  `json:"verified_email"` // version 2
+	VerifiedEmailV3 *bool  `json:"email_verified"` // version 3
+}
+
+func (info *googleUserInfo) user() (*GoogleUser, error) {
+	user := info.GoogleUser
+	if user.ID == "" {
+		user.ID = info.Subject
+	}
+	// Without the check everyone would share one account.
+	if user.ID == "" {
+		return nil, errors.New("google auth: user has no id")
+	}
+
+	verified := info.VerifiedEmailV2
+	if verified == nil {
+		verified = info.VerifiedEmailV3
+	}
+	if verified != nil && !*verified {
+		// The address may belong to someone else.
+		user.Email = ""
+	}
+
+	return &user, nil
+}
+
 type GoogleAuthProvider struct {
 	oauth          *oauth2.Config
 	userInfoURL    string
@@ -140,15 +171,13 @@ func (as *GoogleAuthProvider) VerifyIDToken(c fs.Context, t fs.IDToken) (_ *fs.U
 		// 	user.HD = v
 		// }
 
-		// if v, ok := c["email_verified"].(bool); ok {
-		// 	user.EmailVerified = v
-		// }
-
 		// if v, ok := c["name"].(string); ok {
 		// 	user.Name = v
 		// }
 
-		if v, ok := c["email"].(string); ok {
+		// An address that is not verified may belong to someone else.
+		verified := c["email_verified"] != false && c["email_verified"] != "false"
+		if v, ok := c["email"].(string); ok && verified {
 			googleUser.Email = v
 		}
 
@@ -169,12 +198,13 @@ func (as *GoogleAuthProvider) VerifyIDToken(c fs.Context, t fs.IDToken) (_ *fs.U
 }
 
 func (as *GoogleAuthProvider) getUser(code string) (*GoogleUser, error) {
-	token, err := as.oauth.Exchange(context.Background(), code)
+	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, httpClient())
+	token, err := as.oauth.Exchange(ctx, code)
 	if err != nil {
 		return nil, fmt.Errorf("google auth code exchange error: %w", err)
 	}
 
-	userResponse, err := SendRequest[GoogleUser](
+	userResponse, err := SendRequest[googleUserInfo](
 		"GET",
 		as.userInfoURL+token.AccessToken,
 		map[string]string{},
@@ -184,5 +214,5 @@ func (as *GoogleAuthProvider) getUser(code string) (*GoogleUser, error) {
 		return nil, err
 	}
 
-	return &userResponse, nil
+	return userResponse.user()
 }

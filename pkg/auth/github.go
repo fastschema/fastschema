@@ -100,6 +100,11 @@ func (ga *GithubAuthProvider) Callback(c fs.Context) (_ *fs.User, err error) {
 		return nil, err
 	}
 
+	// Without the check everyone would share the account of the user 0.
+	if githubUser.ID == 0 {
+		return nil, errors.New("github auth: user has no id")
+	}
+
 	return &fs.User{
 		Provider:         ga.Name(),
 		ProviderID:       strconv.Itoa(githubUser.ID),
