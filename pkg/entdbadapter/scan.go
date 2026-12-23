@@ -1,10 +1,12 @@
 package entdbadapter
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"reflect"
 
+	"entgo.io/ent/dialect"
 	dialectsql "entgo.io/ent/dialect/sql"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/schema"
@@ -133,6 +135,64 @@ func schemaAssignValues(
 	}
 
 	return nil
+}
+
+// queryEntities runs a query for entities of the schema. The values are converted by
+// the types of the fields, because most databases do not know types such as JSON.
+//
+// If there is a leading field, the first column belongs to it and not to the
+// entities. Its values are returned separately.
+func queryEntities(
+	ctx context.Context,
+	driver dialect.Driver,
+	s *schema.Schema,
+	leading *schema.Field,
+	query string,
+	args []any,
+) (entities []*entity.Entity, leadingValues []any, err error) {
+	rows := &dialectsql.Rows{}
+	if err := driver.Query(ctx, query, args, rows); err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+
+	columns, err := rows.Columns()
+	if err != nil {
+		return nil, nil, err
+	}
+	first := 0
+	if leading != nil {
+		first = 1
+	}
+
+	entities = []*entity.Entity{}
+	for rows.Next() {
+		values, err := schemaScanValues(s, columns[first:])
+		if err != nil {
+			return nil, nil, err
+		}
+		if leading != nil {
+			values = append([]any{columnScanValue(leading.Type)}, values...)
+		}
+		if err := rows.Scan(values...); err != nil {
+			return nil, nil, err
+		}
+
+		e := entity.New()
+		if leading != nil {
+			value, err := columnAssignValue(leading.Name, leading.Type, values[0], e)
+			if err != nil {
+				return nil, nil, err
+			}
+			leadingValues = append(leadingValues, value)
+		}
+		if err := schemaAssignValues(s, e, columns[first:], values[first:]); err != nil {
+			return nil, nil, err
+		}
+		entities = append(entities, e)
+	}
+
+	return entities, leadingValues, rows.Err()
 }
 
 // columnScanValue returns a pointer suitable for sql.Rows.Scan for the given field type.

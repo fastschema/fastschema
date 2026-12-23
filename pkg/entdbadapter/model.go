@@ -10,6 +10,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/expr"
+	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 )
 
@@ -112,6 +113,8 @@ func (m *Model) Query(predicates ...*db.Predicate) db.Querier {
 		entities:   []*entity.Entity{},
 	}
 
+	var removed []string
+	compared := false
 	q.querySpec = &sqlgraph.QuerySpec{
 		Node: &sqlgraph.NodeSpec{
 			Table: m.schema.Namespace,
@@ -129,7 +132,20 @@ func (m *Model) Query(predicates ...*db.Predicate) db.Querier {
 				return errors.New("assign called without calling ScanValues")
 			}
 			entity := q.entities[len(q.entities)-1]
-			return schemaAssignValues(m.schema, entity, columns, values)
+			if err := schemaAssignValues(m.schema, entity, columns, values); err != nil {
+				return err
+			}
+
+			// The columns of removed fields stay in the table.
+			if !compared {
+				compared = true
+				removed = utils.Filter(columns, func(column string) bool { return m.schema.Field(column) == nil })
+			}
+			for _, column := range removed {
+				entity.Delete(column)
+			}
+
+			return nil
 		},
 	}
 

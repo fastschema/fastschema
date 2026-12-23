@@ -59,7 +59,7 @@ func (q *Query) OnlyTrashed() db.Querier {
 	if len(q.predicates) > 0 && q.predicates[0].Field == "deleted_at" {
 		q.predicates[0] = db.Null("deleted_at", false)
 	} else {
-		q.predicates = append([]*db.Predicate{db.Null("deleted_at", true)}, q.predicates...)
+		q.predicates = append([]*db.Predicate{db.Null("deleted_at", false)}, q.predicates...)
 	}
 
 	return q
@@ -291,7 +291,7 @@ func (q *Query) buildQueryColumns() (*queryBuildResult, error) {
 					result.fkColumns = append(result.fkColumns, targetColumn)
 				}
 			}
-		} else if fieldName != q.model.entPrimaryColumn.Name {
+		} else {
 			result.directColumnNames = append(result.directColumnNames, fieldName)
 			result.allSelectsAreEdges = false
 		}
@@ -450,7 +450,16 @@ func (q *Query) Get(ctx context.Context) (_ []*entity.Entity, err error) {
 		return nil, err
 	}
 
-	// Load edges
+	return q.finish(ctx, entAdapter, option, buildResult)
+}
+
+// finish completes the entities that were read from the database.
+func (q *Query) finish(
+	ctx context.Context,
+	entAdapter EntAdapter,
+	option *db.QueryOption,
+	buildResult *queryBuildResult,
+) ([]*entity.Entity, error) {
 	if err := q.loadEdges(ctx, buildResult.edges); err != nil {
 		return nil, err
 	}
@@ -514,38 +523,15 @@ func (q *Query) getWithPerParentLimit(
 	// Build outer query with row_num filter
 	outer := builder.Select(allColumns...).From(inner)
 
-	// Apply row_num conditions for per-parent limit/offset
-	if cfg.offset > 0 {
-		outer.Where(sql.GT("row_num", cfg.offset))
-	}
-	if cfg.limit > 0 {
-		maxRowNum := cfg.offset + cfg.limit
-		outer.Where(sql.LTE("row_num", maxRowNum))
-	}
-
-	// Apply ordering to outer query (maintain order within each partition)
-	for _, term := range orderTerms {
-		outer.OrderBy(term.expr(term.column))
-	}
+	limitRowsPerParent(outer, cfg.limit, cfg.offset)
 
 	// Execute query
 	query, args := outer.Query()
-	entities, err := driverQuery(entAdapter.Driver(), ctx, query, args)
+	entities, _, err := queryEntities(ctx, entAdapter.Driver(), q.model.schema, nil, query, args)
 	if err != nil {
 		return nil, err
 	}
-
 	q.entities = entities
 
-	// Load edges
-	if err := q.loadEdges(ctx, buildResult.edges); err != nil {
-		return nil, err
-	}
-
-	if err := q.model.applyGetters(ctx, entAdapter, q.entities); err != nil {
-		return nil, err
-	}
-
-	option := q.Options()
-	return runPostDBQueryHooks(ctx, q.client, option, q.entities)
+	return q.finish(ctx, entAdapter, q.Options(), buildResult)
 }

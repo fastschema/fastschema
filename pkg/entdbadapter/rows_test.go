@@ -9,6 +9,7 @@ import (
 	dialectSql "entgo.io/ent/dialect/sql"
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
 	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/schema"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -31,6 +32,6 @@ func TestRowsError(t *testing.T) {
 	assert.ErrorIs(t, err, lost)
 
 	mock.ExpectQuery("SELECT").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1).RowError(0, lost))
-	_, _, err = (&edgeLoader{ctx: ctx}).executeM2MWindowQueryRaw(client.(EntAdapter), "SELECT id FROM users", nil)
+	_, _, err = queryEntities(ctx, client.(EntAdapter).Driver(), &schema.Schema{}, nil, "SELECT id FROM users", nil)
 	assert.ErrorIs(t, err, lost)
 }

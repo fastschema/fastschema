@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql/driver"
 	"fmt"
+	"slices"
 	"strings"
 
 	"entgo.io/ent/dialect/sql"
@@ -12,6 +13,10 @@ import (
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 )
+
+// maxParentsPerQuery is the number of parents whose edges are loaded with one query.
+// SQLite allows 32766 arguments and PostgreSQL 65535, and filters need some too.
+const maxParentsPerQuery = 10_000
 
 // edgeConfig describes how to load an edge based on relation.
 type edgeConfig struct {
@@ -86,18 +91,21 @@ func (e *edgeLoader) loadDirectEdge() error {
 	if err != nil {
 		return err
 	}
-	if len(parentRefs) == 0 {
-		return nil
+
+	for refs := range slices.Chunk(parentRefs, maxParentsPerQuery) {
+		// Step 2: Query neighbors
+		neighbors, err := e.queryNeighbors(cfg, refs)
+		if err != nil {
+			return err
+		}
+
+		// Step 3: Assign neighbors to parents
+		if err := e.assignNeighbors(cfg, neighbors, parentMap); err != nil {
+			return err
+		}
 	}
 
-	// Step 2: Query neighbors
-	neighbors, err := e.queryNeighbors(cfg, parentRefs)
-	if err != nil {
-		return err
-	}
-
-	// Step 3: Assign neighbors to parents
-	return e.assignNeighbors(cfg, neighbors, parentMap)
+	return nil
 }
 
 // buildDirectEdgeConfig (O2O,O2M) determines query parameters from relation.
@@ -300,11 +308,23 @@ func (e *edgeLoader) loadM2M() error {
 		return err
 	}
 
-	// Use window function approach if limit/offset is specified
-	if e.needsPerParentLimitOffset() {
-		return e.loadM2MWithWindowFunction(parentIDs, parentByID)
+	for ids := range slices.Chunk(parentIDs, maxParentsPerQuery) {
+		// Use window function approach if limit/offset is specified
+		if e.needsPerParentLimitOffset() {
+			err = e.loadM2MWithWindowFunction(ids, parentByID)
+		} else {
+			err = e.loadM2MWithJoin(ids, parentByID)
+		}
+		if err != nil {
+			return err
+		}
 	}
 
+	return nil
+}
+
+// loadM2MWithJoin loads all M2M edges of the parents.
+func (e *edgeLoader) loadM2MWithJoin(parentIDs []driver.Value, parentByID map[string]*entity.Entity) error {
 	// neighborParents maps neighbor ID → set of parent entities
 	neighborParents := make(map[string]map[*entity.Entity]struct{})
 
@@ -334,10 +354,11 @@ func (e *edgeLoader) loadM2M() error {
 
 // loadM2MWithWindowFunction loads M2M edges using window functions for per-parent limit/offset.
 func (e *edgeLoader) loadM2MWithWindowFunction(parentIDs []driver.Value, parentByID map[string]*entity.Entity) error {
-	colCfg := e.getM2MColumnConfig()
-
 	// Get edge columns
-	colResult, _ := buildEdgeColumns(e.edgeModel, e.edgeColumns, false, nil)
+	colResult, err := buildEdgeColumns(e.edgeModel, e.edgeColumns, false, nil)
+	if err != nil {
+		return err
+	}
 	cols := colResult.directColumns
 	if len(cols) == 0 || len(colResult.relationFields) > 0 || len(colResult.nestedFields) > 0 {
 		cols = e.edgeModel.DBColumns()
@@ -351,53 +372,78 @@ func (e *edgeLoader) loadM2MWithWindowFunction(parentIDs []driver.Value, parentB
 		return fmt.Errorf("client is not an ent adapter")
 	}
 
-	// Build the query with window function
-	entities, junctionValues, err := e.executeM2MWindowQuery(entAdapter, parentIDs, colCfg, cols)
+	edgeQuery, ok := e.edgeModel.Query().(*Query)
+	if !ok {
+		return fmt.Errorf("unexpected edge query type")
+	}
+	edgeQuery.fields = append(edgeQuery.fields, colResult.nestedFields...)
+	edgeQuery.fields = append(edgeQuery.fields, colResult.relationFields...)
+	if err := e.applyRelationOptions(edgeQuery); err != nil {
+		return err
+	}
+
+	option := edgeQuery.Options()
+	if err := runPreDBQueryHooks(e.ctx, edgeQuery.client, option); err != nil {
+		return err
+	}
+	buildResult, err := edgeQuery.buildQueryColumns()
 	if err != nil {
 		return err
 	}
 
-	if err := e.edgeModel.applyGetters(e.ctx, entAdapter, entities); err != nil {
+	// Build the query with window function
+	rows, junctionValues, err := e.executeM2MWindowQuery(entAdapter, edgeQuery, parentIDs, cols)
+	if err != nil {
 		return err
 	}
 
-	// Map neighbors to parents using junction values
-	for i, neighbor := range entities {
-		if i >= len(junctionValues) {
-			break
+	// A neighbor has a row for each of its parents. They share one entity, so that
+	// its own relations are loaded once.
+	neighbors := make(map[string]*entity.Entity, len(rows))
+	for i, row := range rows {
+		key := valueKey(row.ID())
+		if _, ok := neighbors[key]; !ok {
+			neighbors[key] = row
+			edgeQuery.entities = append(edgeQuery.entities, row)
 		}
 
-		junctionValue := junctionValues[i]
-		parent, ok := parentByID[valueKey(junctionValue)]
+		parent, ok := parentByID[valueKey(junctionValues[i])]
 		if !ok {
 			continue
 		}
 
 		// Append neighbor to parent's edge array
 		existing := parent.Get(e.field.Name).([]*entity.Entity)
-		parent.Set(e.field.Name, append(existing, neighbor))
+		parent.Set(e.field.Name, append(existing, neighbors[key]))
 	}
 
-	return nil
+	_, err = edgeQuery.finish(e.ctx, entAdapter, option, buildResult)
+	return err
 }
 
 // executeM2MWindowQuery builds and executes the M2M query with window functions.
+// It returns the rows of the edge query and the parent ID of each of them.
 func (e *edgeLoader) executeM2MWindowQuery(
 	entAdapter EntAdapter,
+	edgeQuery *Query,
 	parentIDs []driver.Value,
-	colCfg *m2mColumnConfig,
 	cols []string,
 ) ([]*entity.Entity, []any, error) {
 	rel := e.field.Relation
-	builder := sql.Dialect(entAdapter.Driver().Dialect())
+	colCfg := e.getM2MColumnConfig()
+	parentField, err := e.junctionField(colCfg)
+	if err != nil {
+		return nil, nil, err
+	}
 
+	builder := sql.Dialect(entAdapter.Driver().Dialect())
 	edgeTable := builder.Table(e.edgeModel.schema.Namespace)
 	junction := builder.Table(rel.JunctionTable)
 
 	// Build ORDER BY for window function
-	orderCols := []string{e.edgeModel.entPrimaryColumn.Name}
-	if e.relOpt != nil && e.relOpt.Sort != "" {
-		orderCols = []string{e.relOpt.Sort}
+	orderCols := edgeQuery.order
+	if len(orderCols) == 0 {
+		orderCols = []string{e.edgeModel.entPrimaryColumn.Name}
 	}
 	orderTerms, err := e.edgeModel.orderTerms(orderCols)
 	if err != nil {
@@ -431,20 +477,13 @@ func (e *edgeLoader) executeM2MWindowQuery(
 	// Add WHERE clause for parent IDs
 	inner.Where(sql.InValues(junction.C(colCfg.conditionColumn), parentIDs...))
 
-	// Apply filter predicate if specified
-	if e.relOpt != nil && e.relOpt.Filter != nil {
-		schemaBuilder := e.q.client.SchemaBuilder()
-		if schemaBuilder != nil {
-			predicates, err := db.CreatePredicatesFromRelationFilter(schemaBuilder, e.edgeModel.schema, e.relOpt.Filter)
-			if err != nil {
-				return nil, nil, fmt.Errorf("invalid relation filter for %s: %w", e.field.Name, err)
-			}
-			sqlPredicatesFn, err := createEntPredicates(entAdapter, e.edgeModel, predicates)
-			if err != nil {
-				return nil, nil, err
-			}
-			inner.Where(sql.And(sqlPredicatesFn(inner)...))
+	// Apply the predicates of the edge query, such as the filter option
+	if len(edgeQuery.predicates) > 0 {
+		sqlPredicatesFn, err := createEntPredicates(entAdapter, e.edgeModel, edgeQuery.predicates)
+		if err != nil {
+			return nil, nil, err
 		}
+		inner.Where(sql.And(sqlPredicatesFn(inner)...))
 	}
 
 	// Alias the inner query
@@ -453,100 +492,42 @@ func (e *edgeLoader) executeM2MWindowQuery(
 	// Build outer query with row_num filter
 	outerCols := append([]string{"_junction_parent_id"}, cols...)
 	outer := builder.Select(outerCols...).From(inner)
-
-	// Apply row_num conditions for per-parent limit/offset
-	if e.relOpt.Offset > 0 {
-		outer.Where(sql.GT("row_num", e.relOpt.Offset))
-	}
-	if e.relOpt.Limit > 0 {
-		maxRowNum := e.relOpt.Offset + e.relOpt.Limit
-		outer.Where(sql.LTE("row_num", maxRowNum))
-	}
-
-	// Apply ordering to outer query
-	for _, term := range orderTerms {
-		outer.OrderBy(term.expr(term.column))
-	}
+	limitRowsPerParent(outer, e.relOpt.Limit, e.relOpt.Offset)
 
 	// Execute query
 	query, args := outer.Query()
-	return e.executeM2MWindowQueryRaw(entAdapter, query, args)
+	return queryEntities(e.ctx, entAdapter.Driver(), e.edgeModel.schema, parentField, query, args)
 }
 
-// executeM2MWindowQueryRaw executes the raw M2M window query and parses results.
-func (e *edgeLoader) executeM2MWindowQueryRaw(
-	entAdapter EntAdapter,
-	query string,
-	args []any,
-) ([]*entity.Entity, []any, error) {
-	var rows = &sql.Rows{}
-	if err := entAdapter.Driver().Query(e.ctx, query, args, rows); err != nil {
-		return nil, nil, err
+// limitRowsPerParent applies the limit and offset to a query with a row_num for each
+// parent. The rows are sorted by it, because the columns that define the order may
+// not be selected.
+func limitRowsPerParent(outer *sql.Selector, limit, offset uint) {
+	if offset > 0 {
+		outer.Where(sql.GT("row_num", offset))
 	}
-	defer rows.Close()
-
-	var entities []*entity.Entity
-	var junctionValues []any
-
-	columns, err := rows.Columns()
-	if err != nil {
-		return nil, nil, err
+	if limit > 0 {
+		outer.Where(sql.LTE("row_num", offset+limit))
 	}
+	outer.OrderBy(sql.Asc("row_num"))
+}
 
-	for rows.Next() {
-		// Create scan destinations: first column is junction parent ID, rest are edge columns
-		values := make([]any, len(columns))
-
-		// Junction parent ID scanner (first column)
-		rel := e.field.Relation
-		junctionSchema := rel.JunctionSchema
-		colCfg := e.getM2MColumnConfig()
-		selectField := junctionSchema.Field(colCfg.selectColumn)
-		values[0] = columnScanValue(selectField.Type)
-
-		// Edge column scanners
-		for i := 1; i < len(columns); i++ {
-			colName := columns[i]
-			field := e.edgeModel.schema.Field(colName)
-			if field != nil {
-				values[i] = columnScanValue(field.Type)
-			} else {
-				values[i] = new(any)
-			}
-		}
-
-		if err := rows.Scan(values...); err != nil {
-			return nil, nil, err
-		}
-
-		// Extract junction value
-		junctionValue, err := columnAssignValue(colCfg.selectColumn, selectField.Type, values[0], entity.New())
-		if err != nil {
-			return nil, nil, err
-		}
-		junctionValues = append(junctionValues, junctionValue)
-
-		// Build entity from remaining columns
-		ent := entity.New()
-		for i := 1; i < len(columns); i++ {
-			colName := columns[i]
-			field := e.edgeModel.schema.Field(colName)
-			if field != nil {
-				val, err := columnAssignValue(colName, field.Type, values[i], ent)
-				if err != nil {
-					return nil, nil, err
-				}
-				ent.Set(colName, val)
-			}
-		}
-		entities = append(entities, ent)
+// junctionField returns the field of the junction table that refers to the parents.
+func (e *edgeLoader) junctionField(colCfg *m2mColumnConfig) (*schema.Field, error) {
+	rel := e.field.Relation
+	if rel.JunctionSchema == nil {
+		return nil, fmt.Errorf("relation %s.%s missing junction schema", rel.SourceSchemaName, rel.SourceFieldName)
 	}
 
-	if err := rows.Err(); err != nil {
-		return nil, nil, err
+	field := rel.JunctionSchema.Field(colCfg.selectColumn)
+	if field == nil {
+		return nil, fmt.Errorf(
+			"junction column %s not found for relation %s.%s",
+			colCfg.selectColumn, rel.SourceSchemaName, rel.SourceFieldName,
+		)
 	}
 
-	return entities, junctionValues, nil
+	return field, nil
 }
 
 // applyRelationOptions applies relation options (sort, filter, select, nested options) to an edge query.
@@ -627,11 +608,13 @@ func (e *edgeLoader) buildM2MQuery(
 	parentByID map[string]*entity.Entity,
 	neighborParents map[string]map[*entity.Entity]struct{},
 ) (*Query, error) {
-	rel := e.field.Relation
 	colCfg := e.getM2MColumnConfig()
 
 	// Get edge columns configuration
-	colResult, _ := buildEdgeColumns(e.edgeModel, e.edgeColumns, false, nil)
+	colResult, err := buildEdgeColumns(e.edgeModel, e.edgeColumns, false, nil)
+	if err != nil {
+		return nil, err
+	}
 
 	// Create base query
 	edgeQuery := e.edgeModel.Query()
@@ -648,13 +631,9 @@ func (e *edgeLoader) buildM2MQuery(
 	entEdgeQuery.querySpec.Predicate = e.buildM2MPredicate(parentIDs, colCfg, colResult)
 
 	// Get junction schema field for scan/assign
-	junctionSchema := rel.JunctionSchema
-	if junctionSchema == nil {
-		return nil, fmt.Errorf("relation %s.%s missing junction schema", rel.SourceSchemaName, rel.SourceFieldName)
-	}
-	selectField := junctionSchema.Field(colCfg.selectColumn)
-	if selectField == nil {
-		return nil, fmt.Errorf("junction column %s not found for relation %s.%s", colCfg.selectColumn, rel.SourceSchemaName, rel.SourceFieldName)
+	selectField, err := e.junctionField(colCfg)
+	if err != nil {
+		return nil, err
 	}
 
 	// Setup custom scan/assign to capture junction data
@@ -748,6 +727,10 @@ func (e *edgeLoader) setupM2MScanAssign(
 		neighborKey := valueKey(neighbor.ID())
 		if neighborParents[neighborKey] == nil {
 			neighborParents[neighborKey] = make(map[*entity.Entity]struct{})
+		} else {
+			// The neighbor has a row for each of its parents. They share the first
+			// entity, so that its own relations are loaded for all of them.
+			q.entities = q.entities[:len(q.entities)-1]
 		}
 		neighborParents[neighborKey][parent] = struct{}{}
 
