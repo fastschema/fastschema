@@ -85,6 +85,11 @@ func (cs *ContentService) List(c fs.Context, _ any) (*Pagination, error) {
 		return nil, err
 	}
 
+	order := c.Arg("sort", "-"+model.Schema().PrimaryKeyName())
+	if err := access.Order(model.Schema(), order); err != nil {
+		return nil, err
+	}
+
 	page, limit, err := pageAndLimit(c)
 	if err != nil {
 		return nil, err
@@ -99,7 +104,7 @@ func (cs *ContentService) List(c fs.Context, _ any) (*Pagination, error) {
 		Select(columns...).
 		Limit(limit).
 		Offset((page - 1) * limit).
-		Order(c.Arg("sort", "-"+model.Schema().PrimaryKeyName()))
+		Order(order)
 
 	// Apply relation options if provided
 	if relationOptions != nil {

@@ -73,10 +73,17 @@ func (ch *Checker) Fields(s *schema.Schema, fields ...string) error {
 // reads nothing of it, so only the relations before the last field count.
 func (ch *Checker) Predicates(s *schema.Schema, predicates ...*db.Predicate) error {
 	for _, predicate := range predicates {
-		if end := strings.LastIndex(predicate.Field, "."); end > 0 {
-			if _, err := ch.follow(s, predicate.Field[:end]); err != nil {
+		target, name := s, predicate.Field
+		if end := strings.LastIndex(name, "."); end > 0 {
+			var err error
+			if target, err = ch.follow(s, name[:end]); err != nil {
 				return err
 			}
+			name = name[end+1:]
+		}
+
+		if err := checkComparable(target, name); err != nil {
+			return err
 		}
 
 		if err := ch.Predicates(s, predicate.And...); err != nil {
@@ -86,6 +93,27 @@ func (ch *Checker) Predicates(s *schema.Schema, predicates ...*db.Predicate) err
 		if err := ch.Predicates(s, predicate.Or...); err != nil {
 			return err
 		}
+	}
+
+	return nil
+}
+
+// Order checks the fields that records are sorted by, such as "-created_at".
+func (ch *Checker) Order(s *schema.Schema, order string) error {
+	for _, field := range strings.Split(order, ",") {
+		if err := checkComparable(s, strings.TrimPrefix(strings.TrimSpace(field), "-")); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// checkComparable refuses to compare passwords. They are never returned, but the
+// result of a filter or the order of the records would tell something about them.
+func checkComparable(s *schema.Schema, field string) error {
+	if s != nil && s.Name == "user" && field == "password" {
+		return errors.BadRequest("Users cannot be filtered or sorted by password")
 	}
 
 	return nil
@@ -104,6 +132,10 @@ func (ch *Checker) Options(s *schema.Schema, options db.RelationOptions) error {
 		}
 
 		if err := ch.Fields(target, option.Select...); err != nil {
+			return err
+		}
+
+		if err := ch.Order(target, option.Sort); err != nil {
 			return err
 		}
 
