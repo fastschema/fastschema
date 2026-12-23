@@ -45,7 +45,7 @@ func TestMiddlewares(t *testing.T) {
 	assert.Equal(t, 500, resp.StatusCode)
 	assert.NotEmpty(t, resp.Header.Get("X-Request-Id"))
 	assert.Equal(t, "*", resp.Header.Get("Access-Control-Allow-Origin"))
-	assert.Equal(t, "GET, POST, PUT, DELETE, OPTIONS", resp.Header.Get("Access-Control-Allow-Methods"))
+	assert.Equal(t, "GET, POST, PUT, PATCH, DELETE, OPTIONS", resp.Header.Get("Access-Control-Allow-Methods"))
 	assert.Equal(t, "Accept, Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization, X-Auth-Token, Range", resp.Header.Get("Access-Control-Allow-Headers"))
 	assert.Equal(t, 1, len(mockLogger.Messages))
 	assert.Contains(t, mockLogger.Last().String(), "Request completed")
@@ -281,4 +281,23 @@ func TestMiddlewareRequestLogRoutePathIsStaticBasePath(t *testing.T) {
 	assert.Equal(t, "/files", routePaths["/files/anh.png"])
 	assert.Equal(t, "/files", routePaths["/files/thieu.png"])
 	assert.Equal(t, "/dash", routePaths["/dash/content/x"])
+}
+
+// A log must not contain values that give access to an account.
+func TestMiddlewareRequestLogRedactsQueries(t *testing.T) {
+	resolver, mockLogger := newRequestLogTestResolver(t, "/files")
+	req := httptest.NewRequest("GET", "/api/ping?code=s1&state=s2&token=s3&refresh_token=s4&newPassword=s5&client_secret=s6"+
+		"&api_key=s7&X-Amz-Signature=s8&Auth%5Bcode%5D=s9&empty_token=&page=2&decode=yes&filter=%7B%7D", nil)
+	resp, err := resolver.Server().Test(req)
+	require.NoError(t, err)
+	closeResponse(t, resp)
+
+	logs := requestLogs(mockLogger)
+	require.Len(t, logs, 1)
+	const redacted = "[REDACTED]"
+	assert.Equal(t, map[string]string{
+		"code": redacted, "state": redacted, "token": redacted, "refresh_token": redacted, "newPassword": redacted,
+		"client_secret": redacted, "api_key": redacted, "X-Amz-Signature": redacted, "Auth[code]": redacted,
+		"empty_token": "", "page": "2", "decode": "yes", "filter": "{}",
+	}, logs[0]["queries"])
 }
