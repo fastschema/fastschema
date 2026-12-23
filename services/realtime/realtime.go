@@ -131,7 +131,25 @@ func (rs *RealtimeService) Broadcast(topicNames []string, data any) {
 	}
 }
 
+// authorizedSerializer is a serializer of a client that can lose its permission.
+type authorizedSerializer interface {
+	authorize() (ok bool, err error)
+}
+
 func (rs *RealtimeService) send(client fs.WSClient, event queuedEvent) {
+	if serializer, ok := event.serializer.(authorizedSerializer); ok {
+		allowed, err := serializer.authorize()
+		if err != nil {
+			rs.Logger().Infof("closing the realtime client %s: %v", client.ID(), err)
+			rs.removeClient(client)
+			_ = closeUnauthorized(client)
+			return
+		}
+		if !allowed {
+			return
+		}
+	}
+
 	msg, err := event.event.message(event.serializer)
 	if err != nil {
 		// The reason can contain details of the database.
@@ -148,4 +166,17 @@ func (rs *RealtimeService) send(client fs.WSClient, event queuedEvent) {
 		closeErr := rs.RemoveClient(client, true)
 		rs.Logger().Errorf("failed to write message to client: %s: %v, close error: %v", client.ID(), err, closeErr)
 	}
+}
+
+// closeUnauthorized tells the client that connecting again needs a new login or
+// another permission.
+func closeUnauthorized(client fs.WSClient) error {
+	const reason = "not authorized anymore"
+	if client, ok := client.(interface {
+		CloseWithCode(code fs.WSCloseType, msg string) error
+	}); ok {
+		return client.CloseWithCode(fs.WSClosePolicyViolation, reason)
+	}
+
+	return client.Close(reason)
 }

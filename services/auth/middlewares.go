@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/auditlog"
 	"github.com/fastschema/fastschema/pkg/errors"
@@ -39,6 +40,7 @@ func (as *AuthService) ParseUser(c fs.Context) error {
 				user.RoleIDs = check.currentRoles(user.RoleIDs)
 				user.Roles = as.GetRolesFromIDs(user.RoleIDs)
 				c.Local("user", user)
+				c.Local(localTokenKey, newTokenCheckKey(claims))
 				if claims.SessionID != nil {
 					c.Local(localSessionID, *claims.SessionID)
 				}
@@ -56,7 +58,63 @@ func (as *AuthService) ParseUser(c fs.Context) error {
 	return c.Next()
 }
 
+// Authorize allows or denies a request. A websocket stays open after that, so it
+// can be authorized again.
 func (as *AuthService) Authorize(c fs.Context) error {
+	if err := as.authorize(c); err != nil {
+		return err
+	}
+
+	if meta := c.Resource().Meta(); meta != nil && meta.WS != "" && c.WSClient() != nil {
+		return as.keepAuthorized(c)
+	}
+
+	return nil
+}
+
+// keepAuthorized prepares the function that authorizes the request again. The
+// access token may expire and be refreshed in the meantime, but the login must not
+// end.
+func (as *AuthService) keepAuthorized(c fs.Context) error {
+	key, hasToken := c.Local(localTokenKey).(tokenCheckKey)
+	if hasToken && key.sessionID != uuid.Nil {
+		key.login = true
+		session, err := db.Builder[*fs.Session](as.DB()).
+			Where(db.EQ("id", key.sessionID)).
+			First(c)
+		if err != nil && !db.IsNotFound(err) {
+			c.Logger().Errorf("failed to get the session of a websocket: %v", err)
+			return errors.InternalServerError("failed to check access token")
+		}
+		if err == nil && session.FamilyID != nil && *session.FamilyID != uuid.Nil {
+			key.sessionID = *session.FamilyID
+		}
+	}
+
+	relationaccess.SetReauthorize(c, func() error {
+		if hasToken {
+			check, err := as.checkTokenKey(c, key)
+			if err != nil {
+				c.Logger().Errorf("failed to check access token: %v", err)
+				return errors.InternalServerError("failed to check access token")
+			}
+			if check.state != tokenValid {
+				return errors.Unauthorized("The login has ended")
+			}
+
+			user := *c.User()
+			user.RoleIDs = check.currentRoles(user.RoleIDs)
+			user.Roles = as.GetRolesFromIDs(user.RoleIDs)
+			c.Local("user", &user)
+		}
+
+		return as.authorize(c)
+	})
+
+	return nil
+}
+
+func (as *AuthService) authorize(c fs.Context) error {
 	resource := c.Resource()
 	if resource == nil {
 		return errors.NotFound("Resource not found")

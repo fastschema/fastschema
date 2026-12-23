@@ -21,6 +21,7 @@ const (
 
 	localSessionID    = "session_id"
 	localUserInactive = "user_inactive"
+	localTokenKey     = "token_check_key"
 )
 
 // tokenState is what the database says about an access token.
@@ -36,6 +37,9 @@ type tokenCheckKey struct {
 	userID    uuid.UUID
 	sessionID uuid.UUID // zero for tokens without a session
 	issuedAt  int64
+	// login is set if any session of the login counts. A refresh replaces the
+	// session, and sessionID is the first one then.
+	login bool
 }
 
 type tokenCheck struct {
@@ -130,7 +134,7 @@ func (tc *tokenChecks) ofSession(sessionID uuid.UUID) map[tokenCheckKey]tokenChe
 	defer tc.mu.Unlock()
 	checks := map[tokenCheckKey]tokenCheck{}
 	for key, entry := range tc.entries {
-		if key.sessionID == sessionID && entry.state == tokenValid {
+		if key.sessionID == sessionID && !key.login && entry.state == tokenValid {
 			checks[key] = entry
 		}
 	}
@@ -157,6 +161,10 @@ func (as *AuthService) tokenCheckTTL() time.Duration {
 
 // checkToken returns the state of an access token with a valid signature.
 func (as *AuthService) checkToken(c context.Context, claims *fs.UserJwtClaims) (tokenCheck, error) {
+	return as.checkTokenKey(c, newTokenCheckKey(claims))
+}
+
+func newTokenCheckKey(claims *fs.UserJwtClaims) tokenCheckKey {
 	key := tokenCheckKey{userID: claims.User.ID}
 	if claims.SessionID != nil {
 		key.sessionID = *claims.SessionID
@@ -165,6 +173,10 @@ func (as *AuthService) checkToken(c context.Context, claims *fs.UserJwtClaims) (
 		key.issuedAt = claims.IssuedAt.Unix()
 	}
 
+	return key
+}
+
+func (as *AuthService) checkTokenKey(c context.Context, key tokenCheckKey) (tokenCheck, error) {
 	check, version, ok := as.tokenChecks.get(key)
 	if ok {
 		return check, nil
@@ -207,8 +219,16 @@ func (as *AuthService) loadTokenState(c context.Context, key tokenCheckKey) (tok
 		return valid, nil
 	}
 
+	session := db.EQ("id", key.sessionID)
+	if key.login {
+		session = db.And(
+			db.Or(session, db.EQ("family_id", key.sessionID)),
+			db.GT("expires_at", time.Now()),
+		)
+	}
+
 	sessions, err := db.Builder[*fs.Session](as.DB()).
-		Where(db.EQ("id", key.sessionID)).
+		Where(session).
 		Where(db.EQ("user_id", key.userID)).
 		Where(db.EQ("status", string(fs.SessionStatusActive))).
 		Count(c)
@@ -321,6 +341,9 @@ func (as *AuthService) removeTokenChecks(s *schema.Schema, entities []*entity.En
 	ids := make([]uuid.UUID, 0, len(entities))
 	for _, e := range entities {
 		if id, ok := e.ID().(uuid.UUID); ok {
+			ids = append(ids, id)
+		}
+		if id, ok := e.Get("family_id").(uuid.UUID); ok {
 			ids = append(ids, id)
 		}
 	}

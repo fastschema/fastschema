@@ -24,6 +24,7 @@ import (
 	"github.com/fastschema/fastschema/schema"
 	as "github.com/fastschema/fastschema/services/auth"
 	cs "github.com/fastschema/fastschema/services/content"
+	rts "github.com/fastschema/fastschema/services/realtime"
 	rs "github.com/fastschema/fastschema/services/role"
 	ss "github.com/fastschema/fastschema/services/schema"
 	ts "github.com/fastschema/fastschema/services/tool"
@@ -41,6 +42,7 @@ type TestApp struct {
 	resources     *fs.ResourcesManager
 	server        *rr.Server
 	authService   *as.AuthService
+	realtime      *rts.RealtimeService
 
 	adminUser   *fs.User
 	normalUser  *fs.User
@@ -59,6 +61,9 @@ type TestApp struct {
 func (a *TestApp) DB() db.Client      { return a.db }
 func (a *TestApp) Key() string        { return "test-api-secret-key-32-chars!!" }
 func (a *TestApp) Config() *fs.Config { return a.config }
+
+// RealtimeService AppLike interface
+func (a *TestApp) Logger() logger.Logger { return logger.CreateMockLogger(true) }
 
 // AuthService AppLike interface
 func (a *TestApp) Roles() []*fs.Role {
@@ -308,6 +313,10 @@ func CreateTestApp(t *testing.T) *TestApp {
 
 	// Applications add this endpoint themselves
 	api.Add(fs.Post("logout-all", app.authService.LogoutAll, &fs.Meta{Public: true}))
+
+	// Realtime endpoint
+	app.realtime = rts.New(app)
+	app.realtime.CreateResource(api)
 
 	// Tool endpoints (stats/recent/activity)
 	toolService.CreateResource(api)

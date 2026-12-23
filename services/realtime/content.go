@@ -3,8 +3,10 @@ package realtimeservice
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
@@ -24,6 +26,7 @@ func (rs *RealtimeService) Content(c fs.Context, _ any) (any, error) {
 	rs.AddClient(client, serializer.name, serializer)
 
 	defer func() {
+		serializer.end()
 		if err := rs.RemoveClient(client); err != nil {
 			c.Logger().Errorf("failed to remove client: %s, err: %v", client.ID(), err)
 		}
@@ -170,6 +173,36 @@ type WSContentSerializer struct {
 	fields     string
 	filter     string
 	predicates []*db.Predicate
+
+	mu    sync.Mutex // held while the context of the client is used
+	check func() error
+	ended bool
+}
+
+// authorize returns an error if the client is not allowed to receive events
+// anymore. A client that is gone gets no error and no event.
+func (tc *WSContentSerializer) authorize() (ok bool, err error) {
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	if tc.ended {
+		return false, nil
+	}
+
+	if tc.check != nil {
+		if err := tc.check(); err != nil {
+			return false, err
+		}
+	}
+
+	return true, nil
+}
+
+// end must be called before the handler of the client returns, because the
+// context is used for other clients after that.
+func (tc *WSContentSerializer) end() {
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	tc.ended = true
 }
 
 type WSContentSerializeData struct {
@@ -305,11 +338,6 @@ func (rs *RealtimeService) createContentSerializer(c fs.Context) (*WSContentSeri
 		return nil, fmt.Errorf("realtime.content: schema not found: %v", schemaName)
 	}
 
-	// The content API has the same rule.
-	if contentSchema.Name == "session" && !c.User().IsRoot() {
-		return nil, fmt.Errorf("realtime.content: only root users can access sessions")
-	}
-
 	var id any
 	if rawID != "" && rawID != "0" {
 		if contentSchema.PrimaryField() == nil {
@@ -330,12 +358,24 @@ func (rs *RealtimeService) createContentSerializer(c fs.Context) (*WSContentSeri
 		}
 	}
 
-	access := relationaccess.New(c, rs.DB().SchemaBuilder())
-	if err := access.Fields(contentSchema, strings.Split(fields, ",")...); err != nil {
-		return nil, fmt.Errorf("realtime.content: %w", err)
+	checkAccess := func() error {
+		// The content API has the same rule.
+		if contentSchema.Name == "session" && !c.User().IsRoot() {
+			return errors.New("realtime.content: only root users can access sessions")
+		}
+
+		access := relationaccess.New(c, rs.DB().SchemaBuilder())
+		if err := access.Fields(contentSchema, strings.Split(fields, ",")...); err != nil {
+			return fmt.Errorf("realtime.content: %w", err)
+		}
+		if err := access.Predicates(contentSchema, predicates...); err != nil {
+			return fmt.Errorf("realtime.content: %w", err)
+		}
+
+		return nil
 	}
-	if err := access.Predicates(contentSchema, predicates...); err != nil {
-		return nil, fmt.Errorf("realtime.content: %w", err)
+	if err := checkAccess(); err != nil {
+		return nil, err
 	}
 
 	return &WSContentSerializer{
@@ -347,5 +387,12 @@ func (rs *RealtimeService) createContentSerializer(c fs.Context) (*WSContentSeri
 		fields:     fields,
 		filter:     filter,
 		predicates: predicates,
+		check: func() error {
+			if err := relationaccess.Reauthorize(c); err != nil {
+				return err
+			}
+
+			return checkAccess()
+		},
 	}, nil
 }

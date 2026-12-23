@@ -21,6 +21,25 @@ func SetPermissionCheck(c fs.Context, can func(resourceID string) bool) {
 	c.Local(localPermissionCheck, can)
 }
 
+const localReauthorize = "reauthorize"
+
+// SetReauthorize stores the function that authorizes the request again, with the
+// current state of the login, the user and the roles. Connections that stay open
+// after their request, such as websockets, need it.
+func SetReauthorize(c fs.Context, reauthorize func() error) {
+	c.Local(localReauthorize, reauthorize)
+}
+
+// Reauthorize returns an error if the user of the request is not allowed to send
+// it anymore. The permission check of the request is up to date after that.
+func Reauthorize(c fs.Context) error {
+	if reauthorize, ok := c.Local(localReauthorize).(func() error); ok {
+		return reauthorize()
+	}
+
+	return nil
+}
+
 // Checker checks one request.
 type Checker struct {
 	c       fs.Context
