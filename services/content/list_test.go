@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -187,6 +188,82 @@ func TestContentServiceRelationHidesUserPassword(t *testing.T) {
 						assert.NotContains(t, body, `"password"`)
 					})
 				}
+			}
+		}
+	}
+}
+
+// The sort option of a relation must only accept sortable columns, whichever
+// query loads the relation.
+func TestContentServiceRelationSort(t *testing.T) {
+	cs, server := createContentService(t)
+	ctx := context.Background()
+	userModel := utils.Must(cs.DB().Model("user"))
+	roleModel := utils.Must(cs.DB().Model("role"))
+	fileModel := utils.Must(cs.DB().Model("file"))
+
+	ownerID := utils.Must(userModel.CreateFromJSON(ctx, `{"username": "owner", "password": "secret", "provider": "local"}`))
+	fileID := utils.Must(fileModel.CreateFromJSON(ctx, fmt.Sprintf(`{
+		"disk": "public", "name": "avatar", "path": "avatar.png", "type": "image/png", "size": 1, "owner": {"id": "%v"}
+	}`, ownerID)))
+	users := make([]string, 0, 3)
+	for _, name := range []string{"b", "a", "c"} {
+		userID := utils.Must(userModel.CreateFromJSON(ctx, fmt.Sprintf(`{
+			"username": "%s", "password": "secret", "provider": "local", "avatar": {"id": "%v"}
+		}`, name, fileID)))
+		users = append(users, fmt.Sprintf(`{"id": "%v"}`, userID))
+	}
+	roleID := utils.Must(roleModel.CreateFromJSON(ctx, fmt.Sprintf(
+		`{"name": "editor", "users": [%s]}`, strings.Join(users, ","),
+	)))
+
+	sorts := map[string][]string{
+		"username":  {"a", "b", "c"},
+		"-username": {"c", "b", "a"},
+		// Not columns of the table.
+		"unknown":           nil,
+		"-roles":            nil,
+		"username DESC, id": nil,
+		"(CASE WHEN 1=1 THEN username ELSE id END)":    nil,
+		"-(SELECT password FROM users LIMIT 1)":        nil,
+		"username`,(SELECT 1)":                         nil,
+		`username",(SELECT 1)`:                         nil,
+		"username) AS row_num FROM users; SELECT 1 --": nil,
+	}
+	windows := map[string]string{"no window": "", "limit": `,"limit":2`, "offset": `,"offset":1`}
+
+	// role.users is m2m, file.users is o2m.
+	for schemaName, id := range map[string]any{"role": roleID, "file": fileID} {
+		for windowName, window := range windows {
+			for sort, expected := range sorts {
+				t.Run(fmt.Sprintf("%s/%s/%s", schemaName, windowName, sort), func(t *testing.T) {
+					option := fmt.Sprintf(`{"users":{"sort":%s%s}}`, utils.Must(json.Marshal(sort)), window)
+					req := httptest.NewRequest("GET", fmt.Sprintf(
+						"/content/%s/%v?select=users&select_options=%s", schemaName, id, url.QueryEscape(option),
+					), nil)
+					resp := utils.Must(server.Test(req))
+					defer func() { assert.NoError(t, resp.Body.Close()) }()
+					body := utils.Must(utils.ReadCloserToString(resp.Body))
+					if expected == nil {
+						assert.NotEqual(t, 200, resp.StatusCode, body)
+						// Rejected before a query was built, not by the database.
+						assert.Regexp(t, "is not sortable|not found", body)
+						return
+					}
+
+					assert.Equal(t, 200, resp.StatusCode, body)
+					names := expected
+					if windowName == "limit" {
+						names = expected[:2]
+					} else if windowName == "offset" {
+						names = expected[1:]
+					}
+					found := []string{}
+					for _, match := range regexp.MustCompile(`"username":"(\w+)"`).FindAllStringSubmatch(body, -1) {
+						found = append(found, match[1])
+					}
+					assert.Equal(t, names, found)
+				})
 			}
 		}
 	}

@@ -399,6 +399,10 @@ func (e *edgeLoader) executeM2MWindowQuery(
 	if e.relOpt != nil && e.relOpt.Sort != "" {
 		orderCols = []string{e.relOpt.Sort}
 	}
+	orderTerms, err := e.edgeModel.orderTerms(orderCols)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	// Build inner query: SELECT junction.parent_id, edge.*, ROW_NUMBER() OVER (...) AS row_num
 	// FROM edge JOIN junction ON junction.edge_id = edge.id WHERE junction.parent_id IN (...)
@@ -412,12 +416,8 @@ func (e *edgeLoader) executeM2MWindowQuery(
 	// Build window function - use unqualified column name since junction table gets aliased
 	// We partition by the selectColumn (parent reference), not the joinColumn
 	windowFn := sql.RowNumber().PartitionBy(colCfg.selectColumn)
-	for _, col := range orderCols {
-		if after, ok := strings.CutPrefix(col, "-"); ok {
-			windowFn = windowFn.OrderBy(edgeTable.C(after) + " DESC")
-		} else {
-			windowFn = windowFn.OrderBy(edgeTable.C(col))
-		}
+	for _, term := range orderTerms {
+		windowFn = windowFn.OrderBy(term.expr(edgeTable.C(term.column)))
 	}
 
 	// Add edge columns
@@ -464,12 +464,8 @@ func (e *edgeLoader) executeM2MWindowQuery(
 	}
 
 	// Apply ordering to outer query
-	for _, col := range orderCols {
-		if after, ok := strings.CutPrefix(col, "-"); ok {
-			outer.OrderBy(sql.Desc(after))
-		} else {
-			outer.OrderBy(sql.Asc(col))
-		}
+	for _, term := range orderTerms {
+		outer.OrderBy(term.expr(term.column))
 	}
 
 	// Execute query

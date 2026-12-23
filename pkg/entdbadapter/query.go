@@ -322,42 +322,63 @@ func (q *Query) buildQueryPredicates(entAdapter EntAdapter) error {
 	return nil
 }
 
+// orderTerm is a validated column to order by.
+type orderTerm struct {
+	column   string
+	desc     bool
+	sortable bool
+}
+
+// orderTerms resolves sort values such as "name" or "-name". Sort values can come
+// from a request, so only the columns of the model are accepted.
+func (m *Model) orderTerms(orders []string) ([]orderTerm, error) {
+	terms := make([]orderTerm, 0, len(orders))
+	for _, order := range orders {
+		columnName, desc := strings.CutPrefix(order, "-")
+		column, err := m.Column(columnName)
+		if err != nil {
+			return nil, err
+		}
+
+		if column.entColumn == nil {
+			return nil, fmt.Errorf(`column %q is not sortable`, columnName)
+		}
+
+		terms = append(terms, orderTerm{column: columnName, desc: desc, sortable: column.field.Sortable})
+	}
+
+	return terms, nil
+}
+
+// expr returns the ORDER BY expression for an already qualified column.
+func (o orderTerm) expr(column string) string {
+	if o.desc {
+		return sql.Desc(column)
+	}
+
+	return sql.Asc(column)
+}
+
 // buildQueryOrder builds the order function for the query spec.
 func (q *Query) buildQueryOrder() error {
 	if len(q.order) == 0 {
 		return nil
 	}
 
-	orderSelectors := []func(*sql.Selector){}
+	terms, err := q.model.orderTerms(q.order)
+	if err != nil {
+		return err
+	}
 
-	for _, order := range q.order {
-		orderFn := sql.Asc
-		columnName := order
-
-		if after, ok := strings.CutPrefix(order, "-"); ok {
-			columnName = after
-			orderFn = sql.Desc
+	for _, term := range terms {
+		if !term.sortable {
+			return fmt.Errorf(`column %q is not sortable`, term.column)
 		}
-
-		column, err := q.model.Column(columnName)
-		if err != nil {
-			return err
-		}
-
-		if !column.field.Sortable {
-			return fmt.Errorf(`column %q is not sortable`, columnName)
-		}
-
-		// Capture columnName and orderFn for closure
-		colName, ordFn := columnName, orderFn
-		orderSelectors = append(orderSelectors, func(s *sql.Selector) {
-			s.OrderBy(ordFn(s.C(colName)))
-		})
 	}
 
 	q.querySpec.Order = func(s *sql.Selector) {
-		for _, orderSelector := range orderSelectors {
-			orderSelector(s)
+		for _, term := range terms {
+			s.OrderBy(term.expr(s.C(term.column)))
 		}
 	}
 
@@ -467,14 +488,14 @@ func (q *Query) getWithPerParentLimit(
 	if len(orderCols) == 0 {
 		orderCols = []string{q.model.entPrimaryColumn.Name}
 	}
+	orderTerms, err := q.model.orderTerms(orderCols)
+	if err != nil {
+		return nil, err
+	}
 
 	windowFn := sql.RowNumber().PartitionBy(cfg.partitionColumn)
-	for _, col := range orderCols {
-		if after, ok := strings.CutPrefix(col, "-"); ok {
-			windowFn = windowFn.OrderBy(after + " DESC")
-		} else {
-			windowFn = windowFn.OrderBy(col)
-		}
+	for _, term := range orderTerms {
+		windowFn = windowFn.OrderBy(term.expr(table.C(term.column)))
 	}
 	inner.AppendSelectExprAs(windowFn, "row_num")
 
@@ -503,12 +524,8 @@ func (q *Query) getWithPerParentLimit(
 	}
 
 	// Apply ordering to outer query (maintain order within each partition)
-	for _, col := range orderCols {
-		if after, ok := strings.CutPrefix(col, "-"); ok {
-			outer.OrderBy(sql.Desc(after))
-		} else {
-			outer.OrderBy(sql.Asc(col))
-		}
+	for _, term := range orderTerms {
+		outer.OrderBy(term.expr(term.column))
 	}
 
 	// Execute query
