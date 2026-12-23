@@ -195,3 +195,19 @@ func TestGetZapFields(t *testing.T) {
 	fields = getZapFields(contexts...)
 	assert.ElementsMatch(t, expectedFields, fields)
 }
+
+// The output of a program can be a file, a pipe or discarded.
+func TestZapLoggerWithDiscardedOutput(t *testing.T) {
+	output, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	assert.NoError(t, err)
+	stdout := os.Stdout
+	os.Stdout = output
+	defer func() {
+		os.Stdout = stdout
+		assert.NoError(t, output.Close())
+	}()
+
+	zapLogger, err := NewZapLogger(&logger.Config{})
+	assert.NoError(t, err)
+	zapLogger.Info("discarded")
+}

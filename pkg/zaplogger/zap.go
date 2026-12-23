@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/fastschema/fastschema/logger"
@@ -70,24 +69,6 @@ func NewZapLogger(config *logger.Config) (_ *ZapLogger, err error) {
 		zap.AddCallerSkip(callerSkip),
 		zap.AddStacktrace(zapcore.ErrorLevel),
 	)
-
-	defer func() {
-		// Currently, there always an error when calling Sync()
-		// sync /dev/stdout: invalid argument
-		// Skip this error for now
-		e := zapLogger.Sync()
-		if e != nil {
-			// check if the error is related to /dev/stdout
-			errStr := e.Error()
-			if strings.Contains(errStr, "sync /dev/stdout: invalid argument") ||
-				strings.Contains(errStr, "sync /dev/stdout: The handle is invalid") ||
-				strings.Contains(errStr, "sync /dev/stdout: inappropriate ioctl for device") {
-				return
-			}
-
-			err = e
-		}
-	}()
 
 	return &ZapLogger{
 		Logger:     zapLogger,
