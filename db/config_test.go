@@ -37,3 +37,16 @@ func TestConfigCloneCopiesAllFields(t *testing.T) {
 		assert.False(t, clone.Field(i).IsZero(), "%s is not copied", clone.Type().Field(i).Name)
 	}
 }
+
+func TestHooksCloneCopiesAllHooks(t *testing.T) {
+	hooks := &db.Hooks{}
+	value := reflect.ValueOf(hooks).Elem()
+	for i := range value.NumField() {
+		value.Field(i).Set(reflect.MakeSlice(value.Field(i).Type(), 1, 1))
+	}
+
+	clone := reflect.ValueOf(hooks.Clone()).Elem()
+	for i := range clone.NumField() {
+		assert.Equal(t, 1, clone.Field(i).Len(), "%s is not copied", clone.Type().Field(i).Name)
+	}
+}

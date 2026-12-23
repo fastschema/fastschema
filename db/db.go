@@ -117,6 +117,8 @@ func (h *Hooks) Clone() *Hooks {
 		PreDBCreate:  append([]PreDBCreate{}, h.PreDBCreate...),
 		PreDBUpdate:  append([]PreDBUpdate{}, h.PreDBUpdate...),
 		PreDBDelete:  append([]PreDBDelete{}, h.PreDBDelete...),
+		PreDBExec:    append([]PreDBExec{}, h.PreDBExec...),
+		PostDBExec:   append([]PostDBExec{}, h.PostDBExec...),
 	}
 }
 
