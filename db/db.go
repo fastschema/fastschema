@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"slices"
 
 	_ "github.com/DATA-DOG/go-sqlmock"
 	"github.com/fastschema/fastschema/entity"
@@ -117,8 +118,8 @@ func (h *Hooks) Clone() *Hooks {
 		PreDBCreate:  append([]PreDBCreate{}, h.PreDBCreate...),
 		PreDBUpdate:  append([]PreDBUpdate{}, h.PreDBUpdate...),
 		PreDBDelete:  append([]PreDBDelete{}, h.PreDBDelete...),
-		PreDBExec:    append([]PreDBExec{}, h.PreDBExec...),
-		PostDBExec:   append([]PostDBExec{}, h.PostDBExec...),
+		PreDBExec:    slices.Clone(h.PreDBExec),
+		PostDBExec:   slices.Clone(h.PostDBExec),
 	}
 }
 
