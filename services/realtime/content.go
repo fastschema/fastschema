@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/fastschema/fastschema/db"
@@ -26,7 +25,7 @@ func (rs *RealtimeService) Content(c fs.Context, _ any) (any, error) {
 
 	defer func() {
 		if err := rs.RemoveClient(client); err != nil {
-			c.Logger().Errorf("failed to remove client: %v, err: %v", client, err)
+			c.Logger().Errorf("failed to remove client: %s, err: %v", client.ID(), err)
 		}
 	}()
 
@@ -37,17 +36,35 @@ func (rs *RealtimeService) Content(c fs.Context, _ any) (any, error) {
 				break
 			}
 
-			c.Logger().Errorf("failed to read message: %w", err)
+			c.Logger().Errorf("failed to read message: %v", err)
 			break
 		}
 
 		if err = client.Write(msg, fs.WSMessageText); err != nil {
-			c.Logger().Errorf("failed to write message: %v, err: %v", msg, err)
+			c.Logger().Errorf("failed to write message: %v", err)
 			break
 		}
 	}
 
 	return nil, nil
+}
+
+// contentTopics returns the topics of an event. A client can subscribe to all
+// events or to one, and to all records or to one.
+func contentTopics(schemaName string, event WSContentEvent, ids ...any) []string {
+	all := "content." + schemaName
+	one := all + "." + event.String()
+	topics := make([]string, 0, 2+2*len(ids))
+	topics = append(topics, all, one)
+	for _, id := range ids {
+		topics = append(topics, fmt.Sprintf("%s.%v", all, id), fmt.Sprintf("%s.%v", one, id))
+	}
+
+	return topics
+}
+
+func entityIDs(entities []*entity.Entity) []any {
+	return utils.Map(entities, func(e *entity.Entity) any { return e.ID() })
 }
 
 type RealtimeCreateData struct {
@@ -78,11 +95,7 @@ func (rs *RealtimeService) ContentCreateHook(
 	id any,
 ) error {
 	db.AfterCommit(ctx, func() {
-		go rs.Broadcast([]string{
-			"content." + schema.Name,
-			fmt.Sprintf("content.%s.create", schema.Name),
-			fmt.Sprintf("content.%s.create.%v", schema.Name, id),
-		}, &RealtimeCreateData{
+		rs.Broadcast(contentTopics(schema.Name, WSContentEventCreate, id), &RealtimeCreateData{
 			Schema: schema,
 			ID:     id,
 			Data:   dataCreate,
@@ -100,24 +113,14 @@ func (rs *RealtimeService) ContentUpdateHook(
 	originalEntities []*entity.Entity,
 	affected int,
 ) error {
-	topics := []string{
-		"content." + schema.Name,
-		fmt.Sprintf("content.%s.update", schema.Name),
-	}
-
 	if len(originalEntities) == 0 {
 		return nil
 	}
 
-	for _, entity := range originalEntities {
-		topics = append(
-			topics,
-			fmt.Sprintf("content.%s.update.%d", schema.Name, entity.ID()),
-		)
-	}
+	topics := contentTopics(schema.Name, WSContentEventUpdate, entityIDs(originalEntities)...)
 
 	db.AfterCommit(ctx, func() {
-		go rs.Broadcast(topics, &RealtimeUpdateData{
+		rs.Broadcast(topics, &RealtimeUpdateData{
 			Schema:           schema,
 			Predicates:       predicates,
 			UpdateData:       updateData,
@@ -136,24 +139,14 @@ func (rs *RealtimeService) ContentDeleteHook(
 	originalEntities []*entity.Entity,
 	affected int,
 ) error {
-	topics := []string{
-		"content." + schema.Name,
-		fmt.Sprintf("content.%s.delete", schema.Name),
-	}
-
 	if len(originalEntities) == 0 {
 		return nil
 	}
 
-	for _, entity := range originalEntities {
-		topics = append(
-			topics,
-			fmt.Sprintf("content.%s.delete.%d", schema.Name, entity.ID()),
-		)
-	}
+	topics := contentTopics(schema.Name, WSContentEventDelete, entityIDs(originalEntities)...)
 
 	db.AfterCommit(ctx, func() {
-		go rs.Broadcast(topics, &RealtimeDeleteData{
+		rs.Broadcast(topics, &RealtimeDeleteData{
 			Schema:           schema,
 			Predicates:       predicates,
 			OriginalEntities: originalEntities,
@@ -168,9 +161,10 @@ type WSContentSerializer struct {
 	db         func() db.Client
 	schema     *schema.Schema
 	event      WSContentEvent
-	id         uint64
+	id         any // the record of the subscription, nil for all records
 	name       string
 	fields     string
+	filter     string
 	predicates []*db.Predicate
 }
 
@@ -179,78 +173,98 @@ type WSContentSerializeData struct {
 	Data  any            `json:"data"`
 }
 
+// key identifies the serializers that create the same messages.
+func (tc *WSContentSerializer) key() string {
+	return strings.Join([]string{tc.name, tc.fields, tc.filter}, "\x00")
+}
+
+// selected returns the fields of a deleted record that the client selected.
+func (tc *WSContentSerializer) selected(deleted *entity.Entity) *entity.Entity {
+	if tc.fields == "" {
+		return deleted
+	}
+
+	primaryKey := tc.schema.PrimaryKeyName()
+	result := entity.New().Set(primaryKey, deleted.ID())
+	for _, field := range strings.Split(tc.fields, ",") {
+		if value, ok := deleted.Data().Get(field); ok && field != primaryKey {
+			result.Set(field, value)
+		}
+	}
+
+	return result
+}
+
 func (tc *WSContentSerializer) Serialize(data any) (msg []byte, err error) {
+	event := WSContentEventInvalid
+	switch data := data.(type) {
+	case *RealtimeDeleteData:
+		return tc.serializeDelete(data)
+	case *RealtimeCreateData:
+		event = WSContentEventCreate
+	case *RealtimeUpdateData:
+		event = WSContentEventUpdate
+	default:
+		return nil, nil
+	}
+
+	var ids []any
+	if created, ok := data.(*RealtimeCreateData); ok {
+		ids = []any{created.ID}
+	} else if updated, ok := data.(*RealtimeUpdateData); ok {
+		ids = entityIDs(updated.OriginalEntities)
+	}
+	if tc.id != nil {
+		ids = []any{tc.id}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+
 	query := db.Builder[*entity.Entity](tc.db(), tc.schema.Name)
 	if len(tc.fields) > 0 {
 		query.Select(strings.Split(tc.fields, ",")...)
 	}
 
-	realtimeCreate, ok := data.(*RealtimeCreateData)
-	if ok {
-		query = query.Where(db.EQ("id", realtimeCreate.ID)).Where(tc.predicates...)
-		content, err := query.First(context.Background())
-		if err != nil && !db.IsNotFound(err) {
-			return nil, fmt.Errorf("realtime.content: %w", err)
-		}
+	contents, err := query.
+		Where(db.In(tc.schema.PrimaryKeyName(), ids)).
+		Where(tc.predicates...).
+		Get(context.Background())
+	if err != nil && !db.IsNotFound(err) {
+		return nil, fmt.Errorf("realtime.content: %w", err)
+	}
 
-		if content == nil {
-			return nil, nil
-		}
+	if len(contents) == 0 {
+		return nil, nil
+	}
 
+	message := WSContentSerializeData{Event: event, Data: contents}
+	if tc.id != nil || event == WSContentEventCreate {
+		message.Data = contents[0]
+	}
+
+	return json.Marshal(message)
+}
+
+func (tc *WSContentSerializer) serializeDelete(data *RealtimeDeleteData) ([]byte, error) {
+	if len(data.OriginalEntities) == 0 {
+		return nil, nil
+	}
+
+	if tc.id == nil {
 		return json.Marshal(WSContentSerializeData{
-			Event: WSContentEventCreate,
-			Data:  content,
-		})
-	}
-
-	realtimeUpdate, ok := data.(*RealtimeUpdateData)
-	if ok {
-		if len(realtimeUpdate.OriginalEntities) == 0 {
-			return nil, nil
-		}
-
-		updateIDs := utils.Map(realtimeUpdate.OriginalEntities, func(e *entity.Entity) any {
-			return e.ID()
-		})
-
-		query = query.Where(db.In("id", updateIDs)).Where(tc.predicates...)
-		contents, err := query.Get(context.Background())
-		if err != nil && !db.IsNotFound(err) {
-			return nil, fmt.Errorf("realtime.content: %w", err)
-		}
-
-		if len(contents) == 0 {
-			return nil, nil
-		}
-
-		sd := WSContentSerializeData{
-			Event: WSContentEventUpdate,
-			Data:  contents,
-		}
-
-		if tc.id > 0 {
-			sd.Data = contents[0]
-		}
-
-		return json.Marshal(sd)
-	}
-
-	realtimeDelete, ok := data.(*RealtimeDeleteData)
-	if ok {
-		if len(realtimeDelete.OriginalEntities) == 0 {
-			return nil, nil
-		}
-
-		sd := WSContentSerializeData{
 			Event: WSContentEventDelete,
-			Data:  realtimeDelete.OriginalEntities,
-		}
+			Data:  utils.Map(data.OriginalEntities, tc.selected),
+		})
+	}
 
-		if tc.id > 0 {
-			sd.Data = realtimeDelete.OriginalEntities[0]
+	for _, deleted := range data.OriginalEntities {
+		if fmt.Sprint(deleted.ID()) == fmt.Sprint(tc.id) {
+			return json.Marshal(WSContentSerializeData{
+				Event: WSContentEventDelete,
+				Data:  tc.selected(deleted),
+			})
 		}
-
-		return json.Marshal(sd)
 	}
 
 	return nil, nil
@@ -259,7 +273,7 @@ func (tc *WSContentSerializer) Serialize(data any) (msg []byte, err error) {
 func (rs *RealtimeService) createContentSerializer(c fs.Context) (*WSContentSerializer, error) {
 	schemaName := c.Arg("schema")
 	event := c.Arg("event", "*")
-	id := uint64(c.ArgInt("id"))
+	rawID := c.Arg("id")
 	fields := c.Arg("select")
 	filter := c.Arg("filter")
 	predicates := make([]*db.Predicate, 0)
@@ -274,42 +288,52 @@ func (rs *RealtimeService) createContentSerializer(c fs.Context) (*WSContentSeri
 		topicParts = append(topicParts, event)
 	}
 
-	if id > 0 {
-		topicParts = append(topicParts, strconv.FormatUint(id, 10))
-	}
-
-	schema, err := rs.DB().SchemaBuilder().Schema(schemaName)
+	contentSchema, err := rs.DB().SchemaBuilder().Schema(schemaName)
 	if err != nil {
 		return nil, fmt.Errorf("realtime.content: schema not found: %v", schemaName)
 	}
 
 	// The content API has the same rule.
-	if schema.Name == "session" && !c.User().IsRoot() {
+	if contentSchema.Name == "session" && !c.User().IsRoot() {
 		return nil, fmt.Errorf("realtime.content: only root users can access sessions")
 	}
 
+	var id any
+	if rawID != "" && rawID != "0" {
+		if contentSchema.PrimaryField() == nil {
+			return nil, fmt.Errorf("realtime.content: %s has no primary field", schemaName)
+		}
+
+		if id, err = schema.StringToFieldValue[any](contentSchema.PrimaryField(), rawID); err != nil {
+			return nil, fmt.Errorf("realtime.content: invalid id: %w", err)
+		}
+
+		topicParts = append(topicParts, fmt.Sprint(id))
+	}
+
 	if filter != "" {
-		predicates, err = db.CreatePredicatesFromFilterObject(rs.DB().SchemaBuilder(), schema, filter)
+		predicates, err = db.CreatePredicatesFromFilterObject(rs.DB().SchemaBuilder(), contentSchema, filter)
 		if err != nil {
 			return nil, fmt.Errorf("realtime.content: invalid filter: %w", err)
 		}
 	}
 
 	access := relationaccess.New(c, rs.DB().SchemaBuilder())
-	if err := access.Fields(schema, strings.Split(fields, ",")...); err != nil {
+	if err := access.Fields(contentSchema, strings.Split(fields, ",")...); err != nil {
 		return nil, fmt.Errorf("realtime.content: %w", err)
 	}
-	if err := access.Predicates(schema, predicates...); err != nil {
+	if err := access.Predicates(contentSchema, predicates...); err != nil {
 		return nil, fmt.Errorf("realtime.content: %w", err)
 	}
 
 	return &WSContentSerializer{
 		db:         rs.DB,
-		schema:     schema,
+		schema:     contentSchema,
 		event:      contentEvent,
 		id:         id,
 		name:       strings.Join(topicParts, "."),
 		fields:     fields,
+		filter:     filter,
 		predicates: predicates,
 	}, nil
 }
