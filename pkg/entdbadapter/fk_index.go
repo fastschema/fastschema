@@ -45,13 +45,11 @@ func hasIndexOn(table *entSchema.Table, column *entSchema.Column) bool {
 }
 
 // foreignKeyIndexName includes the table, because the name is unique in the database.
+// The hash distinguishes team.member_role_id from team_member.role_id, and names that
+// PostgreSQL would cut.
 func foreignKeyIndexName(table, column string) string {
 	name := fmt.Sprintf("fk_%s_%s", table, column)
-	if len(name) <= maxTableNameLength {
-		return name
-	}
+	suffix := fmt.Sprintf("_%08x", crc32.ChecksumIEEE([]byte(table+"\x00"+column)))
 
-	// PostgreSQL would cut it, and the next migration would not find it.
-	suffix := fmt.Sprintf("_%08x", crc32.ChecksumIEEE([]byte(name)))
-	return name[:maxTableNameLength-len(suffix)] + suffix
+	return name[:min(len(name), maxTableNameLength-len(suffix))] + suffix
 }
