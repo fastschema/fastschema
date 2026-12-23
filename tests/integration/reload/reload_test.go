@@ -83,6 +83,14 @@ const postSchema = `{
 	]
 }`
 
+// counterSchema has no relations. A transaction that changes a table also locks the
+// structure of the tables that its foreign keys connect in MySQL 8, so that a change
+// of them waits for the transaction.
+const counterSchema = `{
+	"name": "counter", "namespace": "counters", "label_field": "name",
+	"fields": [{"type": "string", "name": "name", "label": "Name"}]
+}`
+
 type updateContext struct {
 	fs.Context
 
@@ -111,7 +119,9 @@ func newApp(t *testing.T, create createClient) *fastschema.App {
 	dir := t.TempDir()
 	schemas := filepath.Join(dir, "data", "schemas")
 	require.NoError(t, os.MkdirAll(schemas, 0o755))
-	for name, content := range map[string]string{"category": categorySchema, "tag": tagSchema, "post": postSchema} {
+	for name, content := range map[string]string{
+		"category": categorySchema, "tag": tagSchema, "post": postSchema, "counter": counterSchema,
+	} {
 		require.NoError(t, os.WriteFile(filepath.Join(schemas, name+".json"), []byte(content), 0o600))
 	}
 
@@ -302,6 +312,8 @@ func runTests(t *testing.T, create createClient) {
 	t.Run("running requests", func(t *testing.T) {
 		app := newApp(t, create)
 		seed(t, app)
+		_, err := builder(app, "counter").Create(ctx, entity.New().Set("name", "before"))
+		require.NoError(t, err)
 		old := app.DB()
 		tx, err := old.Tx(ctx)
 		require.NoError(t, err)
@@ -309,7 +321,7 @@ func runTests(t *testing.T, create createClient) {
 		// after the reload.
 		server := old.Dialect() != "sqlite3"
 		if server {
-			_, err = tx.Exec(ctx, "UPDATE tags SET name = 'in transaction'")
+			_, err = tx.Exec(ctx, "UPDATE counters SET name = 'in transaction'")
 			require.NoError(t, err)
 		}
 
@@ -351,6 +363,11 @@ func runTests(t *testing.T, create createClient) {
 		assert.Zero(t, failed.Load(), "failed queries")
 		assert.Positive(t, passed.Load())
 		assert.NoError(t, tx.Commit())
+		if server {
+			counter, err := builder(app, "counter").First(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, "in transaction", counter.Get("name"))
+		}
 		_, err = builder(app, "post").Select("extrac").Get(ctx)
 		assert.NoError(t, err)
 	})
