@@ -684,7 +684,7 @@ func TestWriteFile(t *testing.T) {
 	assert.Equal(t, content1, string(buf1))
 
 	// Test case 2: Error creating file
-	filePath2 := "/invalid/path/testfile.txt"
+	filePath2 := t.TempDir() + "/missing/path/testfile.txt"
 	content2 := "Hello, World!"
 	err5 := WriteFile(filePath2, content2)
 	assert.Error(t, err5)
@@ -744,7 +744,7 @@ func TestAppendFile(t *testing.T) {
 	assert.Equal(t, expectedContent2, string(buf2))
 
 	// Test case 3: Error opening file
-	filePath3 := "/invalid/path/testfile.txt"
+	filePath3 := t.TempDir() + "/missing/path/testfile.txt"
 	appendContent3 := "Hello, World!"
 	err = AppendFile(filePath3, appendContent3)
 	assert.Error(t, err)
@@ -811,7 +811,9 @@ func TestMkDirs(t *testing.T) {
 	assert.True(t, os.IsNotExist(err) == false)
 
 	// Test case 3: Error creating directory (invalid path)
-	invalidDir := "/invalid/path/dir"
+	parentFile := t.TempDir() + "/file"
+	assert.NoError(t, WriteFile(parentFile, ""))
+	invalidDir := parentFile + "/dir"
 	err = MkDirs(invalidDir)
 	assert.Error(t, err)
 }
