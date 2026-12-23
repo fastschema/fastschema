@@ -36,6 +36,10 @@ func NewTx(ctx context.Context, client db.Client) (*Tx, error) {
 	var tx dialect.Tx
 	var err error
 	if driver.Dialect() == dialect.SQLite {
+		// Beginning later must not hide that there is no connection.
+		if err := client.DB().PingContext(ctx); err != nil {
+			return nil, err
+		}
 		tx = &lazyTx{begin: func() (dialect.Tx, error) { return driver.Tx(ctx) }}
 	} else if tx, err = driver.Tx(ctx); err != nil {
 		return nil, err
