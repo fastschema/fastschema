@@ -244,7 +244,7 @@ func TestConfig(t *testing.T) {
 		{"PostDBExec", 1, len(hooks.DBHooks.PostDBExec)},
 		{"PreDBCreate", 1, len(hooks.DBHooks.PreDBCreate)},
 		{"PostDBCreate", 3, len(hooks.DBHooks.PostDBCreate)}, // defaults: realtime.ContentCreateHook + activity.CaptureCreateHook
-		{"PreDBUpdate", 1, len(hooks.DBHooks.PreDBUpdate)},
+		{"PreDBUpdate", 2, len(hooks.DBHooks.PreDBUpdate)}, // default: the auth hook for password changes
 		{"PostDBUpdate", 4, len(hooks.DBHooks.PostDBUpdate)}, // defaults: auth.TokenUpdateHook + realtime.ContentUpdateHook + activity.CaptureUpdateHook
 		{"PreDBDelete", 1, len(hooks.DBHooks.PreDBDelete)},
 		{"PostDBDelete", 4, len(hooks.DBHooks.PostDBDelete)}, // defaults: auth.TokenDeleteHook + realtime.ContentDeleteHook + activity.CaptureDeleteHook
