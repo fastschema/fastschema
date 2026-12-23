@@ -103,6 +103,8 @@ func openMySQL(config *db.Config) (*sql.DB, error) {
 		return nil, err
 	}
 	mysqlConfig.User, mysqlConfig.Passwd = config.User, config.Pass
+	// Times are read and written in UTC, so NOW() has to return it too.
+	mysqlConfig.Params = map[string]string{"time_zone": "'+00:00'"}
 
 	connector, err := mysql.NewConnector(mysqlConfig)
 	if err != nil {

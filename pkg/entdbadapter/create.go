@@ -76,6 +76,10 @@ func (m *Mutation) Create(ctx context.Context, e *entity.Entity) (_ any, err err
 
 		// Non-relation fields
 		if !c.field.Type.IsRelationType() {
+			if fieldValue, err = storedTime(entAdapter.Dialect(), c.field, fieldValue); err != nil {
+				return nil, err
+			}
+
 			createSpec.Fields = append(createSpec.Fields, &sqlgraph.FieldSpec{
 				Column: c.entColumn.Name,
 				Value:  fieldValue,

@@ -73,8 +73,9 @@ func createEntPredicates(
 
 		// Check if this is a relation field without dot notation (implicit PK filter)
 		// E.g. db.EQ("tags", 1) should be transformed to db.EQ("tags.id", 1)
+		var field *schema.Field
 		if len(relationFields) == 0 && p.Field != "" {
-			field := model.schema.Field(p.Field)
+			field = model.schema.Field(p.Field)
 			if field != nil && field.Type.IsRelationType() {
 				targetSchema, err := entAdapter.SchemaBuilder().Schema(field.Relation.TargetSchemaName)
 				if err != nil {
@@ -109,7 +110,14 @@ func createEntPredicates(
 		}
 
 		if p.Field != "" {
-			predicateFn, err := CreateFieldPredicate(p)
+			var predicateFn PredicateFN
+			var err error
+			if field != nil && field.Type == schema.TypeTime {
+				predicateFn, err = createTimePredicate(entAdapter.Dialect(), p)
+			}
+			if err == nil && predicateFn == nil {
+				predicateFn, err = CreateFieldPredicate(p)
+			}
 			if err != nil {
 				return nil, err
 			}

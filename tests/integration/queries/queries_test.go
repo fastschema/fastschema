@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
@@ -155,6 +156,8 @@ func runTests(t *testing.T, create createClient) {
 		"invalid columns":   testInvalidColumns,
 		"relation filters":  testRelationFilters,
 		"null values":       testNullValues,
+		"times":             testTimes,
+		"large integers":    testLargeIntegers,
 		"selected columns":  testSelectedColumns,
 		"update relations":  testUpdateRelations,
 	} {
@@ -329,4 +332,74 @@ func testSoftDeletes(t *testing.T, d *database) {
 	assert.Equal(t, []any{"tag1"}, names(d.get(d.model("tag").Query().OnlyTrashed()), "name"))
 	assert.Equal(t, []any{"tag1"}, names(d.get(d.model("tag").Query().WithTrashed().OnlyTrashed()), "name"))
 	assert.Len(t, d.get(d.model("tag").Query().WithTrashed()), 2)
+}
+
+func testTimes(t *testing.T, d *database) {
+	for i, value := range []any{
+		"2024-01-01T10:00:00+07:00", // 03:00 UTC
+		"2024-01-01 04:00:00",
+		"2024-01-01T05:00:00Z",
+		time.Date(2024, 1, 1, 13, 0, 0, 0, time.FixedZone("", 7*60*60)), // 06:00 UTC
+	} {
+		_, err := d.model("post").Create(ctx, entity.New().Set("title", fmt.Sprint(i+3)).Set("published_at", value))
+		require.NoError(t, err)
+	}
+
+	hours := func(filter string) []any {
+		predicates, err := db.CreatePredicatesFromFilterObject(d.SchemaBuilder(), d.model("post").Schema(), filter)
+		require.NoError(t, err)
+		posts := d.get(d.model("post").Query(predicates...).Order("published_at"))
+		for _, post := range posts {
+			hour := post.Get("published_at").(time.Time).UTC().Hour()
+			assert.Equal(t, post.Get("title"), fmt.Sprint(hour))
+		}
+		return names(posts, "title")
+	}
+	assert.Equal(t, []any{"3", "4", "5", "6"}, hours(`{"published_at": {"$null": false}}`))
+	assert.Equal(t, []any{"3"}, hours(`{"published_at": "2024-01-01T10:00:00+07:00"}`))
+	assert.Equal(t, []any{"3"}, hours(`{"published_at": "2024-01-01 03:00:00"}`))
+	assert.Equal(t, []any{"5", "6"}, hours(`{"published_at": {"$gte": "2024-01-01T12:00:00+07:00"}}`))
+	assert.Equal(t, []any{"3"}, hours(`{"published_at": {"$lt": "2024-01-01T04:00:00Z"}}`))
+	assert.Equal(t, []any{"4", "6"}, hours(`{"published_at": {"$in": ["2024-01-01T04:00:00Z", "2024-01-01T13:00:00+07:00"]}}`))
+
+	// The database sets these times, which have another format in SQLite.
+	d.update("post", d.post1, `{"title": "changed"}`)
+	post, err := d.model("post").Query(db.EQ("id", d.post1)).First(ctx)
+	require.NoError(t, err)
+	for _, field := range []string{"created_at", "updated_at"} {
+		value := post.Get(field).(time.Time)
+		assert.WithinDuration(t, time.Now(), value, time.Minute)
+		count := func(predicate *db.Predicate) int {
+			return u.Must(d.model("post").Query(db.EQ("id", d.post1), predicate).Count(ctx, nil))
+		}
+		assert.Equal(t, 1, count(db.GT(field, value.Add(-2*time.Second))))
+		assert.Equal(t, 0, count(db.LT(field, value.Add(-2*time.Second).Format(time.RFC3339))))
+		assert.Equal(t, 1, count(db.LT(field, value.Add(2*time.Second))))
+		assert.Equal(t, 1, count(db.EQ(field, value)))
+	}
+
+	// A value that is not a time must not be stored: the record could not be read again.
+	_, err = d.model("post").Create(ctx, entity.New().Set("title", "invalid").Set("published_at", "invalid"))
+	require.Error(t, err)
+}
+
+func testLargeIntegers(t *testing.T, d *database) {
+	d.update("post", d.post1, `{"size": -9223372036854775807, "hash": 9223372036854775807, "meta": {"id": 9007199254740993}}`)
+	post, err := d.model("post").Query(db.EQ("id", d.post1)).First(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(-9223372036854775807), post.Get("size"))
+	assert.Equal(t, uint64(9223372036854775807), post.Get("hash"))
+	assert.Equal(t, map[string]any{"id": int64(9007199254740993)}, post.Get("meta"))
+
+	// Only MySQL has unsigned integers. The others refuse the value.
+	data := entity.New().Set("hash", uint64(18446744073709551615))
+	_, err = d.model("post").Mutation().Where(db.EQ("id", d.post1)).Update(ctx, data)
+	if d.Dialect() != "mysql" {
+		require.Error(t, err)
+		return
+	}
+	require.NoError(t, err)
+	post, err = d.model("post").Query(db.EQ("id", d.post1)).First(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(18446744073709551615), post.Get("hash"))
 }

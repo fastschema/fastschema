@@ -305,6 +305,10 @@ func (m *Mutation) ProcessUpdateFieldSet(entAdapter EntAdapter, k string, v any)
 	relation := c.field.Relation
 
 	if relation == nil {
+		if v, err = storedTime(entAdapter.Dialect(), c.field, v); err != nil {
+			return err
+		}
+
 		m.updateSpec.Fields.Set = append(m.updateSpec.Fields.Set, &sqlgraph.FieldSpec{
 			Column: c.entColumn.Name,
 			Type:   c.entColumn.Type,
