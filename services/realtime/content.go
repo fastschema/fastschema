@@ -86,6 +86,8 @@ type RealtimeDeleteData struct {
 	Predicates       *[]*db.Predicate
 	OriginalEntities []*entity.Entity
 	Affected         int
+
+	matches filterMatches
 }
 
 func (rs *RealtimeService) ContentCreateHook(
@@ -139,6 +141,7 @@ func (rs *RealtimeService) ContentDeleteHook(
 	originalEntities []*entity.Entity,
 	affected int,
 ) error {
+	matches := rs.deletes.take(predicates)
 	if len(originalEntities) == 0 {
 		return nil
 	}
@@ -151,6 +154,7 @@ func (rs *RealtimeService) ContentDeleteHook(
 			Predicates:       predicates,
 			OriginalEntities: originalEntities,
 			Affected:         affected,
+			matches:          matches,
 		})
 	})
 
@@ -247,18 +251,26 @@ func (tc *WSContentSerializer) Serialize(data any) (msg []byte, err error) {
 }
 
 func (tc *WSContentSerializer) serializeDelete(data *RealtimeDeleteData) ([]byte, error) {
-	if len(data.OriginalEntities) == 0 {
+	deletedEntities := data.OriginalEntities
+	if tc.filter != "" {
+		matches := data.matches[tc.filter]
+		deletedEntities = utils.Filter(deletedEntities, func(e *entity.Entity) bool {
+			return matches[fmt.Sprint(e.ID())]
+		})
+	}
+
+	if len(deletedEntities) == 0 {
 		return nil, nil
 	}
 
 	if tc.id == nil {
 		return json.Marshal(WSContentSerializeData{
 			Event: WSContentEventDelete,
-			Data:  utils.Map(data.OriginalEntities, tc.selected),
+			Data:  utils.Map(deletedEntities, tc.selected),
 		})
 	}
 
-	for _, deleted := range data.OriginalEntities {
+	for _, deleted := range deletedEntities {
 		if fmt.Sprint(deleted.ID()) == fmt.Sprint(tc.id) {
 			return json.Marshal(WSContentSerializeData{
 				Event: WSContentEventDelete,

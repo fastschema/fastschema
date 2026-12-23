@@ -47,6 +47,10 @@ func (a *App) createServices() {
 		a.services.Auth().TokenUpdateHook,
 		realTimeService.ContentUpdateHook,
 	)
+	a.config.Hooks.DBHooks.PreDBDelete = append(
+		a.config.Hooks.DBHooks.PreDBDelete,
+		realTimeService.ContentPreDeleteHook,
+	)
 	a.config.Hooks.DBHooks.PostDBDelete = append(
 		a.config.Hooks.DBHooks.PostDBDelete,
 		a.services.Auth().TokenDeleteHook,

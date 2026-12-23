@@ -115,3 +115,50 @@ func TestRealtimeContentInvalidID(t *testing.T) {
 	_, _, err = conn.ReadMessage()
 	assert.ErrorContains(t, err, "invalid id")
 }
+
+// A client must not see deleted records that its filter excludes.
+func TestRealtimeDeleteFilter(t *testing.T) {
+	app, _, address := createTestAppAndListen(t)
+	defer func() { assert.NoError(t, app.restResolver.Server().Shutdown()) }()
+	model := utils.Must(app.DB().Model("user"))
+	role := utils.Must(utils.Must(app.DB().Model("role")).Create(t.Context(), entity.New().Set("name", "editor")))
+	ids := []any{}
+	for i := range 4 {
+		user := entity.New().Set("username", fmt.Sprint("user", i)).Set("password", "secret").Set("provider", "local")
+		if i%2 == 1 {
+			user.Set("roles", []*entity.Entity{entity.New(role)})
+		}
+		ids = append(ids, utils.Must(model.Create(t.Context(), user)))
+	}
+
+	base := "schema=user&select=username&filter="
+	byName := subscribe(t, address, base+url.QueryEscape(`{"username": {"$like": "user1%"}}`))
+	byRole := subscribe(t, address, base+url.QueryEscape(`{"roles.name": "editor"}`)+"&event=delete")
+	byID := subscribe(t, address, base+url.QueryEscape(`{"username": "other"}`)+fmt.Sprintf("&id=%v", ids[0]))
+	event := func(indexes ...int) string {
+		data := utils.Map(indexes, func(i int) map[string]any {
+			return map[string]any{"id": ids[i], "username": fmt.Sprint("user", i)}
+		})
+		return string(utils.Must(json.Marshal(map[string]any{"event": "delete", "data": data})))
+	}
+
+	_, err := model.Mutation().Where(db.In("id", ids[:2])).Delete(t.Context())
+	require.NoError(t, err)
+	assert.JSONEq(t, event(1), byName())
+	assert.JSONEq(t, event(1), byRole())
+
+	// The same in a transaction, where other connections still see the records.
+	require.NoError(t, db.WithTx(app.DB(), t.Context(), func(tx db.Client) error {
+		_, err := utils.Must(tx.Model("user")).Mutation().Where(db.In("id", ids[2:])).Delete(t.Context())
+		return err
+	}))
+	assert.JSONEq(t, event(3), byRole())
+
+	// The next event is the first one for this client.
+	other := utils.Must(model.CreateFromJSON(t.Context(), `{"username": "other", "password": "secret", "provider": "local"}`))
+	_, err = model.Mutation().Where(db.EQ("id", other)).Delete(t.Context())
+	require.NoError(t, err)
+	_ = utils.Must(model.Create(t.Context(), entity.New().Set("id", ids[0]).
+		Set("username", "other").Set("password", "secret").Set("provider", "local")))
+	assert.Contains(t, byID(), `"create"`)
+}

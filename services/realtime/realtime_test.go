@@ -82,6 +82,7 @@ func createTestApp(t testing.TB) (*testApp, *rs.RealtimeService) {
 			return &db.Hooks{
 				PostDBCreate: []db.PostDBCreate{realtimeService.ContentCreateHook},
 				PostDBUpdate: []db.PostDBUpdate{realtimeService.ContentUpdateHook},
+				PreDBDelete:  []db.PreDBDelete{realtimeService.ContentPreDeleteHook},
 				PostDBDelete: []db.PostDBDelete{realtimeService.ContentDeleteHook},
 			}
 		},

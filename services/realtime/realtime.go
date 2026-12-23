@@ -26,6 +26,7 @@ type RealtimeService struct {
 
 	mu       sync.Mutex // guards changes of topics and outboxes
 	outboxes map[fs.WSClient]*outbox
+	deletes  pendingDeletes
 }
 
 func New(app AppLike) *RealtimeService {
