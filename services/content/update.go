@@ -52,11 +52,23 @@ func (cs *ContentService) Update(c fs.Context, _ any) (*entity.Entity, error) {
 	}
 
 	entity.SetIDField(pkName)
-	if _, err := model.Mutation().Where(db.EQ(pkName, idValue)).Update(c, entity); err != nil {
+	updatedCount, err := model.Mutation().Where(db.EQ(pkName, idValue)).Update(c, entity)
+	if err != nil {
 		if isValidationError(err) {
 			return nil, errors.BadRequest().Wrap(err)
 		}
 		return nil, errors.InternalServerError().Wrap(err)
+	}
+
+	// MySQL does not count records that already have the new values.
+	if updatedCount == 0 {
+		count, err := model.Query(db.EQ(pkName, idValue)).Count(c, nil)
+		if err != nil {
+			return nil, errors.InternalServerError().Wrap(err)
+		}
+		if count == 0 {
+			return nil, errors.NotFound("The record does not exist")
+		}
 	}
 
 	if err := entity.SetID(idValue); err != nil {
