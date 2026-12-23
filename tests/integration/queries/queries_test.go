@@ -14,6 +14,7 @@ import (
 	u "github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 	h "github.com/fastschema/fastschema/tests/integration/helpers"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -287,6 +288,9 @@ func testNullValues(t *testing.T, d *database) {
 	require.NoError(t, err)
 	for _, field := range []string{"status", "meta", "public", "size", "hash", "published_at"} {
 		assert.Nil(t, post.Get(field), field)
+	}
+	for _, field := range []string{"ref", "category_id"} {
+		assert.Equal(t, uuid.Nil, post.Get(field), "%s: a NULL UUID is the zero UUID", field)
 	}
 }
 
