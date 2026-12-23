@@ -2,6 +2,9 @@ package restfulresolver
 
 import (
 	"context"
+	"fmt"
+	"hash/crc32"
+	"io"
 	"net/http"
 	"net/netip"
 	"runtime"
@@ -100,7 +103,7 @@ func (r *RestfulResolver) registerStatics() {
 	for _, staticResource := range r.config.StaticFSs {
 		if staticResource.RootFS != nil {
 			basePath := staticResource.BasePath
-			r.server.App.Use(basePath, filesystem.New(filesystem.Config{
+			r.server.App.Use(basePath, addFileETag, filesystem.New(filesystem.Config{
 				Root:         staticResource.RootFS,
 				PathPrefix:   staticResource.FSPrefix,
 				NotFoundFile: staticResource.NotFoundFile,
@@ -146,6 +149,38 @@ func (r *RestfulResolver) registerStatics() {
 			ModifyResponse: modifyResponse,
 		})
 	}
+}
+
+// addFileETag lets clients reuse their copy of a file. Embedded files have no
+// modification time, so clients would load them again every time.
+func addFileETag(c *fiber.Ctx) error {
+	if err := c.Next(); err != nil || c.Response().StatusCode() != http.StatusOK {
+		return err
+	}
+
+	file, ok := c.Context().Response.BodyStream().(http.File)
+	if !ok {
+		return nil
+	}
+
+	hash := crc32.NewIEEE()
+	size, err := io.Copy(hash, file)
+	if err != nil {
+		return err
+	}
+
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+
+	// The tag is weak because the response can be compressed.
+	c.Set(fiber.HeaderETag, fmt.Sprintf(`W/"%x-%x"`, size, hash.Sum32()))
+	if c.Fresh() {
+		c.Response().ResetBody()
+		return c.Status(http.StatusNotModified).Send(nil)
+	}
+
+	return nil
 }
 
 // neutralizeActiveContent keeps browsers from running the scripts of a file. The
