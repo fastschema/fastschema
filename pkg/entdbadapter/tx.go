@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"reflect"
+	"sync"
 
 	"entgo.io/ent/dialect"
 	entSchema "entgo.io/ent/dialect/sql/schema"
@@ -32,8 +33,11 @@ type Tx struct {
 func NewTx(ctx context.Context, client db.Client) (*Tx, error) {
 	entAdapter := client.(EntAdapter)
 	driver := entAdapter.Driver()
-	tx, err := driver.Tx(ctx)
-	if err != nil {
+	var tx dialect.Tx
+	var err error
+	if driver.Dialect() == dialect.SQLite {
+		tx = &lazyTx{begin: func() (dialect.Tx, error) { return driver.Tx(ctx) }}
+	} else if tx, err = driver.Tx(ctx); err != nil {
 		return nil, err
 	}
 
@@ -202,6 +206,68 @@ func (tx *Tx) GenerateMigrationFiles(ctx context.Context, name string) error {
 	return nil
 }
 
+// lazyTx begins with the first statement. A transaction of SQLite locks the whole
+// database for writing when it begins, which it should not do before it is used.
+type lazyTx struct {
+	begin func() (dialect.Tx, error)
+
+	mu sync.Mutex
+	tx dialect.Tx // nil before the first statement
+	// done is set if the transaction ended before the first statement.
+	done bool
+}
+
+func (l *lazyTx) started() (dialect.Tx, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if l.done {
+		return nil, sql.ErrTxDone
+	}
+	if l.tx == nil {
+		tx, err := l.begin()
+		if err != nil {
+			return nil, err
+		}
+		l.tx = tx
+	}
+
+	return l.tx, nil
+}
+
+func (l *lazyTx) Exec(ctx context.Context, query string, args, v any) error {
+	tx, err := l.started()
+	if err != nil {
+		return err
+	}
+	return tx.Exec(ctx, query, args, v)
+}
+
+func (l *lazyTx) Query(ctx context.Context, query string, args, v any) error {
+	tx, err := l.started()
+	if err != nil {
+		return err
+	}
+	return tx.Query(ctx, query, args, v)
+}
+
+func (l *lazyTx) Commit() error   { return l.end(dialect.Tx.Commit) }
+func (l *lazyTx) Rollback() error { return l.end(dialect.Tx.Rollback) }
+
+func (l *lazyTx) end(end func(dialect.Tx) error) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if l.tx != nil {
+		return end(l.tx)
+	}
+	if l.done {
+		return sql.ErrTxDone
+	}
+	l.done = true
+	return nil
+}
+
 // TxDriver is the driver for transaction.
 type TxDriver struct {
 	driver    dialect.Driver // the driver we started the transaction from.
@@ -216,7 +282,14 @@ func (tx *TxDriver) Tx(context.Context) (dialect.Tx, error) { return tx, nil }
 
 // ID returns the transaction id.
 func (tx *TxDriver) ID() string {
-	debugTx, ok := tx.dialectTx.(*dialect.DebugTx)
+	dialectTx := tx.dialectTx
+	if lazy, ok := dialectTx.(*lazyTx); ok {
+		lazy.mu.Lock()
+		dialectTx = lazy.tx
+		lazy.mu.Unlock()
+	}
+
+	debugTx, ok := dialectTx.(*dialect.DebugTx)
 	if !ok {
 		return ""
 	}

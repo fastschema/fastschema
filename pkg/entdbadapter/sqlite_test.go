@@ -2,6 +2,7 @@ package entdbadapter
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"testing"
 
@@ -43,4 +44,31 @@ func TestSQLiteConcurrentTransactions(t *testing.T) {
 		require.NoError(t, <-errs)
 	}
 	require.Equal(t, writers, utils.Must(utils.Must(client.Model("role")).Query().Count(ctx)))
+}
+
+// A transaction must not keep others from writing before it is used.
+func TestSQLiteUnusedTransaction(t *testing.T) {
+	ctx := context.Background()
+	client := newBlogClient(t)
+	insert := "INSERT INTO sections (name) VALUES ('a')"
+
+	for _, end := range []func(db.Client) error{db.Client.Commit, db.Client.Rollback} {
+		tx, err := client.Tx(ctx)
+		require.NoError(t, err)
+		_, err = client.Exec(ctx, insert)
+		require.NoError(t, err)
+		require.NoError(t, end(tx))
+		require.ErrorIs(t, end(tx), sql.ErrTxDone)
+		_, err = tx.Exec(ctx, insert)
+		require.ErrorIs(t, err, sql.ErrTxDone)
+	}
+
+	// The first statement begins it.
+	tx, err := client.Tx(ctx)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, insert)
+	require.NoError(t, err)
+	require.NoError(t, tx.Rollback())
+	require.ErrorIs(t, tx.Commit(), sql.ErrTxDone)
+	require.Equal(t, 2, utils.Must(utils.Must(client.Model("section")).Query().Count(ctx)))
 }
