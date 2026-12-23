@@ -8,6 +8,7 @@ import (
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
+	"github.com/fastschema/fastschema/pkg/entdbadapter"
 	u "github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 	h "github.com/fastschema/fastschema/tests/integration/helpers"
@@ -141,4 +142,62 @@ func testJunctions(t *testing.T, create createClient) {
 	// Nothing is left to do for the next start.
 	reloadDocs("owners", "robot", nil)
 	assert.Equal(t, []string{"C3"}, linked("owners"))
+}
+
+func TestForeignKeyIndexesSQLite(t *testing.T) {
+	testForeignKeyIndexes(t, func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient {
+		return h.NewSQLiteClient(t, "sqlite", filepath.Join(t.TempDir(), "indexes.db"), migrationDir, sb)
+	})
+}
+
+func TestForeignKeyIndexesMySQL(t *testing.T) {
+	for _, cfg := range h.MysqlConfigs {
+		t.Run(cfg.Name, func(t *testing.T) {
+			testForeignKeyIndexes(t, func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient {
+				return h.NewMySQLClient(t, cfg, sb, migrationDir)
+			})
+		})
+	}
+}
+
+func TestForeignKeyIndexesPostgres(t *testing.T) {
+	for _, cfg := range h.PostgresConfigs {
+		t.Run(cfg.Name, func(t *testing.T) {
+			testForeignKeyIndexes(t, func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient {
+				return h.NewPostgresClient(t, cfg, sb, migrationDir)
+			})
+		})
+	}
+}
+
+// Every foreign key has exactly one index that starts with its column.
+func testForeignKeyIndexes(t *testing.T, create createClient) {
+	count := func(client db.Client, name, column string) int {
+		found := 0
+		for _, index := range table(t, client, name).Indexes {
+			if index.Parts[0].C != nil && index.Parts[0].C.Name == column {
+				found++
+			}
+		}
+		return found
+	}
+	t.Run("many to many", func(t *testing.T) {
+		client := create(t, docBuilder(t, "owners", "person"), t.TempDir()).C
+		defer client.Close()
+		assert.Equal(t, 1, count(client, "docs_owners", "docs"))
+		assert.Equal(t, 1, count(client, "docs_owners", "owners"))
+	})
+
+	client := create(t, item{}.builder(t), t.TempDir()).C
+	assert.Equal(t, 1, count(client, "items", "owner_id"))
+
+	// A restart changes nothing.
+	dir := t.TempDir()
+	config := client.Config().Clone()
+	config.MigrationDir = dir
+	restarted, err := entdbadapter.NewEntClient(config, item{}.builder(t))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = restarted.Close() })
+	assert.Equal(t, 1, count(restarted, "items", "owner_id"))
+	assert.Empty(t, u.Must(os.ReadDir(dir)))
 }

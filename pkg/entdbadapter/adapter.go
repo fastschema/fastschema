@@ -249,6 +249,8 @@ func (d *Adapter) init() error {
 		}
 	}
 
+	d.addForeignKeyIndexes()
+
 	for _, r := range d.schemaBuilder.Relations() {
 		relationModel, err := d.model(r.TargetSchemaName)
 		if err != nil {
