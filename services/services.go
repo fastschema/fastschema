@@ -48,25 +48,25 @@ func Get[T ServiceType](app any) (*T, error) {
 		return nil, errors.New("app does not implement ServicesProvider")
 	}
 
-	var st T
+	var st *T
 	var services = appServices.Services()
 
 	switch any(st).(type) {
-	case authservice.AuthService:
+	case *authservice.AuthService:
 		return any(services.Auth()).(*T), nil
-	case contentservice.ContentService:
+	case *contentservice.ContentService:
 		return any(services.Content()).(*T), nil
-	case fileservice.FileService:
+	case *fileservice.FileService:
 		return any(services.File()).(*T), nil
-	case realtimeservice.RealtimeService:
+	case *realtimeservice.RealtimeService:
 		return any(services.Realtime()).(*T), nil
-	case roleservice.RoleService:
+	case *roleservice.RoleService:
 		return any(services.Role()).(*T), nil
-	case schemaservice.SchemaService:
+	case *schemaservice.SchemaService:
 		return any(services.Schema()).(*T), nil
-	case toolservice.ToolService:
+	case *toolservice.ToolService:
 		return any(services.Tool()).(*T), nil
-	case activityservice.ActivityService:
+	case *activityservice.ActivityService:
 		return any(services.Activity()).(*T), nil
 	}
 
