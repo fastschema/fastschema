@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 )
 
+// Delete deletes files of the user. Root users can delete the files of everyone.
 func (m *FileService) Delete(c fs.Context, fileIDs []uuid.UUID) (any, error) {
 	conditions := []*db.Predicate{
 		db.In("id", utils.Map(fileIDs, func(id uuid.UUID) any {
@@ -17,6 +18,14 @@ func (m *FileService) Delete(c fs.Context, fileIDs []uuid.UUID) (any, error) {
 	files, err := db.Builder[*fs.File](m.DB()).Where(conditions...).Get(c)
 	if err != nil {
 		return nil, errors.InternalServerError("Failed to get files: %s", err)
+	}
+
+	if user := c.User(); !user.IsRoot() {
+		for _, file := range files {
+			if user == nil || user.ID == uuid.Nil || file.OwnerID != user.ID {
+				return nil, errors.Forbidden("Only the owner can delete a file")
+			}
+		}
 	}
 
 	if _, err := db.Delete[*fs.File](c, m.DB(), conditions); err != nil {

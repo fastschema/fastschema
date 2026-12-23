@@ -3,10 +3,12 @@ package file_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/stretchr/testify/assert"
@@ -16,6 +18,7 @@ func TestFileServiceDeleteErrorNotFound(t *testing.T) {
 	ms, server := createFileService(t)
 	userModel := utils.Must(ms.DB().Model("user"))
 	userID := utils.Must(userModel.CreateFromJSON(context.Background(), `{
+		"id": "00000000-0000-0000-0000-000000000001",
 		"username": "test",
 		"password": "test",
 		"provider": "local"
@@ -42,6 +45,7 @@ func TestFileServiceDelete(t *testing.T) {
 	ms, server := createFileService(t)
 	userModel := utils.Must(ms.DB().Model("user"))
 	userID := utils.Must(userModel.CreateFromJSON(context.Background(), `{
+		"id": "00000000-0000-0000-0000-000000000001",
 		"username": "test",
 		"password": "test",
 		"provider": "local"
@@ -81,6 +85,7 @@ func TestFileServiceDeleteURLRecord(t *testing.T) {
 	ms, server := createFileService(t)
 	userModel := utils.Must(ms.DB().Model("user"))
 	userID := utils.Must(userModel.CreateFromJSON(context.Background(), `{
+		"id": "00000000-0000-0000-0000-000000000001",
 		"username": "test",
 		"password": "test",
 		"provider": "local"
@@ -99,4 +104,39 @@ func TestFileServiceDeleteURLRecord(t *testing.T) {
 	resp := utils.Must(server.Test(req))
 	defer func() { assert.NoError(t, resp.Body.Close()) }()
 	assert.Equal(t, 200, resp.StatusCode)
+}
+
+func TestFileServiceDeleteOfOtherUsers(t *testing.T) {
+	ms, server := createFileService(t)
+	userModel := utils.Must(ms.DB().Model("user"))
+	fileModel := utils.Must(ms.DB().Model("file"))
+	files := map[string]any{}
+	for user, id := range map[string]string{
+		"requester": "00000000-0000-0000-0000-000000000001",
+		"other":     "00000000-0000-0000-0000-000000000002",
+	} {
+		_, err := userModel.CreateFromJSON(t.Context(), fmt.Sprintf(
+			`{"id": %q, "username": %q, "password": "test", "provider": "local"}`, id, user,
+		))
+		assert.NoError(t, err)
+		files[user] = utils.Must(fileModel.CreateFromJSON(t.Context(), fmt.Sprintf(`{
+			"disk": "", "path": "https://cdn.example.com/%s.png", "name": "img.png", "size": 1, "type": "image/png", "owner_id": %q
+		}`, user, id)))
+	}
+	remove := func(header string, ids ...any) int {
+		req := httptest.NewRequest("DELETE", "/file", bytes.NewReader(utils.Must(json.Marshal(ids))))
+		req.Header.Set("X-Test-User", header)
+		resp := utils.Must(server.Test(req))
+		defer func() { assert.NoError(t, resp.Body.Close()) }()
+		return resp.StatusCode
+	}
+	count := func() int { return utils.Must(fileModel.Query().Count(t.Context(), &db.QueryOption{})) }
+
+	assert.Equal(t, 403, remove("", files["other"]))
+	assert.Equal(t, 403, remove("guest", files["other"]))
+	assert.Equal(t, 403, remove("", files["requester"], files["other"]), "all or nothing")
+	assert.Equal(t, 2, count())
+	assert.Equal(t, 200, remove("", files["requester"]))
+	assert.Equal(t, 200, remove("root", files["other"]), "root users can delete every file")
+	assert.Equal(t, 0, count())
 }
