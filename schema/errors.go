@@ -47,6 +47,7 @@ const (
 	CodeBuilderSchemaPrimaryKeyMissing = "builder.schema.primary_key.missing"
 	CodeBuilderRelationNotM2M          = "builder.relation.not_m2m"
 	CodeBuilderJunctionFieldFailed     = "builder.junction_field.create_failed"
+	CodeBuilderJunctionTableConflict   = "builder.junction_table.conflict"
 )
 
 // FieldError is a per-field error within a schema validation batch.
@@ -554,6 +555,18 @@ func BuilderJunctionFieldFailed(junctionTable string) *SchemaError {
 		Code:    CodeBuilderJunctionFieldFailed,
 		Schema:  junctionTable,
 		Message: fmt.Sprintf("junction field creation failed for '%s'", junctionTable),
+	}
+}
+
+func BuilderJunctionTableConflict(schemaName, fieldName, junctionTable, owner string) *SchemaError {
+	return &SchemaError{
+		Code:   CodeBuilderJunctionTableConflict,
+		Schema: schemaName,
+		Field:  fieldName,
+		Message: fmt.Sprintf(
+			"the relation '%s.%s' needs the junction table '%s', which belongs to %s: rename the field or set another junction_table",
+			schemaName, fieldName, junctionTable, owner,
+		),
 	}
 }
 

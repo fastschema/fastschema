@@ -2,6 +2,7 @@ package schema
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path"
@@ -504,6 +505,41 @@ func (b *Builder) CreateM2mJunctionSchema(sourceSchema *Schema, r *Relation) (*S
 	}
 
 	return junctionSchema, false, nil
+}
+
+// JunctionTableConflicts returns an error for each many-to-many relation whose
+// junction table belongs to another relation or schema. The names of junction tables
+// are generated from the names of the two fields only, so "post.tags" and
+// "tag.items" have the same table as "photo.tags" and "label.items".
+//
+// The builder accepts such relations, because an app that has them must still start.
+func (b *Builder) JunctionTableConflicts() []*SchemaError {
+	// Not every database distinguishes upper and lower case in the names of tables.
+	owners := map[string]string{}
+	for _, s := range b.Schemas() {
+		if !s.IsJunctionSchema {
+			owners[strings.ToLower(s.Namespace)] = fmt.Sprintf("the schema '%s'", s.Name)
+		}
+	}
+
+	conflicts := []*SchemaError{}
+	for _, r := range b.relations {
+		if !r.Type.IsM2M() {
+			continue
+		}
+
+		// Both sides of a relation use the same table.
+		pair := min(r.Name, r.GetBackRefName())
+		owner := fmt.Sprintf("the relation '%s'", pair)
+		table := strings.ToLower(r.JunctionTable)
+		if other, ok := owners[table]; !ok {
+			owners[table] = owner
+		} else if other != owner && r.Name == pair {
+			conflicts = append(conflicts, BuilderJunctionTableConflict(r.SourceSchemaName, r.SourceFieldName, r.JunctionTable, other))
+		}
+	}
+
+	return conflicts
 }
 
 // NewBuilderFromRelations builds a Builder from schemas containing only

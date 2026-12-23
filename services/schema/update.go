@@ -138,6 +138,10 @@ func (su *SchemaUpdate) update() (err error) {
 		return err
 	}
 
+	if err := checkJunctionTables(su.currentSchemaBuilder, su.newSchemaBuilder); err != nil {
+		return err
+	}
+
 	// Check rename relation fields
 	for _, f := range su.updateData.Data.Fields {
 		// if field exist in su.currentSchema,

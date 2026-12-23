@@ -58,7 +58,11 @@ func (ss *SchemaService) change(c fs.Context, edit func(dir string) error) (err 
 	}
 
 	// Find mistakes before the database is changed.
-	if _, err = schema.NewBuilderFromDir(dir, ss.app.SystemSchemas()...); err != nil {
+	builder, err := schema.NewBuilderFromDir(dir, ss.app.SystemSchemas()...)
+	if err != nil {
+		return err
+	}
+	if err = checkJunctionTables(ss.app.SchemaBuilder(), builder); err != nil {
 		return err
 	}
 
@@ -66,6 +70,23 @@ func (ss *SchemaService) change(c fs.Context, edit func(dir string) error) (err 
 	if err = ss.app.Reload(c, nil); err != nil {
 		c.Logger().Errorf("could not reload app: %s", err.Error())
 		return errors.InternalServerError().Wrap(fmt.Errorf("could not reload app: %w", err))
+	}
+
+	return nil
+}
+
+// checkJunctionTables refuses new relations that would share the junction table of
+// another one. Relations that already do stay usable.
+func checkJunctionTables(current, updated *schema.Builder) error {
+	known := map[string]bool{}
+	for _, conflict := range current.JunctionTableConflicts() {
+		known[conflict.Message] = true
+	}
+
+	for _, conflict := range updated.JunctionTableConflicts() {
+		if !known[conflict.Message] {
+			return errors.BadRequest(conflict.Message)
+		}
 	}
 
 	return nil

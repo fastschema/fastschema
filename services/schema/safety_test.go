@@ -254,3 +254,45 @@ func TestUpdateRefusesOtherJunctionTables(t *testing.T) {
 		assert.Equal(t, "blogs_tags", app.Schema("blog").Field("tags").Relation.JunctionTable)
 	}
 }
+
+// Two relations must not share a junction table: their links would be mixed, or
+// refused by the foreign keys of the other one.
+func TestJunctionTablesAreNotShared(t *testing.T) {
+	photo := func(name, field, extra string) string {
+		return `{"name":"` + name + `","namespace":"` + name + `s","label_field":"name","fields":[
+			{"type":"string","name":"name","label":"Name"},
+			{"type":"relation","name":"` + field + `","label":"Tags","optional":true,
+				"relation":{"schema":"label","field":"blogs","type":"m2m","owner":false` + extra + `}}]}`
+	}
+	label := `{"name":"label","namespace":"labels","label_field":"name","fields":[{"type":"string","name":"name","label":"Name"}]}`
+	app, _, server := createSchemaService(t, &testSchemaSeviceConfig{extraSchemas: map[string]string{"tag": testTagJSON}})
+	status, body := send(t, server, "POST", "/schema", blogWith(testBlogJSONFields["tags"]))
+	require.Equal(t, 200, status, body)
+	status, body = send(t, server, "POST", "/schema", label)
+	require.Equal(t, 200, status, body)
+	files := readDir(t, app.schemaDir)
+
+	// blog.tags and tag.blogs have the table blogs_tags.
+	status, body = send(t, server, "POST", "/schema", photo("photo", "tags", ""))
+	assert.Equal(t, 400, status, body)
+	assert.Contains(t, body, "'blogs_tags'")
+	assert.Equal(t, files, readDir(t, app.schemaDir))
+
+	// The table of a schema.
+	status, body = send(t, server, "POST", "/schema", photo("photo", "tags", `,"junction_table":"labels"`))
+	assert.Equal(t, 400, status, body)
+	assert.Contains(t, body, "the schema 'label'")
+
+	status, body = send(t, server, "POST", "/schema", photo("photo", "tags", `,"junction_table":"photos_labels"`))
+	assert.Equal(t, 200, status, body)
+
+	// The same for an update, where another name is used first.
+	status, body = send(t, server, "PUT", "/schema/photo", `{"schema":`+photo("photo", "marks", "")+`,"rename_fields":[]}`)
+	require.Equal(t, 200, status, body)
+	assert.Equal(t, "blogs_marks", app.Schema("photo").Field("marks").Relation.JunctionTable)
+	files = readDir(t, app.schemaDir)
+	status, body = send(t, server, "PUT", "/schema/photo", `{"schema":`+photo("photo", "tags", "")+`}`)
+	assert.Equal(t, 400, status, body)
+	assert.Contains(t, body, "'blogs_tags'")
+	assert.Equal(t, files, readDir(t, app.schemaDir))
+}
