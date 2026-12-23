@@ -19,6 +19,7 @@ import (
 	"github.com/fastschema/fastschema/logger"
 	"github.com/fastschema/fastschema/pkg/openapi"
 	rs "github.com/fastschema/fastschema/pkg/restfulresolver"
+	"github.com/fastschema/fastschema/plugins"
 	"github.com/fastschema/fastschema/schema"
 	"github.com/fastschema/fastschema/services"
 	"github.com/fatih/color"
@@ -67,6 +68,8 @@ type App struct {
 	authProviders       map[string]fs.AuthProvider
 	jwtCustomClaimsFunc fs.JwtCustomClaimsFunc
 	trustedProxies      []netip.Prefix
+	pluginsManager      *plugins.Manager
+	migrationsNeeded    bool // the roles could not be read, see finishInit
 
 	serverMu     sync.Mutex // held while the server is created or shut down
 	shutdownOnce sync.Once
@@ -483,6 +486,10 @@ func (a *App) prepareServer() error {
 	a.serverMu.Lock()
 	defer a.serverMu.Unlock()
 
+	if err := a.finishInit(); err != nil {
+		return err
+	}
+
 	if err := a.resources.Init(); err != nil {
 		return err
 	}
@@ -537,6 +544,10 @@ func (a *App) shutdownOnSignal() func() {
 func (a *App) HTTPAdaptor() (http.HandlerFunc, error) {
 	a.serverMu.Lock()
 	defer a.serverMu.Unlock()
+
+	if err := a.finishInit(); err != nil {
+		return nil, err
+	}
 
 	if err := a.resources.Init(); err != nil {
 		return nil, err

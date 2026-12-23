@@ -10,6 +10,7 @@ import (
 	"time"
 
 	atlasMigrate "ariga.io/atlas/sql/migrate"
+	atlasSchema "ariga.io/atlas/sql/schema"
 	"ariga.io/atlas/sql/sqltool"
 	"entgo.io/ent/dialect"
 	dialectSql "entgo.io/ent/dialect/sql"
@@ -100,6 +101,25 @@ func (d *Adapter) recordMigration(ctx context.Context, driver dialect.Driver, ve
 		Query()
 
 	return driver.Exec(ctx, query, args, nil)
+}
+
+// HasTable tells a missing table from one that cannot be read.
+func (d *Adapter) HasTable(ctx context.Context, name string) (bool, error) {
+	atlasDriver, err := getAtlasMigrateDriver(d.Dialect(), d.DB())
+	if err != nil {
+		return false, err
+	}
+
+	current, err := atlasDriver.InspectSchema(ctx, "", &atlasSchema.InspectOptions{
+		Mode:   atlasSchema.InspectTables,
+		Tables: []string{name},
+	})
+	if err != nil {
+		return false, fmt.Errorf("looking for the table %s: %w", name, err)
+	}
+
+	_, exists := current.Table(name)
+	return exists, nil
 }
 
 // WithMigrationTx runs fn in a transaction for migration files.

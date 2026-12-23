@@ -24,6 +24,7 @@ import (
 	"github.com/fastschema/fastschema/pkg/restfulresolver"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
+	toolservice "github.com/fastschema/fastschema/services/tool"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1037,4 +1038,38 @@ func TestFastschemaMigrationModeFromEnv(t *testing.T) {
 	require.NoError(t, err)
 	defer app.DB().Close()
 	assert.Equal(t, "manual", app.DB().Config().MigrationMode)
+}
+
+func TestFastschemaManualMigrationsOfEmptyDatabase(t *testing.T) {
+	clearEnvs(t)
+	t.Setenv("DB_MIGRATION_MODE", "manual")
+	app, err := fastschema.New(&fs.Config{HideResourcesInfo: true, Dir: openDir(t)})
+	require.NoError(t, err, "the migration commands need the app")
+	defer app.DB().Close()
+
+	// There are no roles to check the requests with.
+	require.ErrorContains(t, app.Start(), "migration up")
+	_, err = app.HTTPAdaptor()
+	require.ErrorContains(t, err, "migration up")
+
+	ctx := context.Background()
+	require.NoError(t, toolservice.MigrationGenerate(ctx, app.DB(), "init"))
+	applied, err := toolservice.MigrationUp(ctx, app.DB(), 0)
+	require.NoError(t, err)
+	require.Len(t, applied, 1)
+
+	handler, err := app.HTTPAdaptor()
+	require.NoError(t, err)
+	token, err := app.GetSetupToken(ctx)
+	require.NoError(t, err)
+	setup := func() int {
+		body := fmt.Sprintf(`{"token": %q, "username": "admin", "email": "admin@site.local", "password": "secret123"}`, token)
+		req := httptest.NewRequest(http.MethodPost, "/api/setup", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler(rec, req)
+		return rec.Code
+	}
+	assert.Equal(t, http.StatusOK, setup())
+	assert.NotEmpty(t, app.Roles())
 }

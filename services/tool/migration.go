@@ -412,12 +412,20 @@ func GetAppliedMigrations(ctx context.Context, client db.Client) (map[string]*fs
 		return nil, fmt.Errorf("migration model not found: %w", err)
 	}
 
+	result := make(map[string]*fs.Migration)
+	if adapter, ok := client.(*entdbadapter.Adapter); ok {
+		// The first migration of an empty database creates the table.
+		exists, err := adapter.HasTable(ctx, model.Schema().Namespace)
+		if err != nil || !exists {
+			return result, err
+		}
+	}
+
 	entities, err := model.Query().Get(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query migrations: %w", err)
 	}
 
-	result := make(map[string]*fs.Migration)
 	for _, e := range entities {
 		version, _ := e.Get("version").(string)
 		name, _ := e.Get("name").(string)

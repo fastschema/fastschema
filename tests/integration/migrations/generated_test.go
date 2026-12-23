@@ -243,4 +243,38 @@ func testGenerated(t *testing.T, create createClient) {
 		require.NoError(t, err)
 		assert.Len(t, done, 1)
 	})
+
+	t.Run("an empty database", func(t *testing.T) {
+		created := setUp(t)
+		config := created.Config().Clone()
+		statements := map[string][]string{
+			dialect.MySQL:    {"DROP DATABASE " + config.Name, "CREATE DATABASE " + config.Name},
+			dialect.Postgres: {"DROP SCHEMA public CASCADE", "CREATE SCHEMA public"},
+		}[created.Dialect()]
+		for _, statement := range statements {
+			_, err := created.DB().ExecContext(ctx(), statement)
+			require.NoError(t, err)
+		}
+		require.NoError(t, created.Close())
+		if len(statements) == 0 {
+			config.Name = filepath.Join(t.TempDir(), "empty.db")
+		}
+
+		client := open(t, config, "manual", t.TempDir(), shopBuilder(t, "int", unit))
+		require.NoError(t, toolservice.MigrationGenerate(ctx(), client, "init"))
+		applied, pending, err := toolservice.MigrationStatus(ctx(), client)
+		require.NoError(t, err)
+		assert.Empty(t, applied)
+		assert.Len(t, pending, 1)
+
+		done, err := toolservice.MigrationUp(ctx(), client, 0)
+		require.NoError(t, err)
+		assert.Len(t, done, 1)
+		assert.Equal(t, 1, count(client, "SELECT count(*) FROM migrations"))
+		assert.Equal(t, 0, count(client, "SELECT count(unit) FROM items"))
+		require.NoError(t, client.GenerateMigrationFiles(ctx(), "nothing"))
+		_, pending, err = toolservice.MigrationStatus(ctx(), client)
+		require.NoError(t, err)
+		assert.Empty(t, pending)
+	})
 }

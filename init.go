@@ -38,8 +38,7 @@ func init() {
 }
 
 func (a *App) init() (err error) {
-	var pluginsManager *plugins.Manager
-	if pluginsManager, err = plugins.NewManager(a, a.pluginsDir, nil); err != nil {
+	if a.pluginsManager, err = plugins.NewManager(a, a.pluginsDir, nil); err != nil {
 		return err
 	}
 
@@ -47,12 +46,12 @@ func (a *App) init() (err error) {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("panic: %v\n%s", r, string(debug.Stack()))
 		}
-		if err == nil {
-			err = pluginsManager.Init()
+		if err == nil && !a.migrationsNeeded {
+			err = a.pluginsManager.Init()
 		}
 	}()
 
-	if err = pluginsManager.Config(); err != nil {
+	if err = a.pluginsManager.Config(); err != nil {
 		return err
 	}
 
@@ -119,8 +118,10 @@ func (a *App) init() (err error) {
 		}
 	}
 
-	if err = a.createSetupPage(); err != nil {
-		return err
+	if !a.migrationsNeeded {
+		if err = a.createSetupPage(); err != nil {
+			return err
+		}
 	}
 
 	a.statics = append(a.statics, &fs.StaticFs{
@@ -809,10 +810,34 @@ func (a *App) createDBClient() (err error) {
 	}
 
 	if err := a.UpdateCache(context.Background()); err != nil {
-		return err
+		if a.config.DBConfig.MigrationMode != "manual" {
+			return err
+		}
+
+		// The commands that create the tables need the app.
+		a.migrationsNeeded = true
 	}
 
 	return nil
+}
+
+// finishInit does what init could not do before the migrations were applied. An
+// app without roles must not serve requests.
+func (a *App) finishInit() error {
+	if !a.migrationsNeeded {
+		return nil
+	}
+
+	if err := a.UpdateCache(context.Background()); err != nil {
+		return fmt.Errorf(`the database may need "fastschema migration up": %w`, err)
+	}
+
+	if err := a.createSetupPage(); err != nil {
+		return err
+	}
+
+	a.migrationsNeeded = false
+	return a.pluginsManager.Init()
 }
 
 func (a *App) createMailClients() (err error) {
