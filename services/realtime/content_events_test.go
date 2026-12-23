@@ -16,7 +16,7 @@ import (
 )
 
 // subscribe returns a function that returns the next event.
-func subscribe(t *testing.T, address, query string) func() string {
+func subscribe(t testing.TB, address, query string) func() string {
 	t.Helper()
 	conn, resp, err := fhws.DefaultDialer.Dial(address+"?"+query, nil)
 	require.NoError(t, err)

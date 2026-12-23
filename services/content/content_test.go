@@ -25,7 +25,7 @@ func (s testApp) DB() db.Client {
 	return s.db
 }
 
-func createContentService(t *testing.T) (*cs.ContentService, *rr.Server) {
+func createContentService(t testing.TB) (*cs.ContentService, *rr.Server) {
 	schemaDir := t.TempDir()
 	utils.WriteFile(schemaDir+"/blog.json", `{
 		"name": "blog",

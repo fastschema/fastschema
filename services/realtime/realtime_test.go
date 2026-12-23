@@ -33,7 +33,7 @@ func (s testApp) Logger() logger.Logger {
 	return s.logger
 }
 
-func createTestApp(t *testing.T) (*testApp, *rs.RealtimeService) {
+func createTestApp(t testing.TB) (*testApp, *rs.RealtimeService) {
 	schemaDir := utils.Must(os.MkdirTemp("", "schema"))
 	assert.NoError(t, utils.WriteFile(schemaDir+"/blog.json", `{
 		"name": "blog",

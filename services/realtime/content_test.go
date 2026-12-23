@@ -21,7 +21,7 @@ import (
 )
 
 // createTestAppAndListen also returns the URL of the content events.
-func createTestAppAndListen(t *testing.T) (*testApp, *rs.RealtimeService, string) {
+func createTestAppAndListen(t testing.TB) (*testApp, *rs.RealtimeService, string) {
 	app, service := createTestApp(t)
 
 	server := app.restResolver.Server()
