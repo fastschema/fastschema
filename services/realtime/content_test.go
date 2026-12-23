@@ -15,36 +15,33 @@ import (
 	"github.com/fastschema/fastschema/pkg/utils"
 	rs "github.com/fastschema/fastschema/services/realtime"
 	"github.com/gofiber/contrib/websocket"
+	"github.com/gofiber/fiber/v2"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-func createTestAppAndListen(t *testing.T) (*testApp, *rs.RealtimeService) {
+// createTestAppAndListen also returns the URL of the content events.
+func createTestAppAndListen(t *testing.T) (*testApp, *rs.RealtimeService, string) {
 	app, service := createTestApp(t)
 
-	go func() {
-		assert.NoError(t, app.restResolver.Server().Listen("localhost:55555"))
-	}()
+	server := app.restResolver.Server()
+	address := make(chan string, 1)
+	// The hook runs when the port is open.
+	server.Hooks().OnListen(func(data fiber.ListenData) error {
+		address <- net.JoinHostPort(data.Host, data.Port)
+		return nil
+	})
 
-	readyCh := make(chan struct{})
+	stopped := make(chan error, 1)
+	go func() { stopped <- server.Listen("127.0.0.1:0") }()
 
-	go func() {
-		for {
-			conn, err := net.Dial("tcp", "localhost:55555")
-			if err != nil {
-				continue
-			}
-
-			if conn != nil {
-				readyCh <- struct{}{}
-				conn.Close()
-				break
-			}
-		}
-	}()
-
-	<-readyCh
-
-	return app, service
+	select {
+	case address := <-address:
+		return app, service, "ws://" + address + "/api/realtime/content"
+	case err := <-stopped:
+		require.FailNow(t, "the server did not start", "%v", err)
+		return nil, nil, ""
+	}
 }
 
 func dial(urlStr string, requestHeader http.Header) (*fhws.Conn, *http.Response, error) {
@@ -84,39 +81,39 @@ func testConcurrent(t *testing.T, url, topic string, times int, service *rs.Real
 }
 
 func TestRealtimeContent(t *testing.T) {
-	app, service := createTestAppAndListen(t)
+	app, service, url := createTestAppAndListen(t)
 
 	defer func() {
 		assert.NoError(t, app.restResolver.Server().Shutdown())
 	}()
 
-	testConcurrent(t, "ws://localhost:55555/api/realtime/content?schema=blog", "content.blog", 10, service)
-	testConcurrent(t, "ws://localhost:55555/api/realtime/content?schema=blog&event=create", "content.blog.create", 10, service)
-	testConcurrent(t, "ws://localhost:55555/api/realtime/content?schema=blog&event=update&id=5", "content.blog.update.5", 10, service)
+	testConcurrent(t, url+"?schema=blog", "content.blog", 10, service)
+	testConcurrent(t, url+"?schema=blog&event=create", "content.blog.create", 10, service)
+	testConcurrent(t, url+"?schema=blog&event=update&id=5", "content.blog.update.5", 10, service)
 
 	// Connect to websocket
-	_, resp1, err1 := dial("ws://localhost:55555/api/realtime/content", nil)
+	_, resp1, err1 := dial(url, nil)
 	resp1.Body.Close()
 	assert.NoError(t, err1)
 	assert.Equal(t, 101, resp1.StatusCode)
 	assert.Equal(t, "websocket", resp1.Header.Get("Upgrade"))
 
 	// Connect with invalid event
-	conn2, resp2, err2 := dial("ws://localhost:55555/api/realtime/content?event=invalid", nil)
+	conn2, resp2, err2 := dial(url+"?event=invalid", nil)
 	resp2.Body.Close()
 	assert.NoError(t, err2)
 	_, _, err2 = conn2.ReadMessage()
 	assert.Contains(t, err2.Error(), "realtime.content: invalid event")
 
 	// Connect with invalid schema
-	conn3, resp3, err3 := dial("ws://localhost:55555/api/realtime/content?schema=invalid", nil)
+	conn3, resp3, err3 := dial(url+"?schema=invalid", nil)
 	resp3.Body.Close()
 	assert.NoError(t, err3)
 	_, _, err3 = conn3.ReadMessage()
 	assert.Contains(t, err3.Error(), "realtime.content: schema not found")
 
 	// Sessions are only for root users
-	sessionConn, sessionResp, sessionErr := dial("ws://localhost:55555/api/realtime/content?schema=session", nil)
+	sessionConn, sessionResp, sessionErr := dial(url+"?schema=session", nil)
 	assert.NoError(t, sessionResp.Body.Close())
 	assert.NoError(t, sessionErr)
 	assert.NoError(t, sessionConn.SetReadDeadline(time.Now().Add(2*time.Second)))
@@ -124,7 +121,7 @@ func TestRealtimeContent(t *testing.T) {
 	assert.ErrorContains(t, sessionErr, "only root users can access sessions")
 
 	// Connect with invalid filter
-	conn4, resp4, err4 := dial("ws://localhost:55555/api/realtime/content?schema=blog&filter=invalid", nil)
+	conn4, resp4, err4 := dial(url+"?schema=blog&filter=invalid", nil)
 	resp4.Body.Close()
 	assert.NoError(t, err4)
 	_, _, err4 = conn4.ReadMessage()
@@ -132,7 +129,7 @@ func TestRealtimeContent(t *testing.T) {
 
 	// Success cases:
 	// Connect successfully with all events
-	conn5, resp5, err5 := dial("ws://localhost:55555/api/realtime/content?schema=blog", nil)
+	conn5, resp5, err5 := dial(url+"?schema=blog", nil)
 	assert.NoError(t, resp5.Body.Close())
 	assert.NoError(t, err5)
 	_, ok := service.Topics().Load("content.blog")
@@ -140,7 +137,7 @@ func TestRealtimeContent(t *testing.T) {
 	assert.NoError(t, conn5.WriteMessage(fhws.CloseMessage, websocket.FormatCloseMessage(1000, "close")))
 
 	// Connect successfully with event create
-	conn6, resp6, err6 := dial("ws://localhost:55555/api/realtime/content?schema=blog&event=create", nil)
+	conn6, resp6, err6 := dial(url+"?schema=blog&event=create", nil)
 	assert.NoError(t, resp6.Body.Close())
 	assert.NoError(t, err6)
 	_, ok = service.Topics().Load("content.blog.create")
@@ -148,7 +145,7 @@ func TestRealtimeContent(t *testing.T) {
 	assert.NoError(t, conn6.WriteMessage(fhws.CloseMessage, websocket.FormatCloseMessage(1000, "close")))
 
 	// Connect successfully with event update on specific ID
-	conn7, resp7, err7 := dial("ws://localhost:55555/api/realtime/content?schema=blog&event=update&id=5", nil)
+	conn7, resp7, err7 := dial(url+"?schema=blog&event=update&id=5", nil)
 	assert.NoError(t, resp7.Body.Close())
 	assert.NoError(t, err7)
 	_, ok = service.Topics().Load("content.blog.update.5")
@@ -156,7 +153,7 @@ func TestRealtimeContent(t *testing.T) {
 	assert.NoError(t, conn7.WriteMessage(fhws.CloseMessage, websocket.FormatCloseMessage(1000, "close")))
 
 	// Connect and send message
-	conn8, resp8, err8 := dial("ws://localhost:55555/api/realtime/content?schema=blog", nil)
+	conn8, resp8, err8 := dial(url+"?schema=blog", nil)
 	assert.NoError(t, resp8.Body.Close())
 
 	assert.NoError(t, err8)
@@ -172,7 +169,7 @@ func TestRealtimeContent(t *testing.T) {
 	model := utils.Must(app.DB().Model("blog"))
 
 	// Connect and subscribe to the create event
-	conn9, resp9, err9 := dial("ws://localhost:55555/api/realtime/content?schema=blog&event=create&select=id,name", nil)
+	conn9, resp9, err9 := dial(url+"?schema=blog&event=create&select=id,name", nil)
 	assert.NoError(t, resp9.Body.Close())
 	assert.NoError(t, err9)
 	ctx := context.Background()
@@ -190,7 +187,7 @@ func TestRealtimeContent(t *testing.T) {
 	assert.NoError(t, conn9.WriteMessage(fhws.CloseMessage, websocket.FormatCloseMessage(1000, "close")))
 
 	// Connect and subscribe to the update event
-	conn10, resp10, err10 := dial("ws://localhost:55555/api/realtime/content?schema=blog&event=update", nil)
+	conn10, resp10, err10 := dial(url+"?schema=blog&event=update", nil)
 	assert.NoError(t, err10)
 	assert.NoError(t, resp10.Body.Close())
 	time.Sleep(10 * time.Millisecond)
@@ -210,7 +207,7 @@ func TestRealtimeContent(t *testing.T) {
 
 	// Connect and subscribe to the update event with specific ID
 	blogID := utils.Must(model.Create(ctx, entity.New().Set("name", "test3")))
-	conn11, resp11, err11 := dial(fmt.Sprintf("ws://localhost:55555/api/realtime/content?schema=blog&event=update&id=%d", blogID), nil)
+	conn11, resp11, err11 := dial(fmt.Sprintf("%s?schema=blog&event=update&id=%d", url, blogID), nil)
 	assert.NoError(t, err11)
 	assert.NoError(t, resp11.Body.Close())
 	go func() {
@@ -225,7 +222,7 @@ func TestRealtimeContent(t *testing.T) {
 	assert.NoError(t, conn11.WriteMessage(fhws.CloseMessage, websocket.FormatCloseMessage(1000, "close")))
 
 	// Connect and subscribe to the delete event
-	conn12, resp12, err12 := dial("ws://localhost:55555/api/realtime/content?schema=blog&event=delete", nil)
+	conn12, resp12, err12 := dial(url+"?schema=blog&event=delete", nil)
 	assert.NoError(t, err12)
 	assert.NoError(t, resp12.Body.Close())
 	go func() {
@@ -239,7 +236,7 @@ func TestRealtimeContent(t *testing.T) {
 	assert.Equal(t, "test3 updated", data4.Data[0]["name"])
 
 	// Connect and subscribe to the create event with non-existing records based on filter
-	conn13, resp13, err13 := dial(`ws://localhost:55555/api/realtime/content?schema=blog&event=create&filter={"name":"invalid"}`, nil)
+	conn13, resp13, err13 := dial(url+`?schema=blog&event=create&filter={"name":"invalid"}`, nil)
 	assert.NoError(t, err13)
 	assert.NoError(t, resp13.Body.Close())
 	go func() {
@@ -250,7 +247,7 @@ func TestRealtimeContent(t *testing.T) {
 	assert.NoError(t, conn13.WriteMessage(fhws.CloseMessage, websocket.FormatCloseMessage(1000, "close")))
 
 	// Connect and subscribe to the update event with non-existing records based on filter
-	conn14, resp14, err14 := dial(`ws://localhost:55555/api/realtime/content?schema=blog&event=update&filter={"name":"invalid"}`, nil)
+	conn14, resp14, err14 := dial(url+`?schema=blog&event=update&filter={"name":"invalid"}`, nil)
 	assert.NoError(t, err14)
 	assert.NoError(t, resp14.Body.Close())
 	go func() {
@@ -264,13 +261,13 @@ func TestRealtimeContent(t *testing.T) {
 	assert.NoError(t, conn14.WriteMessage(fhws.CloseMessage, websocket.FormatCloseMessage(1000, "close")))
 
 	// Close with abnormal close message
-	conn15, resp15, err15 := dial("ws://localhost:55555/api/realtime/content?schema=blog", nil)
+	conn15, resp15, err15 := dial(url+"?schema=blog", nil)
 	assert.NoError(t, err15)
 	assert.NoError(t, resp15.Body.Close())
 	assert.NoError(t, conn15.WriteMessage(fhws.CloseMessage, websocket.FormatCloseMessage(1006, "close")))
 
 	// Close normally
-	conn16, resp16, err16 := dial("ws://localhost:55555/api/realtime/content?schema=blog", nil)
+	conn16, resp16, err16 := dial(url+"?schema=blog", nil)
 	assert.NoError(t, err16)
 	assert.NoError(t, resp16.Body.Close())
 	assert.NoError(t, conn16.WriteMessage(fhws.CloseMessage, websocket.FormatCloseMessage(1000, "close")))

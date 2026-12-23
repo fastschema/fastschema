@@ -11,8 +11,10 @@ import (
 	"github.com/fastschema/fastschema/logger"
 	"github.com/fastschema/fastschema/pkg/restfulresolver"
 	"github.com/gofiber/contrib/websocket"
+	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"sync"
 	"time"
 )
@@ -31,7 +33,7 @@ var adminUser = &fs.User{
 	RoleIDs:  []uuid.UUID{uuid.MustParse("00000000-0000-0000-0000-000000000001")},
 }
 
-func createTestApp(t *testing.T, wsResources []*fs.Resource, getHooks func() *fs.Hooks) *restfulresolver.Server {
+func createTestApp(t *testing.T, wsResources []*fs.Resource, getHooks func() *fs.Hooks) (*restfulresolver.Server, string) {
 	server := restfulresolver.New(restfulresolver.Config{
 		Logger: logger.CreateMockLogger(),
 	})
@@ -48,30 +50,32 @@ func createTestApp(t *testing.T, wsResources []*fs.Resource, getHooks func() *fs
 	api := server.Group("api", nil)
 	restfulresolver.RegisterResourceRoutes(wsResources, api, getHooks)
 
-	go func() {
-		assert.NoError(t, server.Listen(":55555"))
-	}()
+	address, _ := listen(t, server)
 
-	readyCh := make(chan struct{})
+	return server, address
+}
 
-	go func() {
-		for {
-			conn, err := net.Dial("tcp", "localhost:55555")
-			if err != nil {
-				continue
-			}
+// listen starts the server on a free port and returns its address, and a channel
+// that receives the result of Listen.
+func listen(t *testing.T, server *restfulresolver.Server) (string, <-chan error) {
+	t.Helper()
+	address := make(chan string, 1)
+	// The hook runs when the port is open.
+	server.Hooks().OnListen(func(data fiber.ListenData) error {
+		address <- net.JoinHostPort(data.Host, data.Port)
+		return nil
+	})
 
-			if conn != nil {
-				readyCh <- struct{}{}
-				conn.Close()
-				break
-			}
-		}
-	}()
+	stopped := make(chan error, 1)
+	go func() { stopped <- server.Listen("127.0.0.1:0") }()
 
-	<-readyCh
-
-	return server
+	select {
+	case address := <-address:
+		return address, stopped
+	case err := <-stopped:
+		require.FailNow(t, "the server did not start", "%v", err)
+		return "", nil
+	}
 }
 
 func TestWSClient(t *testing.T) {
@@ -132,12 +136,12 @@ func TestWSClient(t *testing.T) {
 		}),
 	}
 
-	server := createTestApp(t, wsResources, nil)
+	server, address := createTestApp(t, wsResources, nil)
 	defer func() {
 		assert.NoError(t, server.Shutdown())
 	}()
 
-	req := httptest.NewRequest("GET", "http://localhost:55555/api/realtime", nil)
+	req := httptest.NewRequest("GET", "http://"+address+"/api/realtime", nil)
 	resp, err := server.Test(req)
 	assert.NoError(t, err)
 	defer resp.Body.Close()
@@ -146,7 +150,7 @@ func TestWSClient(t *testing.T) {
 	header := map[string][]string{}
 
 	// Connect to websocket
-	conn, resp, err := fhws.DefaultDialer.Dial("ws://localhost:55555/api/realtime", header)
+	conn, resp, err := fhws.DefaultDialer.Dial("ws://"+address+"/api/realtime", header)
 	defer resp.Body.Close()
 	defer conn.Close()
 	assert.NoError(t, err)
@@ -154,13 +158,13 @@ func TestWSClient(t *testing.T) {
 	assert.Equal(t, "websocket", resp.Header.Get("Upgrade"))
 
 	// Context has no user
-	conn, resp, err = fhws.DefaultDialer.Dial("ws://localhost:55555/api/realtime?nouser=true", header)
+	conn, resp, err = fhws.DefaultDialer.Dial("ws://"+address+"/api/realtime?nouser=true", header)
 	defer resp.Body.Close()
 	defer conn.Close()
 	assert.NoError(t, err)
 
 	// Server send close message
-	conn, resp, err = fhws.DefaultDialer.Dial("ws://localhost:55555/api/realtime/close", header)
+	conn, resp, err = fhws.DefaultDialer.Dial("ws://"+address+"/api/realtime/close", header)
 	defer resp.Body.Close()
 	defer conn.Close()
 	assert.NoError(t, err)
@@ -168,7 +172,7 @@ func TestWSClient(t *testing.T) {
 	assert.Equal(t, "websocket", resp.Header.Get("Upgrade"))
 
 	// Server send message
-	wsURL := "ws://localhost:55555/api/realtime/message/john?message=hello&num1=5&num2=invalid"
+	wsURL := "ws://" + address + "/api/realtime/message/john?message=hello&num1=5&num2=invalid"
 	conn, resp, err = fhws.DefaultDialer.Dial(wsURL, header)
 	defer resp.Body.Close()
 	defer conn.Close()
@@ -179,7 +183,7 @@ func TestWSClient(t *testing.T) {
 	assert.Equal(t, "test message john hello hi 5-0-10", string(p))
 
 	// Client close
-	conn, resp, err = fhws.DefaultDialer.Dial("ws://localhost:55555/api/realtime/close", header)
+	conn, resp, err = fhws.DefaultDialer.Dial("ws://"+address+"/api/realtime/close", header)
 	assert.NoError(t, err)
 	defer resp.Body.Close()
 	assert.NoError(t, conn.Close())
@@ -202,12 +206,12 @@ func TestWSHooksError(t *testing.T) {
 		}
 	}
 
-	server := createTestApp(t, wsResources, getHooks)
+	server, address := createTestApp(t, wsResources, getHooks)
 	defer func() {
 		assert.NoError(t, server.Shutdown())
 	}()
 
-	conn, resp, err := fhws.DefaultDialer.Dial("ws://localhost:55555/api/realtime", nil)
+	conn, resp, err := fhws.DefaultDialer.Dial("ws://"+address+"/api/realtime", nil)
 	defer resp.Body.Close()
 	defer conn.Close()
 	assert.NoError(t, err)
@@ -238,12 +242,12 @@ func TestWSHooksSuccess(t *testing.T) {
 		}
 	}
 
-	server := createTestApp(t, wsResources, getHooks)
+	server, address := createTestApp(t, wsResources, getHooks)
 	defer func() {
 		assert.NoError(t, server.Shutdown())
 	}()
 
-	conn, resp, err := fhws.DefaultDialer.Dial("ws://localhost:55555/api/realtime", nil)
+	conn, resp, err := fhws.DefaultDialer.Dial("ws://"+address+"/api/realtime", nil)
 	defer resp.Body.Close()
 	defer conn.Close()
 	assert.NoError(t, err)
@@ -257,12 +261,12 @@ func TestWSHandlerError(t *testing.T) {
 		}),
 	}
 
-	server := createTestApp(t, wsResources, nil)
+	server, address := createTestApp(t, wsResources, nil)
 	defer func() {
 		assert.NoError(t, server.Shutdown())
 	}()
 
-	conn, resp, err := fhws.DefaultDialer.Dial("ws://localhost:55555/api/realtime/error", nil)
+	conn, resp, err := fhws.DefaultDialer.Dial("ws://"+address+"/api/realtime/error", nil)
 	assert.NoError(t, err)
 	defer resp.Body.Close()
 	defer conn.Close()

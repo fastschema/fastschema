@@ -2,15 +2,16 @@ package restfulresolver_test
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
 	"github.com/fastschema/fastschema/pkg/restfulresolver"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestNew(t *testing.T) {
@@ -118,13 +119,17 @@ func TestServerListen(t *testing.T) {
 		Logger: logger.CreateMockLogger(true),
 	}
 	server := restfulresolver.New(config)
-	go func() {
-		time.Sleep(10 * time.Millisecond)
-		server2 := restfulresolver.New(config)
-		err := server2.Listen(":8080")
-		assert.Error(t, err)
-		assert.NoError(t, server.Shutdown())
-	}()
-	err := server.Listen(":8080")
-	assert.NoError(t, err)
+	address, stopped := listen(t, server)
+	assert.Error(t, restfulresolver.New(config).Listen(address), "the port is in use")
+	waitUntilServed(t, address)
+	assert.NoError(t, server.Shutdown())
+	assert.NoError(t, <-stopped)
+}
+
+// waitUntilServed returns when the server answers, Shutdown has no effect before.
+func waitUntilServed(t *testing.T, address string) {
+	t.Helper()
+	resp, err := http.Get("http://" + address)
+	require.NoError(t, err)
+	closeResponse(t, resp)
 }

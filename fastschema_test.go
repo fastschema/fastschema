@@ -5,6 +5,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path"
@@ -23,6 +25,7 @@ import (
 	"github.com/fastschema/fastschema/schema"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func clearEnvs(t *testing.T) {
@@ -744,26 +747,31 @@ func TestFastschemaStart(t *testing.T) {
 	db := utils.Must(entdbadapter.NewTestClient(utils.Must(os.MkdirTemp("", "migrations")), sb, func() *db.Hooks {
 		return &db.Hooks{}
 	}))
+	listener := utils.Must(net.Listen("tcp", "127.0.0.1:0"))
+	_, port, err := net.SplitHostPort(listener.Addr().String())
+	assert.NoError(t, err)
+	assert.NoError(t, listener.Close())
 	config := &fs.Config{
 		HideResourcesInfo: false,
 		Dir:               t.TempDir(),
 		DB:                db,
-		Port:              "8080",
+		Port:              port,
 	}
 	a, err := fastschema.New(config)
+	require.NoError(t, err)
+
+	stopped := make(chan error, 1)
+	go func() { stopped <- a.Start() }()
+	require.Eventually(t, func() bool {
+		resp, err := http.Get("http://127.0.0.1:" + port)
+		return err == nil && resp.Body.Close() == nil
+	}, 10*time.Second, 10*time.Millisecond)
+
+	a2, err := fastschema.New(config)
 	assert.NoError(t, err)
-	assert.NotNil(t, a)
-
-	// Test Start
-	go func() {
-		time.Sleep(10 * time.Millisecond)
-		a2, err := fastschema.New(config)
-		assert.NoError(t, err)
-		assert.Error(t, a2.Start())
-		assert.NoError(t, a.Shutdown())
-	}()
-
-	assert.NoError(t, a.Start())
+	assert.Error(t, a2.Start(), "the port is in use")
+	assert.NoError(t, a.Shutdown())
+	assert.NoError(t, <-stopped)
 }
 
 func TestFastSchemaCustomConfiguration(t *testing.T) {

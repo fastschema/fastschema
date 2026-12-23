@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
@@ -258,16 +257,15 @@ func TestNewRestResolverStart(t *testing.T) {
 		Logger:          logger.CreateMockLogger(true),
 	})
 
-	go func() {
-		time.Sleep(10 * time.Millisecond)
-		server2 := restfulresolver.New(restfulresolver.Config{})
-		err := server2.Listen(":8080")
-		assert.Error(t, err)
-		assert.NoError(t, restResolver.Shutdown())
-	}()
-
-	err := restResolver.Start(":8080")
-	assert.NoError(t, err)
+	restResolver2 := restfulresolver.NewRestfulResolver(&restfulresolver.ResolverConfig{
+		ResourceManager: resourceManager,
+		Logger:          logger.CreateMockLogger(true),
+	})
+	address, stopped := listen(t, restResolver.Server())
+	assert.Error(t, restResolver2.Start(address), "the port is in use")
+	waitUntilServed(t, address)
+	assert.NoError(t, restResolver.Shutdown())
+	assert.NoError(t, <-stopped)
 }
 
 // TestNewRestResolverStaticRootDir tests static file serving with RootDir (not RootFS) and nil Config
