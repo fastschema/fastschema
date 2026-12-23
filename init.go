@@ -809,6 +809,7 @@ func (a *App) createDBClient() (err error) {
 			Host:                   utils.Env("DB_HOST", "localhost"),
 			Port:                   utils.Env("DB_PORT"),
 			SSLMode:                utils.Env("DB_SSLMODE"),
+			SQLiteJournalMode:      utils.Env("DB_SQLITE_JOURNAL_MODE"),
 			LogQueries:             utils.Env("DB_LOGGING", "false") == "true",
 			DisableForeignKeys:     utils.Env("DB_DISABLE_FOREIGN_KEYS", "false") == "true",
 			UseSoftDeletes:         utils.Env("DB_USE_SOFT_DELETES", "false") == "true",

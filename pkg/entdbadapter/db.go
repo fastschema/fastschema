@@ -20,6 +20,7 @@ import (
 
 const (
 	defaultMaxOpenConns    = 25
+	defaultSQLiteIdleConns = 10 // opening a connection reads the whole schema of the database
 	defaultConnMaxIdleTime = 5 * time.Minute
 )
 
@@ -74,6 +75,8 @@ func NewEntClient(
 		db, err = openPgx(CreateDBDSN(config), schemaVersion)
 	case "mysql":
 		db, err = openMySQL(config)
+	case "sqlite3":
+		db, err = openSQLite(config)
 	default:
 		db, err = sql.Open(driverName, CreateDBDSN(config))
 	}
@@ -158,6 +161,10 @@ func configurePool(sqldb *sql.DB, config *db.Config, driverName string) {
 
 	if maxIdle == 0 && maxOpen > 0 {
 		maxIdle = maxOpen
+	}
+
+	if maxIdle == 0 && driverName == "sqlite3" {
+		maxIdle = defaultSQLiteIdleConns
 	}
 
 	if maxOpen != 0 {

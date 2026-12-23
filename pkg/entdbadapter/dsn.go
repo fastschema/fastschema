@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/go-sql-driver/mysql"
 )
 
@@ -68,10 +70,25 @@ func CreateDBDSN(config *db.Config) string {
 			return fmt.Sprintf("file:/fastschema_%s.db?vfs=memdb&_fk=1&%s", sqlitePath.Replace(name), sqliteOptions)
 		}
 
-		return fmt.Sprintf("file:%s?cache=shared&_fk=1&%s", sqlitePath.Replace(config.Name), sqliteOptions)
+		return fmt.Sprintf(
+			"file:%s?_fk=1&%s&_pragma=journal_mode(%s)",
+			sqlitePath.Replace(config.Name), sqliteOptions, sqliteJournalMode(config),
+		)
 	}
 
 	return ""
+}
+
+func sqliteJournalMode(config *db.Config) string {
+	return strings.ToLower(utils.If(config.SQLiteJournalMode == "", "wal", config.SQLiteJournalMode))
+}
+
+func openSQLite(config *db.Config) (*sql.DB, error) {
+	if !slices.Contains([]string{"wal", "delete", "truncate", "persist"}, sqliteJournalMode(config)) {
+		return nil, fmt.Errorf("the SQLite journal mode %q is not supported", config.SQLiteJournalMode)
+	}
+
+	return sql.Open("sqlite3", CreateDBDSN(config))
 }
 
 // sqliteOptions makes queries wait while another connection writes, instead of failing

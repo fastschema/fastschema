@@ -14,7 +14,6 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	_ "github.com/ncruces/go-sqlite3/driver"
-	_ "github.com/ncruces/go-sqlite3/embed"
 )
 
 // SupportDrivers returns list of supported drivers.
@@ -158,6 +157,12 @@ type Config struct {
 	// the environment variable PGSSLROOTCERT.
 	SSLMode string `json:"ssl_mode"`
 
+	// SQLiteJournalMode is the journal mode of a SQLite file: wal (the default),
+	// delete, truncate or persist. With wal, queries do not wait for writes, but the
+	// file must not be on a network file system. While the app is running, a part of
+	// the content is in a second file whose name ends with "-wal".
+	SQLiteJournalMode string `json:"sqlite_journal_mode"`
+
 	// MigrationDropUnmanaged makes the tables of the schemas exactly like the
 	// schemas: indexes, foreign keys and checks that are not declared are dropped,
 	// and other column types are changed back. By default, a migration only does
@@ -201,6 +206,7 @@ func (c *Config) Clone() *Config {
 		UseSoftDeletes:         c.UseSoftDeletes,
 		Hooks:                  c.Hooks,
 		SSLMode:                c.SSLMode,
+		SQLiteJournalMode:      c.SQLiteJournalMode,
 		MigrationDropUnmanaged: c.MigrationDropUnmanaged,
 		MaxOpenConns:           c.MaxOpenConns,
 		MaxIdleConns:           c.MaxIdleConns,
