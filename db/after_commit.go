@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"slices"
 	"sync"
 )
 
@@ -11,8 +12,15 @@ import (
 //
 // Use it for effects outside of the database, such as sending a message.
 func AfterCommit(ctx context.Context, fn func()) {
+	AfterCommitOnce(ctx, nil, fn)
+}
+
+// AfterCommitOnce is AfterCommit for work that is only needed once for all
+// mutations of a transaction, such as loading a cache again. If there already is a
+// function with the same key, fn is ignored. A nil key is never the same.
+func AfterCommitOnce(ctx context.Context, key any, fn func()) {
 	if tx, ok := TxFromContext(ctx).(commitNotifier); ok {
-		tx.CommitHooks().add(fn)
+		tx.CommitHooks().add(key, fn)
 		return
 	}
 
@@ -26,13 +34,21 @@ type commitNotifier interface {
 // CommitHooks holds the functions to run after a transaction is committed.
 type CommitHooks struct {
 	mu  sync.Mutex
-	fns []func()
+	fns []commitHook
 }
 
-func (h *CommitHooks) add(fn func()) {
+type commitHook struct {
+	key any
+	fn  func()
+}
+
+func (h *CommitHooks) add(key any, fn func()) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.fns = append(h.fns, fn)
+	if key != nil && slices.ContainsFunc(h.fns, func(hook commitHook) bool { return hook.key == key }) {
+		return
+	}
+	h.fns = append(h.fns, commitHook{key, fn})
 }
 
 func (h *CommitHooks) len() int {
@@ -55,8 +71,8 @@ func (h *CommitHooks) Run() {
 	h.fns = nil
 	h.mu.Unlock()
 
-	for _, fn := range fns {
-		fn()
+	for _, hook := range fns {
+		hook.fn()
 	}
 }
 

@@ -34,16 +34,23 @@ func (a *App) createServices() {
 		a.config.Hooks.DBHooks.PostDBQuery,
 		a.services.File().FileListHook,
 	)
+	a.config.Hooks.DBHooks.PreDBCreate = append(
+		a.config.Hooks.DBHooks.PreDBCreate,
+		a.services.Role().CheckCreateHook,
+	)
 	a.config.Hooks.DBHooks.PostDBCreate = append(
 		a.config.Hooks.DBHooks.PostDBCreate,
+		a.services.Role().CacheCreateHook,
 		realTimeService.ContentCreateHook,
 	)
 	a.config.Hooks.DBHooks.PreDBUpdate = append(
 		a.config.Hooks.DBHooks.PreDBUpdate,
+		a.services.Role().CheckUpdateHook,
 		a.services.Auth().PasswordChangeHook,
 	)
 	a.config.Hooks.DBHooks.PostDBUpdate = append(
 		a.config.Hooks.DBHooks.PostDBUpdate,
+		a.services.Role().CacheUpdateHook,
 		a.services.Auth().TokenUpdateHook,
 		realTimeService.ContentUpdateHook,
 	)
@@ -53,6 +60,7 @@ func (a *App) createServices() {
 	)
 	a.config.Hooks.DBHooks.PostDBDelete = append(
 		a.config.Hooks.DBHooks.PostDBDelete,
+		a.services.Role().CacheDeleteHook,
 		a.services.Auth().TokenDeleteHook,
 		realTimeService.ContentDeleteHook,
 	)

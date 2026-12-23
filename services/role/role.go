@@ -7,6 +7,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/logger"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/utils"
 )
@@ -21,14 +22,20 @@ type RoleService struct {
 	DB          func() db.Client
 	AppKey      func() string
 	UpdateCache func(context.Context) error
+	logger      func() logger.Logger // nil if the app has none
 }
 
 func New(app AppLike) *RoleService {
-	return &RoleService{
+	service := &RoleService{
 		DB:          app.DB,
 		AppKey:      app.Key,
 		UpdateCache: app.UpdateCache,
 	}
+	if app, ok := app.(interface{ Logger() logger.Logger }); ok {
+		service.logger = app.Logger
+	}
+
+	return service
 }
 
 func (rs *RoleService) CreateResource(api *fs.Resource) {
@@ -52,9 +59,15 @@ func (rs *RoleService) CreateResource(api *fs.Resource) {
 
 // checkRule returns an error if the rule of a new or updated role is invalid.
 func checkRule(data *entity.Entity) error {
-	rules := []any{data.Get("rule")}
+	return checkRules(data, "rule", func(rule string) error {
+		return (&fs.Role{Rule: rule}).Compile()
+	})
+}
+
+func checkRules(data *entity.Entity, field string, compile func(rule string) error) error {
+	rules := []any{data.Get(field)}
 	if set, ok := data.Get("$set").(*entity.Entity); ok {
-		rules = append(rules, set.Get("rule"))
+		rules = append(rules, set.Get(field))
 	}
 
 	for _, rule := range rules {
@@ -64,10 +77,10 @@ func checkRule(data *entity.Entity) error {
 
 		value, ok := rule.(string)
 		if !ok {
-			return errors.BadRequest("rule must be a string")
+			return errors.BadRequest("%s must be a string", field)
 		}
 
-		if err := (&fs.Role{Rule: value}).Compile(); err != nil {
+		if err := compile(value); err != nil {
 			return errors.BadRequest("invalid rule: %s", err.Error())
 		}
 	}
@@ -165,7 +178,7 @@ func getPermissionsUpdate(
 
 	for _, permission := range permissionsList {
 		if err := permission.Compile(); err != nil {
-			return nil, nil, nil, errors.InternalServerError(
+			return nil, nil, nil, errors.BadRequest(
 				fmt.Sprintf(
 					"error compiling permission rule for %s: %s",
 					permission.Resource,
