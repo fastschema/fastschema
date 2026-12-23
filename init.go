@@ -209,18 +209,6 @@ func (a *App) prepareConfig() (err error) {
 		a.config.TrustedProxies = splitCSVEnv("APP_TRUSTED_PROXIES")
 	}
 
-	if len(a.config.WebSocketOrigins) == 0 {
-		a.config.WebSocketOrigins = splitCSVEnv("APP_WEBSOCKET_ORIGINS")
-	}
-
-	if a.webSocketOrigins, err = restfulresolver.ParseWebSocketOrigins(a.config.WebSocketOrigins); err != nil {
-		return err
-	}
-
-	if a.config.MaxWebSocketConnections == 0 {
-		a.config.MaxWebSocketConnections = utils.EnvInt("APP_MAX_WEBSOCKET_CONNECTIONS")
-	}
-
 	if a.config.ShutdownTimeout == 0 {
 		a.config.ShutdownTimeout = utils.EnvInt("APP_SHUTDOWN_TIMEOUT")
 	}
@@ -268,11 +256,8 @@ func (a *App) prepareConfig() (err error) {
 		a.config.DashURL = fmt.Sprintf("%s/%s", a.config.BaseURL, a.config.DashBaseName)
 	}
 
-	for _, url := range []string{a.config.BaseURL, a.config.DashURL} {
-		// The URLs were not checked before, so an invalid one is not an error.
-		if origins, err := restfulresolver.ParseWebSocketOrigins([]string{url}); err == nil && url != "*" {
-			a.webSocketOrigins = append(a.webSocketOrigins, origins...)
-		}
+	if err := a.prepareWebSockets(); err != nil {
+		return err
 	}
 
 	if a.config.AppKey == "" {
@@ -583,6 +568,30 @@ func (a *App) applyRateLimitConfig() {
 	if config.IPAttempts == 0 && len(a.config.TrustedProxies) > 0 {
 		config.IPAttempts = 50
 	}
+}
+
+// prepareWebSockets sets the limits of websockets. BaseURL and DashURL must be set.
+func (a *App) prepareWebSockets() (err error) {
+	if a.config.MaxWebSocketConnections == 0 {
+		a.config.MaxWebSocketConnections = utils.EnvInt("APP_MAX_WEBSOCKET_CONNECTIONS")
+	}
+
+	if len(a.config.WebSocketOrigins) == 0 {
+		a.config.WebSocketOrigins = splitCSVEnv("APP_WEBSOCKET_ORIGINS")
+	}
+
+	if a.webSocketOrigins, err = restfulresolver.ParseWebSocketOrigins(a.config.WebSocketOrigins); err != nil {
+		return err
+	}
+
+	for _, url := range []string{a.config.BaseURL, a.config.DashURL} {
+		// The URLs were not checked before, so an invalid one is not an error.
+		if origins, err := restfulresolver.ParseWebSocketOrigins([]string{url}); err == nil && url != "*" {
+			a.webSocketOrigins = append(a.webSocketOrigins, origins...)
+		}
+	}
+
+	return nil
 }
 
 // splitCSVEnv reads a comma-separated env var into a trimmed, non-empty slice.
