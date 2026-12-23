@@ -48,6 +48,32 @@ func TestNewLocal(t *testing.T) {
 	assert.Equal(t, "/public", rl.LocalPublicPath())
 }
 
+func TestRcloneLocalURLPublicPath(t *testing.T) {
+	for _, tt := range []struct{ baseURL, publicPath, want string }{
+		{"http://localhost:8000/files", "/files", "http://localhost:8000/files/2024/a.txt"},
+		{"http://localhost:8000/files/", "/files/", "http://localhost:8000/files/2024/a.txt"},
+		{"http://localhost:8000/files", "files", "http://localhost:8000/files/2024/a.txt"},
+		{"http://localhost:8000", "/files", "http://localhost:8000/files/2024/a.txt"},
+		{"http://localhost:8000/", "/files", "http://localhost:8000/files/2024/a.txt"},
+		{"https://example.com/app", "/files", "https://example.com/app/files/2024/a.txt"},
+		{"https://example.com/app/files", "/files", "https://example.com/app/files/2024/a.txt"},
+		{"https://example.com/myfiles", "/files", "https://example.com/myfiles/files/2024/a.txt"},
+		{"https://example.com/public/files", "/public/files", "https://example.com/public/files/2024/a.txt"},
+		{"https://cdn.example.com", "", "https://cdn.example.com/2024/a.txt"},
+		{"https://example.com", "/", "https://example.com/2024/a.txt"},
+		{"/files", "/files", "/files/2024/a.txt"},
+		{"", "/files", "files/2024/a.txt"},
+	} {
+		config := &RcloneLocalConfig{Name: "test", BaseURL: tt.baseURL, PublicPath: tt.publicPath}
+		assert.Equal(t, tt.want, (&RcloneLocal{config: config}).URL("2024/a.txt"), "%q + %q", tt.baseURL, tt.publicPath)
+
+		config = &RcloneLocalConfig{
+			Name: "test", PublicPath: tt.publicPath, GetBaseURL: func() string { return tt.baseURL },
+		}
+		assert.Equal(t, tt.want, (&RcloneLocal{config: config}).URL("2024/a.txt"), "%q + %q", tt.baseURL, tt.publicPath)
+	}
+}
+
 func TestRcloneLocalURL(t *testing.T) {
 	// Create a temporary directory for testing
 	tmpDir, err := os.MkdirTemp("", "rclonefs")

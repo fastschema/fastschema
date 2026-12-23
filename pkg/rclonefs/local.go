@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"os"
+	"strings"
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/rclone/rclone/backend/local"
@@ -68,11 +69,19 @@ func (r *RcloneLocal) LocalPublicPath() string {
 	return r.config.PublicPath
 }
 
+// URL returns the URL of a file. The files are served at the public path, which
+// is added to the base URL unless the base URL already ends with it.
 func (r *RcloneLocal) URL(filepath string) string {
 	baseURL := r.config.BaseURL
 	if r.config.GetBaseURL != nil {
 		baseURL = r.config.GetBaseURL()
 	}
-	url, _ := url.JoinPath(baseURL, r.config.PublicPath, filepath)
-	return url
+
+	publicPath := strings.Trim(r.config.PublicPath, "/")
+	if strings.HasSuffix(strings.TrimRight(baseURL, "/"), "/"+publicPath) {
+		publicPath = ""
+	}
+
+	fileURL, _ := url.JoinPath(baseURL, publicPath, filepath)
+	return fileURL
 }
