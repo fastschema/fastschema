@@ -134,6 +134,8 @@ func NewEntClient(
 		if err = entAdapter.Migrate(context.Background(), nil, config.DisableForeignKeys); err != nil {
 			return nil, err
 		}
+	} else {
+		entAdapter.warnMissingChanges(context.Background())
 	}
 
 	return adapter, nil

@@ -139,6 +139,17 @@ func (d *Adapter) GenerateMigrationFiles(ctx context.Context, name string) error
 		return fmt.Errorf("failed to create migration dir: %w", err)
 	}
 
+	return d.diff(ctx, name, migrationDir, &migrationFormatter{dir: d.migrationDir})
+}
+
+// diff formats the changes that the database needs for the schemas, and writes the
+// files to the directory. It does not apply them.
+func (d *Adapter) diff(
+	ctx context.Context,
+	name string,
+	migrationDir atlasMigrate.Dir,
+	formatter *migrationFormatter,
+) error {
 	driver, conn, err := d.migrationDriver(ctx)
 	if err != nil {
 		return err
@@ -150,7 +161,7 @@ func (d *Adapter) GenerateMigrationFiles(ctx context.Context, name string) error
 		return err
 	}
 
-	managed := loadManagedObjects(ctx, d.config, driver, atlasDriver, false)
+	managed := loadManagedObjects(ctx, d.config, driver, atlasDriver, d.config.DisableForeignKeys)
 	oldJunctions, oldJunctionNames, err := d.planJunctions(ctx, managed, &db.Changes{})
 	if err != nil {
 		return err
@@ -161,15 +172,17 @@ func (d *Adapter) GenerateMigrationFiles(ctx context.Context, name string) error
 	}
 	managed.forget(oldJunctionNames)
 	managed.ignored = oldJunctionNames
-	triggers, err := loadTriggers(ctx, driver.Dialect(), conn)
+	formatter.first = renames
+	formatter.triggers, err = loadTriggers(ctx, driver.Dialect(), conn)
 	if err != nil {
 		return err
 	}
 	migrate, err := d.newEntMigrate(
 		driver,
 		migrationDir,
+		entSchema.WithForeignKeys(!d.config.DisableForeignKeys),
 		entSchema.WithDiffHook(managed.diff(ctx)),
-		entSchema.WithFormatter(&migrationFormatter{dir: d.migrationDir, triggers: triggers, first: renames}),
+		entSchema.WithFormatter(formatter),
 	)
 	if err != nil {
 		return fmt.Errorf("failed to create migrate: %w", err)
@@ -190,7 +203,10 @@ func (d *Adapter) GenerateMigrationFiles(ctx context.Context, name string) error
 	if err = migrate.NamedDiff(ctx, name, d.tables...); err != nil && !strings.Contains(err.Error(), "no plan") {
 		return fmt.Errorf("failed to generate diff: %w", err)
 	}
-	managed.save(ctx, false)
+
+	if !formatter.planOnly {
+		managed.save(ctx, false)
+	}
 
 	return nil
 }

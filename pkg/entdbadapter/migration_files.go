@@ -68,6 +68,8 @@ type migrationFormatter struct {
 	triggers sqliteTriggers
 	first    *atlasMigrate.Plan // applied before the plan, can be nil
 	version  string             // of the last plan
+	planned  *atlasMigrate.Plan // set by Format
+	planOnly bool               // return no files
 }
 
 func (f *migrationFormatter) Format(plan *atlasMigrate.Plan) ([]atlasMigrate.File, error) {
@@ -75,6 +77,11 @@ func (f *migrationFormatter) Format(plan *atlasMigrate.Plan) ([]atlasMigrate.Fil
 	if f.first != nil {
 		plan.Changes = slices.Concat(f.first.Changes, plan.Changes)
 	}
+	f.planned = plan
+	if f.planOnly {
+		return nil, nil
+	}
+
 	files, err := sqltool.GolangMigrateFormatter.Format(plan)
 	if err != nil {
 		return nil, err

@@ -9,6 +9,7 @@ import (
 	"entgo.io/ent/dialect"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/logger"
 	"github.com/fastschema/fastschema/pkg/entdbadapter"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
@@ -116,6 +117,51 @@ func testGenerated(t *testing.T, create createClient) {
 		shop, label := insert("shop", `{"name": "s"}`), insert("label", `{"name": "l"}`)
 		insert("item", fmt.Sprintf(`{"name": "i", "price": 5, "shop": {"id": %s}, "labels": [{"id": %s}]}`, h.ToJSONID(shop), h.ToJSONID(label)))
 	}
+
+	t.Run("missing changes", func(t *testing.T) {
+		config, dir := setUp(t).Config().Clone(), t.TempDir()
+		start := func(sb *schema.Builder) (db.Client, []string) {
+			log, warnings := logger.CreateMockLogger(true), []string{}
+			config.Logger = log
+			client := open(t, config, "manual", dir, sb)
+			for _, message := range log.Messages {
+				if message.Type == "Warn" {
+					warnings = append(warnings, message.String())
+				}
+			}
+			return client, warnings
+		}
+
+		_, warnings := start(shopBuilder(t, "int", ""))
+		assert.Empty(t, warnings, "the database has everything")
+
+		client, warnings := start(shopBuilder(t, "int", unit))
+		require.Len(t, warnings, 1)
+		assert.Contains(t, warnings[0], "unit")
+		assert.Contains(t, warnings[0], "migration generate")
+		_, err := client.Exec(ctx(), "SELECT unit FROM items")
+		require.Error(t, err, "the check does not change the database")
+		assert.Empty(t, utils.Must(os.ReadDir(dir)), "the check does not write files")
+
+		generated := logger.CreateMockLogger(true)
+		client.Config().Logger = generated
+		require.NoError(t, toolservice.MigrationGenerate(ctx(), client, "add_unit"))
+		assert.Empty(t, generated.Messages)
+		_, err = toolservice.MigrationUp(ctx(), client, 0)
+		require.NoError(t, err)
+		_, warnings = start(shopBuilder(t, "int", unit))
+		assert.Empty(t, warnings)
+
+		// Foreign keys that the config disables are not missing.
+		for _, name := range []string{"items_labels", "items", "labels", "shops", "fastschema_managed_objects"} {
+			_, err := client.Exec(ctx(), "DROP TABLE "+name)
+			require.NoError(t, err)
+		}
+		config.DisableForeignKeys = true
+		open(t, config, "auto", t.TempDir(), shopBuilder(t, "int", ""))
+		_, warnings = start(shopBuilder(t, "int", ""))
+		assert.Empty(t, warnings)
+	})
 
 	t.Run("manual", func(t *testing.T) {
 		created := setUp(t)
