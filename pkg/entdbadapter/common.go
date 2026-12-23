@@ -496,6 +496,8 @@ func driverQuery(
 	if err := driver.Query(ctx, query, args, rows); err != nil {
 		return nil, err
 	}
+	// Rows that are not read to the end keep their connection.
+	defer rows.Close()
 
 	columns, err := getRowsColumns(rows)
 	if err != nil {

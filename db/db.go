@@ -148,6 +148,26 @@ type Config struct {
 	DisableForeignKeys bool          `json:"disable_foreign_keys"`
 	UseSoftDeletes     bool          `json:"use_soft_deletes"`
 	Hooks              func() *Hooks `json:"-"`
+
+	// MaxOpenConns limits the connections of this instance. Further queries wait
+	// for a free one. 0 means 25 for MySQL and PostgreSQL and no limit for SQLite,
+	// a negative value means no limit.
+	//
+	// Code that holds a transaction must not wait for another connection, or
+	// transactions that use up the pool block each other. In hooks, use
+	// TxFromContext.
+	MaxOpenConns int `json:"max_open_conns"`
+
+	// MaxIdleConns limits the unused connections that are kept. 0 means as many
+	// as may be open, a negative value means none.
+	MaxIdleConns int `json:"max_idle_conns"`
+
+	// ConnMaxIdleTime closes connections that are unused for this many seconds.
+	// 0 means 300, a negative value means never.
+	ConnMaxIdleTime int `json:"conn_max_idle_time"`
+
+	// ConnMaxLifetime closes connections after this many seconds. 0 means never.
+	ConnMaxLifetime int `json:"conn_max_lifetime"`
 }
 
 func (c *Config) Clone() *Config {
@@ -164,6 +184,10 @@ func (c *Config) Clone() *Config {
 		MigrationMode:      c.MigrationMode,
 		DisableForeignKeys: c.DisableForeignKeys,
 		Hooks:              c.Hooks,
+		MaxOpenConns:       c.MaxOpenConns,
+		MaxIdleConns:       c.MaxIdleConns,
+		ConnMaxIdleTime:    c.ConnMaxIdleTime,
+		ConnMaxLifetime:    c.ConnMaxLifetime,
 	}
 }
 

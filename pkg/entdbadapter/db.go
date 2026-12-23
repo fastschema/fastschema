@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"time"
 
 	"entgo.io/ent/dialect"
 	dialectSql "entgo.io/ent/dialect/sql"
@@ -14,6 +15,11 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
+)
+
+const (
+	defaultMaxOpenConns    = 25
+	defaultConnMaxIdleTime = 5 * time.Minute
 )
 
 // NewClient creates a new ent client
@@ -65,6 +71,8 @@ func NewEntClient(
 		return nil, err
 	}
 
+	configurePool(db, config, driverName)
+
 	if len(useEntDrivers) > 0 && useEntDrivers[0] != nil {
 		sqlDriver = useEntDrivers[0]
 	}
@@ -111,6 +119,44 @@ func NewEntClient(
 	return adapter, nil
 }
 
+// configurePool applies the limits of the config. A server has a limited number
+// of connections, so there are defaults for it. SQLite only gets explicit limits:
+// a database in memory is lost when its last connection is closed.
+func configurePool(sqldb *sql.DB, config *db.Config, driverName string) {
+	maxOpen, maxIdle := config.MaxOpenConns, config.MaxIdleConns
+	maxIdleTime := time.Duration(config.ConnMaxIdleTime) * time.Second
+
+	if driverName == "mysql" || driverName == "pgx" {
+		if maxOpen == 0 {
+			maxOpen = defaultMaxOpenConns
+		}
+		if maxIdleTime == 0 {
+			maxIdleTime = defaultConnMaxIdleTime
+		}
+		if maxIdle == 0 {
+			// Opening a connection for almost every query is slow.
+			maxIdle = max(maxOpen, defaultMaxOpenConns)
+		}
+	}
+
+	if maxIdle == 0 && maxOpen > 0 {
+		maxIdle = maxOpen
+	}
+
+	if maxOpen != 0 {
+		sqldb.SetMaxOpenConns(maxOpen)
+	}
+	if maxIdle != 0 {
+		sqldb.SetMaxIdleConns(maxIdle)
+	}
+	if maxIdleTime != 0 {
+		sqldb.SetConnMaxIdleTime(maxIdleTime)
+	}
+	if config.ConnMaxLifetime != 0 {
+		sqldb.SetConnMaxLifetime(time.Duration(config.ConnMaxLifetime) * time.Second)
+	}
+}
+
 func (d *Adapter) Reload(
 	ctx context.Context,
 	newSchemaBuilder *schema.Builder,
@@ -131,6 +177,11 @@ func (d *Adapter) Reload(
 	newAdapter, err := NewClient(newConfig, newSchemaBuilder)
 	if err != nil {
 		return nil, err
+	}
+
+	// The application may have changed the limit with sql.DB.SetMaxOpenConns.
+	if d.sqldb != nil && newAdapter.DB() != nil {
+		newAdapter.DB().SetMaxOpenConns(d.sqldb.Stats().MaxOpenConnections)
 	}
 
 	// When a table is renamed, the table with old name will not exist in the schema builder.
