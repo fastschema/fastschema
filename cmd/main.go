@@ -1,13 +1,13 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"sort"
 
 	"github.com/fastschema/fastschema"
 	"github.com/fastschema/fastschema/fs"
-	"github.com/fastschema/fastschema/pkg/utils"
 	toolservice "github.com/fastschema/fastschema/services/tool"
 	"github.com/google/uuid"
 	"github.com/urfave/cli/v2"
@@ -41,10 +41,12 @@ func main() {
 						Required: true,
 					},
 				},
-				Action: func(c *cli.Context) error {
-					app := utils.Must(fastschema.New(&fs.Config{
-						Dir: c.Args().Get(0),
-					}))
+				Action: func(c *cli.Context) (err error) {
+					app, err := newApp(c)
+					if err != nil {
+						return err
+					}
+					defer closeApp(app, &err)
 
 					return toolservice.Setup(
 						c.Context,
@@ -57,10 +59,11 @@ func main() {
 			{
 				Name:  "start",
 				Usage: "Start the fastschema application",
-				Action: func(c *cli.Context) error {
-					app := utils.Must(fastschema.New(&fs.Config{
-						Dir: c.Args().Get(0),
-					}))
+				Action: func(c *cli.Context) (err error) {
+					app, err := newApp(c)
+					if err != nil {
+						return err
+					}
 
 					return app.Start()
 				},
@@ -81,10 +84,12 @@ func main() {
 						Usage:   "Admin user id (UUID)",
 					},
 				},
-				Action: func(c *cli.Context) error {
-					app := utils.Must(fastschema.New(&fs.Config{
-						Dir: c.Args().Get(0),
-					}))
+				Action: func(c *cli.Context) (err error) {
+					app, err := newApp(c)
+					if err != nil {
+						return err
+					}
+					defer closeApp(app, &err)
 
 					idStr := c.String("id")
 					if idStr == "" {
@@ -119,12 +124,14 @@ func main() {
 								Required: true,
 							},
 						},
-						Action: func(c *cli.Context) error {
-							app := utils.Must(fastschema.New(&fs.Config{
-								Dir: c.Args().Get(0),
-							}))
+						Action: func(c *cli.Context) (err error) {
+							app, err := newApp(c)
+							if err != nil {
+								return err
+							}
+							defer closeApp(app, &err)
 
-							_, err := toolservice.MigrationNew(
+							_, err = toolservice.MigrationNew(
 								c.Context,
 								app.DB(),
 								c.String("name"),
@@ -143,10 +150,12 @@ func main() {
 								Required: true,
 							},
 						},
-						Action: func(c *cli.Context) error {
-							app := utils.Must(fastschema.New(&fs.Config{
-								Dir: c.Args().Get(0),
-							}))
+						Action: func(c *cli.Context) (err error) {
+							app, err := newApp(c)
+							if err != nil {
+								return err
+							}
+							defer closeApp(app, &err)
 
 							return toolservice.MigrationGenerate(
 								c.Context,
@@ -170,12 +179,14 @@ func main() {
 								Usage: "Only record the migrations as applied, for a database that already has their changes",
 							},
 						},
-						Action: func(c *cli.Context) error {
-							app := utils.Must(fastschema.New(&fs.Config{
-								Dir: c.Args().Get(0),
-							}))
+						Action: func(c *cli.Context) (err error) {
+							app, err := newApp(c)
+							if err != nil {
+								return err
+							}
+							defer closeApp(app, &err)
 
-							_, err := toolservice.MigrationUp(
+							_, err = toolservice.MigrationUp(
 								c.Context,
 								app.DB(),
 								c.Int("count"),
@@ -195,12 +206,14 @@ func main() {
 								Value:   1,
 							},
 						},
-						Action: func(c *cli.Context) error {
-							app := utils.Must(fastschema.New(&fs.Config{
-								Dir: c.Args().Get(0),
-							}))
+						Action: func(c *cli.Context) (err error) {
+							app, err := newApp(c)
+							if err != nil {
+								return err
+							}
+							defer closeApp(app, &err)
 
-							_, err := toolservice.MigrationDown(
+							_, err = toolservice.MigrationDown(
 								c.Context,
 								app.DB(),
 								c.Int("count"),
@@ -211,12 +224,14 @@ func main() {
 					{
 						Name:  "status",
 						Usage: "Show migration status",
-						Action: func(c *cli.Context) error {
-							app := utils.Must(fastschema.New(&fs.Config{
-								Dir: c.Args().Get(0),
-							}))
+						Action: func(c *cli.Context) (err error) {
+							app, err := newApp(c)
+							if err != nil {
+								return err
+							}
+							defer closeApp(app, &err)
 
-							_, _, err := toolservice.MigrationStatus(
+							_, _, err = toolservice.MigrationStatus(
 								c.Context,
 								app.DB(),
 							)
@@ -232,6 +247,16 @@ func main() {
 	sort.Sort(cli.CommandsByName(app.Commands))
 
 	if err := app.Run(os.Args); err != nil {
-		panic(err)
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		os.Exit(1)
 	}
+}
+
+func newApp(c *cli.Context) (*fastschema.App, error) {
+	return fastschema.New(&fs.Config{Dir: c.Args().Get(0)})
+}
+
+// closeApp closes the database after a command that does not start the server.
+func closeApp(app *fastschema.App, err *error) {
+	*err = errors.Join(*err, app.Shutdown())
 }
