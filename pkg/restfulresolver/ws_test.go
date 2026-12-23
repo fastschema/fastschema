@@ -141,7 +141,7 @@ func TestWSClient(t *testing.T) {
 		assert.NoError(t, server.Shutdown())
 	}()
 
-	req := httptest.NewRequest("GET", "http://"+address+"/api/realtime", nil)
+	req := httptest.NewRequest("GET", "/api/realtime", nil)
 	resp, err := server.Test(req)
 	assert.NoError(t, err)
 	defer resp.Body.Close()
