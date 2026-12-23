@@ -1,6 +1,7 @@
 package fs_test
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/fastschema/fastschema/fs"
@@ -39,6 +40,27 @@ func TestDiskConfigClone(t *testing.T) {
 	assert.Equal(t, dc.AccessKeyID, clone.AccessKeyID)
 	assert.Equal(t, dc.SecretAccessKey, clone.SecretAccessKey)
 	assert.Equal(t, dc.ACL, clone.ACL)
+}
+
+// Clone lists the fields one by one, so it is easy to forget a new one.
+func TestDiskConfigCloneAllFields(t *testing.T) {
+	config := &fs.DiskConfig{}
+	value := reflect.ValueOf(config).Elem()
+	for i := range value.NumField() {
+		switch field := value.Field(i); field.Kind() {
+		case reflect.String:
+			field.SetString("test")
+		case reflect.Int64:
+			field.SetInt(1)
+		case reflect.Bool:
+			field.SetBool(true)
+		case reflect.Func:
+		default:
+			t.Fatalf("unexpected type of %s", value.Type().Field(i).Name)
+		}
+	}
+
+	assert.Equal(t, config, config.Clone())
 }
 
 func TestStorageConfigCloneNil(t *testing.T) {

@@ -102,6 +102,10 @@ func (dc *DiskConfig) Clone() *DiskConfig {
 		AccessKeyID:     dc.AccessKeyID,
 		SecretAccessKey: dc.SecretAccessKey,
 		ACL:             dc.ACL,
+		BucketACL:       dc.BucketACL,
+		CopyCutoff:      dc.CopyCutoff,
+		ChunkSize:       dc.ChunkSize,
+		ForcePathStyle:  dc.ForcePathStyle,
 	}
 }
 
