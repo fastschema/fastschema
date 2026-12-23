@@ -49,6 +49,7 @@ type LocalProvider struct {
 	// registrationPolicy exposes the opt-in signup policy so LocalLogin can apply
 	// the same email normalization used at registration. Nil when unset.
 	registrationPolicy func() *fs.RegistrationPolicy
+	rateLimiter        *RateLimiter
 }
 
 func NewLocalAuthProvider(config fs.Map, redirectURL string) (fs.AuthProvider, error) {
@@ -95,6 +96,11 @@ func (la *LocalProvider) Init(
 	}
 }
 
+// SetRateLimiter slows down repeated attempts. Without it there is no limit.
+func (la *LocalProvider) SetRateLimiter(rateLimiter *RateLimiter) {
+	la.rateLimiter = rateLimiter
+}
+
 // IsOTPVerification returns true if OTP verification method is enabled
 func (la *LocalProvider) IsOTPVerification() bool {
 	return la.verificationMethod == "otp"
@@ -139,6 +145,10 @@ func (la *LocalProvider) VerifyIDToken(c fs.Context, t fs.IDToken) (user *fs.Use
 }
 
 func (la *LocalProvider) Register(c fs.Context, payload *Register) (*Activation, error) {
+	if err := la.rateLimiter.takeIP(c); err != nil {
+		return nil, err
+	}
+
 	// Run the registration hook chain (built-in policy + custom hooks) FIRST so
 	// the email is normalized before the uniqueness check below. Otherwise a
 	// case/format variant (e.g. user@GMAIL.com vs user@gmail.com) slips past the
@@ -272,6 +282,9 @@ func (la *LocalProvider) SendActivationLink(c fs.Context, data *SendActivation) 
 	if la.activationMethod != "email" {
 		return nil, errors.BadRequest()
 	}
+	if err := la.rateLimiter.takeIP(c); err != nil {
+		return nil, err
+	}
 
 	// OTP flow: request activation OTP via email
 	if la.IsOTPVerification() && data.Email != "" {
@@ -299,6 +312,9 @@ func (la *LocalProvider) SendActivationLink(c fs.Context, data *SendActivation) 
 	if err != nil {
 		return nil, ERR_INVALID_TOKEN
 	}
+	if err := la.rateLimiter.take(c, rateLimitEmail, user.Email); err != nil {
+		return nil, err
+	}
 
 	email, err := CreateActivationEmail(la, user)
 	if err != nil {
@@ -319,6 +335,10 @@ func (la *LocalProvider) sendActivationOTP(c fs.Context, email string) (*Activat
 	email = strings.TrimSpace(strings.ToLower(email))
 	if email == "" || !utils.IsValidEmail(email) {
 		return nil, errors.UnprocessableEntity(MSG_INVALID_EMAIL)
+	}
+
+	if err := la.rateLimiter.take(c, rateLimitEmail, email); err != nil {
+		return nil, err
 	}
 
 	// Find inactive user with this email
@@ -372,6 +392,10 @@ func (la *LocalProvider) LocalLogin(c fs.Context, payload *LoginData) (*fs.User,
 		return nil, errors.UnprocessableEntity(MSG_INVALID_LOGIN_OR_PASSWORD)
 	}
 
+	if err := la.rateLimiter.takeIP(c); err != nil {
+		return nil, err
+	}
+
 	login := strings.TrimSpace(payload.Login)
 	// Apply the same email normalization used at registration so a normalized
 	// stored email still matches at login. Only when login looks like an email
@@ -404,6 +428,11 @@ func (la *LocalProvider) LocalLogin(c fs.Context, payload *LoginData) (*fs.User,
 		return nil, errors.InternalServerError(MSG_CHECKING_USER_ERROR)
 	}
 
+	account := accountKey(user, login)
+	if err := la.rateLimiter.take(c, rateLimitLogin, account); err != nil {
+		return nil, err
+	}
+
 	if user == nil {
 		return nil, errors.UnprocessableEntity(MSG_INVALID_LOGIN_OR_PASSWORD)
 	}
@@ -416,12 +445,22 @@ func (la *LocalProvider) LocalLogin(c fs.Context, payload *LoginData) (*fs.User,
 		return nil, errors.UnprocessableEntity(MSG_INVALID_LOGIN_OR_PASSWORD)
 	}
 
+	la.rateLimiter.reset(c, rateLimitLogin, account)
+
 	return user, nil
 }
 
 func (la *LocalProvider) Recover(c fs.Context, data *Recovery) (*Activation, error) {
 	if !utils.IsValidEmail(data.Email) {
 		return nil, errors.UnprocessableEntity(MSG_INVALID_EMAIL)
+	}
+
+	if err := la.rateLimiter.takeIP(c); err != nil {
+		return nil, err
+	}
+	// Limit unknown addresses as well, so that the limit does not tell them apart
+	if err := la.rateLimiter.take(c, rateLimitEmail, data.Email); err != nil {
+		return nil, err
 	}
 
 	user, err := db.Builder[*fs.User](la.db()).
@@ -663,6 +702,10 @@ func (la *LocalProvider) verifyOTPSession(
 		return emptyUUID, ERR_INVALID_TOKEN
 	}
 
+	if err := la.rateLimiter.takeIP(c); err != nil {
+		return emptyUUID, err
+	}
+
 	// 2. Find session
 	session, err := db.Builder[*fs.Session](la.db()).
 		Where(db.EQ("id", sessionUUID)).
@@ -690,6 +733,9 @@ func (la *LocalProvider) verifyOTPSession(
 	}
 
 	// 5. Verify OTP
+	if err := la.rateLimiter.take(c, rateLimitOTP, session.UserID.String()); err != nil {
+		return emptyUUID, err
+	}
 	taken, err := takeOTPAttempt(c, la.db(), session)
 	if err != nil {
 		c.Logger().Errorf("Error counting OTP attempt: %v", err)
@@ -708,6 +754,8 @@ func (la *LocalProvider) verifyOTPSession(
 	if !used {
 		return emptyUUID, ERR_OTP_INVALID
 	}
+
+	la.rateLimiter.reset(c, rateLimitOTP, session.UserID.String())
 
 	return session.UserID, nil
 }

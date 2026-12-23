@@ -77,9 +77,13 @@ func (la *LocalProvider) ChangeEmail(c fs.Context, payload *ChangeEmailRequest) 
 	}
 
 	// Re-authentication: verify current password before a sensitive change.
+	if err := la.rateLimiter.take(c, rateLimitLogin, user.ID.String()); err != nil {
+		return nil, err
+	}
 	if err := utils.CheckHash(payload.CurrentPassword, user.Password); err != nil {
 		return nil, errors.UnprocessableEntity(MSG_INCORRECT_PASSWORD)
 	}
+	la.rateLimiter.reset(c, rateLimitLogin, user.ID.String())
 
 	// Validate the new email through the built-in policy (normalize + domain
 	// rules) - same gate as registration. Custom OnPreUserRegister hooks are NOT

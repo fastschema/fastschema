@@ -24,6 +24,8 @@ type OTPProvider struct {
 	appName   func() string
 	mailer    func(names ...string) fs.Mailer
 	otpConfig func() *fs.OTPConfig
+
+	rateLimiter *RateLimiter
 }
 
 // NewOTPAuthProvider creates a new OTP auth provider
@@ -42,6 +44,11 @@ func (op *OTPProvider) Init(
 	op.appName = appName
 	op.mailer = mailer
 	op.otpConfig = otpConfig
+}
+
+// SetRateLimiter slows down repeated attempts. Without it there is no limit.
+func (op *OTPProvider) SetRateLimiter(rateLimiter *RateLimiter) {
+	op.rateLimiter = rateLimiter
 }
 
 // Name returns the provider name
@@ -86,6 +93,14 @@ func (op *OTPProvider) RequestOTP(c fs.Context, req *OTPRequest) (*OTPResponse, 
 	email := strings.TrimSpace(strings.ToLower(req.Email))
 	if email == "" || !utils.IsValidEmail(email) {
 		return nil, errors.UnprocessableEntity(MSG_INVALID_EMAIL)
+	}
+
+	if err := op.rateLimiter.takeIP(c); err != nil {
+		return nil, err
+	}
+	// Limit unknown addresses as well, so that the limit does not tell them apart
+	if err := op.rateLimiter.take(c, rateLimitEmail, email); err != nil {
+		return nil, err
 	}
 
 	// Check if user exists with this email (regardless of provider)
@@ -217,6 +232,10 @@ func (op *OTPProvider) VerifyOTP(c fs.Context, req *OTPVerify) (*fs.User, error)
 		return nil, errors.UnprocessableEntity(MSG_OTP_CODE_REQUIRED)
 	}
 
+	if err := op.rateLimiter.takeIP(c); err != nil {
+		return nil, err
+	}
+
 	// Find the OTP session by ID
 	session, err := db.Builder[*fs.Session](op.db()).
 		Where(db.EQ("id", sessionUUID)).
@@ -252,6 +271,9 @@ func (op *OTPProvider) VerifyOTP(c fs.Context, req *OTPVerify) (*fs.User, error)
 	}
 
 	// Verify OTP
+	if err := op.rateLimiter.take(c, rateLimitOTP, session.UserID.String()); err != nil {
+		return nil, err
+	}
 	taken, err := takeOTPAttempt(c, op.db(), session)
 	if err != nil {
 		c.Logger().Errorf("Error counting OTP attempt: %v", err)
@@ -288,6 +310,10 @@ func (op *OTPProvider) VerifyOTP(c fs.Context, req *OTPVerify) (*fs.User, error)
 	if !user.Active {
 		return nil, errors.Unauthorized(MSG_USER_IS_INACTIVE)
 	}
+
+	// Logging in with one-time passwords must not use up the limits
+	op.rateLimiter.reset(c, rateLimitOTP, session.UserID.String())
+	op.rateLimiter.reset(c, rateLimitEmail, user.Email)
 
 	return user, nil
 }

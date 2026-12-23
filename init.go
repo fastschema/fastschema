@@ -502,6 +502,27 @@ func (a *App) applyRegistrationPolicyEnv() {
 	}
 }
 
+// applyRateLimitConfig reads the AUTH_RATE_LIMIT_* env vars and turns on the
+// limit per IP address if the proxies in front of the app are known.
+func (a *App) applyRateLimitConfig() {
+	if a.config.AuthConfig.RateLimit == nil {
+		a.config.AuthConfig.RateLimit = &fs.RateLimitConfig{}
+	}
+
+	config := a.config.AuthConfig.RateLimit
+	if strings.ToLower(utils.Env("AUTH_RATE_LIMIT_DISABLED")) == "true" {
+		config.Disabled = true
+	}
+
+	if envValue := utils.EnvInt("AUTH_RATE_LIMIT_IP_ATTEMPTS"); envValue != 0 {
+		config.IPAttempts = envValue
+	}
+
+	if config.IPAttempts == 0 && len(a.config.TrustedProxies) > 0 {
+		config.IPAttempts = 50
+	}
+}
+
 // splitCSVEnv reads a comma-separated env var into a trimmed, non-empty slice.
 func splitCSVEnv(name string) []string {
 	raw := utils.Env(name)
@@ -575,6 +596,11 @@ func (a *App) createAuthProviders() (err error) {
 		a.config.AuthConfig.OTP.MaxAttempts = envValue
 	}
 
+	a.applyRateLimitConfig()
+	rateLimiter := auth.NewRateLimiter(func() *fs.RateLimitConfig {
+		return a.config.AuthConfig.RateLimit
+	})
+
 	// Registration policy (opt-in). Presence of any AUTH_REG_* var activates the
 	// built-in policy; programmatic AuthConfig.Registration is honored as-is.
 	a.applyRegistrationPolicyEnv()
@@ -634,6 +660,7 @@ func (a *App) createAuthProviders() (err error) {
 		}
 
 		if la, ok := provider.(*auth.LocalProvider); ok {
+			la.SetRateLimiter(rateLimiter)
 			la.Init(
 				a.DB,
 				a.Key,
@@ -673,6 +700,7 @@ func (a *App) createAuthProviders() (err error) {
 		}
 
 		if op, ok := otpProvider.(*auth.OTPProvider); ok {
+			op.SetRateLimiter(rateLimiter)
 			op.Init(
 				a.DB,
 				a.Name,

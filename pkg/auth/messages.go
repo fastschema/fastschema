@@ -74,6 +74,7 @@ var (
 	MSG_OTP_INVALID               = "Invalid or expired verification code"
 	MSG_OTP_EXPIRED               = "Verification code has expired"
 	MSG_OTP_MAX_ATTEMPTS          = "Maximum verification attempts exceeded. Please request a new code"
+	MSG_TOO_MANY_ATTEMPTS         = "Too many attempts. Please try again later"
 	MSG_OTP_GENERATION_ERROR      = "Error generating verification code"
 	MSG_OTP_SEND_ERROR            = "Error sending verification code"
 	MSG_OTP_SESSION_CREATE_ERROR  = "Error creating OTP session"
@@ -95,6 +96,8 @@ var (
 	ERR_OTP_INVALID      = errors.UnprocessableEntity(MSG_OTP_INVALID)
 	ERR_OTP_EXPIRED      = errors.UnprocessableEntity(MSG_OTP_EXPIRED)
 	ERR_OTP_MAX_ATTEMPTS = errors.TooManyRequests(MSG_OTP_MAX_ATTEMPTS)
+
+	ERR_TOO_MANY_ATTEMPTS = errors.TooManyRequests(MSG_TOO_MANY_ATTEMPTS)
 )
 
 // resolveTemplate parses and executes a template string.

@@ -150,6 +150,7 @@ type AuthConfig struct {
 	EnableRefreshToken   bool                `json:"enable_refresh_token"`   // default: false
 	TokenCheckCache      int                 `json:"token_check_cache"`      // seconds that a check of an access token against the database is reused, default: 30, negative: check on every request
 	OTP                  *OTPConfig          `json:"otp"`                    // OTP configuration
+	RateLimit            *RateLimitConfig    `json:"rate_limit"`             // limits for login, recovery and OTP attempts, on by default
 	Registration         *RegistrationPolicy `json:"registration"`           // opt-in signup policy
 	CLILogin             *CLILoginConfig     `json:"cli_login"`              // opt-in CLI / native-app login
 
@@ -180,6 +181,7 @@ func (ac *AuthConfig) Clone() *AuthConfig {
 		EnableRefreshToken:   ac.EnableRefreshToken,
 		TokenCheckCache:      ac.TokenCheckCache,
 		OTP:                  ac.OTP.Clone(),
+		RateLimit:            ac.RateLimit.Clone(),
 		Registration:         ac.Registration.Clone(),
 		CLILogin:             ac.CLILogin.Clone(),
 		DisableLocalLogin:    ac.DisableLocalLogin,
