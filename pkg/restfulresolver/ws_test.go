@@ -13,6 +13,8 @@ import (
 	"github.com/gofiber/contrib/websocket"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
+	"sync"
+	"time"
 )
 
 func TestNewWSClient(t *testing.T) {
@@ -264,4 +266,85 @@ func TestWSHandlerError(t *testing.T) {
 	assert.NoError(t, err)
 	defer resp.Body.Close()
 	defer conn.Close()
+}
+
+// startWSServer serves handler on /ws and returns the address to dial.
+func startWSServer(t *testing.T, handler func(fs.WSClient)) string {
+	t.Helper()
+	server := restfulresolver.New(restfulresolver.Config{Logger: logger.CreateMockLogger()})
+	restfulresolver.RegisterResourceRoutes([]*fs.Resource{
+		fs.NewResource("ws", func(c fs.Context, _ any) (any, error) {
+			handler(c.WSClient())
+			return nil, nil
+		}, &fs.Meta{WS: "/ws"}),
+	}, server.Group("", nil), nil)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	assert.NoError(t, err)
+	go func() { _ = server.Listener(ln) }()
+	t.Cleanup(func() { _ = server.Shutdown() })
+	return "ws://" + ln.Addr().String() + "/ws"
+}
+
+func dialWS(t *testing.T, address string) *fhws.Conn {
+	t.Helper()
+	conn, resp, err := fhws.DefaultDialer.Dial(address, nil)
+	if !assert.NoError(t, err) {
+		t.FailNow()
+	}
+	_ = resp.Body.Close()
+	return conn
+}
+
+func TestWSClientConcurrentWrites(t *testing.T) {
+	const writers, messages = 20, 50
+	address := startWSServer(t, func(client fs.WSClient) {
+		var wg sync.WaitGroup
+		for range writers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for range messages {
+					assert.NoError(t, client.Write([]byte("message")))
+				}
+			}()
+		}
+		wg.Wait()
+	})
+
+	conn := dialWS(t, address)
+	defer conn.Close()
+	for range writers * messages {
+		_, message, err := conn.ReadMessage()
+		if !assert.NoError(t, err) {
+			return
+		}
+		assert.Equal(t, "message", string(message))
+	}
+}
+
+// The websocket library reuses its connection objects, so a client that is kept
+// after its handler ended could otherwise write to the connection of someone else.
+func TestWSClientUnusableAfterHandlerEnds(t *testing.T) {
+	const others = 50
+	clients := make(chan fs.WSClient, others+1)
+	ended := make(chan struct{}, others+1)
+	address := startWSServer(t, func(client fs.WSClient) {
+		clients <- client
+		_, _, _ = client.Read()
+		ended <- struct{}{}
+	})
+
+	first := dialWS(t, address)
+	stale := <-clients
+	assert.NoError(t, first.Close())
+	<-ended
+	time.Sleep(50 * time.Millisecond)
+
+	for range others {
+		conn := dialWS(t, address)
+		defer conn.Close()
+		<-clients
+		assert.Error(t, stale.Write([]byte("stale")))
+	}
+	assert.Error(t, stale.Close())
 }

@@ -19,10 +19,13 @@ var closeNormals = []fs.WSCloseType{
 	fs.WSCloseGoingAway,
 }
 
+var errWSClientReleased = errors.New("wsclient: connection is closed")
+
 type WSClient struct {
-	mu   sync.RWMutex
-	conn *websocket.Conn
-	id   string
+	mu       sync.Mutex // serializes writes, the connection supports only one writer
+	released bool       // set when the handler ended and conn belongs to the pool again
+	conn     *websocket.Conn
+	id       string
 }
 
 func NewWSClient(conn *websocket.Conn) *WSClient {
@@ -46,6 +49,10 @@ func (c *WSClient) Close(msgs ...string) error {
 func (c *WSClient) CloseWithCode(code fs.WSCloseType, msg string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
+	if c.released {
+		return errWSClientReleased
+	}
 
 	if e := c.conn.WriteMessage(
 		websocket.CloseMessage,
@@ -71,7 +78,29 @@ func (c *WSClient) Read() (messageType fs.WSMessageType, p []byte, err error) {
 // If no message types are provided, it defaults to TextMessage.
 func (c *WSClient) Write(data []byte, messageTypes ...fs.WSMessageType) error {
 	messageTypes = append(messageTypes, fs.WSMessageText)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.released {
+		return errWSClientReleased
+	}
+
 	return c.conn.WriteMessage(messageTypes[0].Int(), data)
+}
+
+// release detaches the client from the connection. It must be called before the
+// websocket handler returns, because the connection objects are reused for other
+// clients after that.
+func (c *WSClient) release() {
+	if !c.mu.TryLock() {
+		// A write is in progress and may be blocked by a peer that does not read.
+		_ = c.conn.Close()
+		c.mu.Lock()
+	}
+	defer c.mu.Unlock()
+
+	c.released = true
 }
 
 // IsCloseNormal checks if the close error is a normal closure.
@@ -173,6 +202,7 @@ func WSResourceHandler(r *fs.Resource, hooks *fs.Hooks, router *Router) {
 	router.fiberGroup.Get(path, func(ctx *fiber.Ctx) error {
 		handler := websocket.New(func(conn *websocket.Conn) {
 			client := NewWSClient(conn)
+			defer client.release()
 			c := CreateWSContext(r, ctx, router.logger, client)
 
 			if hooks != nil {
