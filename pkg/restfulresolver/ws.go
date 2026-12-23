@@ -255,6 +255,10 @@ func WSResourceHandler(r *fs.Resource, hooks *fs.Hooks, router *Router) {
 	})
 
 	router.fiberGroup.Get(path, func(ctx *fiber.Ctx) error {
+		if err := router.ws.check(CreateContext(r, ctx, router.logger)); err != nil {
+			return err
+		}
+
 		request := copyRequestContext(ctx)
 		args := make(map[string]string)
 		for name, value := range CreateContext(r, ctx, router.logger).Args() {
@@ -268,6 +272,12 @@ func WSResourceHandler(r *fs.Resource, hooks *fs.Hooks, router *Router) {
 
 			client := NewWSClient(conn)
 			defer client.release()
+			defer router.ws.release()
+			if !router.ws.acquire() {
+				_ = client.CloseWithCode(fs.WSCloseTryAgainLater, "too many connections")
+				return
+			}
+
 			c := CreateWSContext(r, request, router.logger, client)
 			c.args = args
 

@@ -209,6 +209,18 @@ func (a *App) prepareConfig() (err error) {
 		a.config.TrustedProxies = splitCSVEnv("APP_TRUSTED_PROXIES")
 	}
 
+	if len(a.config.WebSocketOrigins) == 0 {
+		a.config.WebSocketOrigins = splitCSVEnv("APP_WEBSOCKET_ORIGINS")
+	}
+
+	if a.webSocketOrigins, err = restfulresolver.ParseWebSocketOrigins(a.config.WebSocketOrigins); err != nil {
+		return err
+	}
+
+	if a.config.MaxWebSocketConnections == 0 {
+		a.config.MaxWebSocketConnections = utils.EnvInt("APP_MAX_WEBSOCKET_CONNECTIONS")
+	}
+
 	if a.config.ShutdownTimeout == 0 {
 		a.config.ShutdownTimeout = utils.EnvInt("APP_SHUTDOWN_TIMEOUT")
 	}
@@ -254,6 +266,13 @@ func (a *App) prepareConfig() (err error) {
 
 	if a.config.DashURL == "" {
 		a.config.DashURL = fmt.Sprintf("%s/%s", a.config.BaseURL, a.config.DashBaseName)
+	}
+
+	for _, url := range []string{a.config.BaseURL, a.config.DashURL} {
+		// The URLs were not checked before, so an invalid one is not an error.
+		if origins, err := restfulresolver.ParseWebSocketOrigins([]string{url}); err == nil && url != "*" {
+			a.webSocketOrigins = append(a.webSocketOrigins, origins...)
+		}
 	}
 
 	if a.config.AppKey == "" {

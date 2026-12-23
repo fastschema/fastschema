@@ -16,6 +16,7 @@ type Router struct {
 
 	fiberGroup *fiber.Group
 	logger     logger.Logger
+	ws         *wsGuard
 }
 
 func (g *Router) Use(handlers ...Handler) {
@@ -43,6 +44,7 @@ func (g *Router) Group(prefix string, r *fs.Resource, handlers ...Handler) *Rout
 		fiberGroup: gg,
 		App:        g.App,
 		logger:     g.logger,
+		ws:         g.ws,
 	}
 }
 

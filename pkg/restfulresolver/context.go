@@ -174,7 +174,19 @@ func (c *Context) Resource() *fs.Resource {
 	return c.resource
 }
 
+// AuthToken returns the token of the request. A token that the client sets itself
+// is preferred to the cookie, which browsers send with any request.
 func (c *Context) AuthToken() string {
+	if token := c.explicitToken(); token != "" {
+		return token
+	}
+
+	return c.Cookie("token")
+}
+
+// explicitToken returns the token from a header or from the subprotocol of a
+// websocket, because browsers can not set headers for websockets.
+func (c *Context) explicitToken() string {
 	// get token from header Authorization
 	authorizationHeader := c.Header("Authorization")
 	bearer := ""
@@ -185,11 +197,6 @@ func (c *Context) AuthToken() string {
 	xAuthToken := c.Header("X-Auth-Token")
 	if xAuthToken != "" {
 		bearer = xAuthToken
-	}
-
-	// get token from cookie
-	if bearer == "" {
-		bearer = c.Cookie("token")
 	}
 
 	// get token from websocket subprotocol

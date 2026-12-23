@@ -30,6 +30,9 @@ type ResolverConfig struct {
 	AppName            string
 	MaxRequestBodySize int
 	TrustedProxies     []netip.Prefix // Proxies whose X-Forwarded-For header is used
+
+	WebSocketOrigins        []string // See Config
+	MaxWebSocketConnections int      // See Config
 }
 
 func NewRestfulResolver(config *ResolverConfig) *RestfulResolver {
@@ -49,6 +52,9 @@ func (r *RestfulResolver) init(logger logger.Logger) *RestfulResolver {
 		AppName:            r.config.AppName,
 		MaxRequestBodySize: r.config.MaxRequestBodySize,
 		TrustedProxies:     r.config.TrustedProxies,
+
+		WebSocketOrigins:        r.config.WebSocketOrigins,
+		MaxWebSocketConnections: r.config.MaxWebSocketConnections,
 	})
 	r.server.Use(append([]Handler{
 		MiddlewareCors,

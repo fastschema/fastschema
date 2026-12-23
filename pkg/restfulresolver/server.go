@@ -22,6 +22,7 @@ type Server struct {
 
 	logger logger.Logger
 	unused *unusedConns
+	ws     *wsGuard
 
 	canceled   chan struct{} // closed when running requests should give up
 	cancelOnce sync.Once
@@ -33,6 +34,13 @@ type Config struct {
 	JSONEncoder        utils.JSONMarshal
 	Logger             logger.Logger
 	TrustedProxies     []netip.Prefix
+
+	// WebSocketOrigins are the origins of ParseWebSocketOrigins. The host of the
+	// server is always allowed.
+	WebSocketOrigins []string
+	// MaxWebSocketConnections is DefaultMaxWebSocketConnections if it is zero. A
+	// negative value turns the limit off.
+	MaxWebSocketConnections int
 }
 
 // ErrorStatus reports the HTTP status an error is served with. It is the single
@@ -116,6 +124,7 @@ func New(config Config) *Server {
 		App:      app,
 		logger:   config.Logger,
 		unused:   &unusedConns{},
+		ws:       newWSGuard(config.WebSocketOrigins, config.MaxWebSocketConnections),
 		canceled: canceled,
 	}
 }
@@ -188,6 +197,7 @@ func (s *Server) Group(prefix string, r *fs.Resource, handlers ...Handler) *Rout
 		fiberGroup: g,
 		App:        s.App,
 		logger:     s.logger,
+		ws:         s.ws,
 	}
 }
 

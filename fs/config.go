@@ -33,6 +33,15 @@ type Config struct {
 	MaxRequestBodySize     int                           `json:"max_request_body_size"` // in bytes, default is 4MB
 	TrustedProxies         []string                      `json:"trusted_proxies"`       // IP addresses or CIDR ranges of the reverse proxies in front of the app
 
+	// WebSocketOrigins are the origins, such as https://app.example.com, whose pages
+	// may open websockets with the cookie of a user. The host of the app and the
+	// origins of BaseURL and DashURL are always allowed, "*" allows all. Websockets
+	// with a token in a header or in the subprotocol do not depend on it.
+	WebSocketOrigins []string `json:"websocket_origins"`
+	// MaxWebSocketConnections is how many websockets can be open at once. The
+	// default is 10000, a negative value turns the limit off.
+	MaxWebSocketConnections int `json:"max_websocket_connections"`
+
 	// ShutdownTimeout is how many seconds App.Shutdown waits for running requests.
 	// The default is 10, a negative value waits without a limit.
 	ShutdownTimeout int `json:"shutdown_timeout"`
@@ -60,6 +69,9 @@ func (ac *Config) Clone() *Config {
 		SystemSchemas:      append([]any{}, ac.SystemSchemas...),
 		MaxRequestBodySize: ac.MaxRequestBodySize,
 		TrustedProxies:     append([]string(nil), ac.TrustedProxies...),
+
+		WebSocketOrigins:        append([]string(nil), ac.WebSocketOrigins...),
+		MaxWebSocketConnections: ac.MaxWebSocketConnections,
 
 		ShutdownTimeout:       ac.ShutdownTimeout,
 		DisableSignalHandling: ac.DisableSignalHandling,
