@@ -54,7 +54,7 @@ func (cs *ContentService) Update(c fs.Context, _ any) (*entity.Entity, error) {
 	entity.SetIDField(pkName)
 	if _, err := model.Mutation().Where(db.EQ(pkName, idValue)).Update(c, entity); err != nil {
 		if isValidationError(err) {
-			return nil, errors.BadRequest(err.Error())
+			return nil, errors.BadRequest().Wrap(err)
 		}
 		return nil, errors.InternalServerError().Wrap(err)
 	}
@@ -105,7 +105,7 @@ func (cs *ContentService) BulkUpdate(c fs.Context, _ any) (int, error) {
 	updatedCount, err := model.Mutation().Where(predicates...).Update(c, entity)
 	if err != nil {
 		if isValidationError(err) {
-			return 0, errors.BadRequest(err.Error())
+			return 0, errors.BadRequest().Wrap(err)
 		}
 		return 0, errors.InternalServerError().Wrap(err)
 	}

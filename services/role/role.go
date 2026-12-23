@@ -99,7 +99,7 @@ func updateRolePermissions(
 			db.EQ("role_id", existingRole.ID),
 			db.EQ("resource", permission.Resource),
 		}); err != nil {
-			return errors.InternalServerError(err.Error())
+			return errors.InternalServerError().Wrap(err)
 		}
 	}
 
@@ -112,7 +112,7 @@ func updateRolePermissions(
 			Set("role_id", existingRole.ID)
 
 		if _, err := db.Create[*fs.Permission](ctx, tx, permissionEntity); err != nil {
-			return errors.InternalServerError(err.Error())
+			return errors.InternalServerError().Wrap(err)
 		}
 	}
 
@@ -124,7 +124,7 @@ func updateRolePermissions(
 		db.EQ("role_id", existingRole.ID),
 		db.In("resource", removedPermissionsNames),
 	)}); err != nil {
-		return errors.InternalServerError(err.Error())
+		return errors.InternalServerError().Wrap(err)
 	}
 
 	return nil

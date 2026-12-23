@@ -31,7 +31,7 @@ func (rs *RoleService) Update(c fs.Context, _ any) (_ *fs.Role, err error) {
 	role, err := db.Builder[*fs.Role](rs.DB()).Where(db.EQ("id", id)).First(c)
 	if err != nil {
 		e := utils.If(db.IsNotFound(err), errors.NotFound, errors.InternalServerError)
-		return nil, e(err.Error())
+		return nil, e().Wrap(err)
 	}
 	if err := checkRootRole(c, role); err != nil {
 		return nil, err
@@ -47,7 +47,7 @@ func (rs *RoleService) UpdateRole(
 ) (_ *fs.Role, err error) {
 	tx, err := rs.DB().Tx(c)
 	if err != nil {
-		return nil, errors.InternalServerError(err.Error())
+		return nil, errors.InternalServerError().Wrap(err)
 	}
 
 	defer func() {
@@ -58,7 +58,7 @@ func (rs *RoleService) UpdateRole(
 
 		if err = tx.Commit(); err != nil {
 			err = fmt.Errorf("commit error: %w, rollback error: %w", err, tx.Rollback())
-			err = errors.InternalServerError(err.Error())
+			err = errors.InternalServerError().Wrap(err)
 			return
 		}
 
@@ -74,7 +74,7 @@ func (rs *RoleService) UpdateRole(
 		First(c)
 	if err != nil {
 		e := utils.If(db.IsNotFound(err), errors.NotFound, errors.InternalServerError)
-		return nil, e(err.Error())
+		return nil, e().Wrap(err)
 	}
 
 	// System roles are identified by name; renaming them breaks name-based resolution at runtime.
@@ -99,7 +99,7 @@ func (rs *RoleService) UpdateRole(
 	}
 
 	if _, err := db.Update[*fs.Role](c, tx, updateRoleData, []*db.Predicate{db.EQ("id", id)}); err != nil {
-		return nil, errors.InternalServerError(err.Error())
+		return nil, errors.InternalServerError().Wrap(err)
 	}
 
 	return db.Builder[*fs.Role](tx).

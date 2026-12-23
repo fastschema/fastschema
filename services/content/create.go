@@ -27,7 +27,7 @@ func (cs *ContentService) Create(c fs.Context, _ any) (any, error) {
 	}
 
 	if _, err := model.Create(c, entity); err != nil {
-		return nil, errors.BadRequest(err.Error())
+		return nil, errors.BadRequest().Wrap(err)
 	}
 
 	return entity.Delete("password"), nil

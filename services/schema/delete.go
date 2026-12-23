@@ -25,12 +25,12 @@ func (ss *SchemaService) Delete(c fs.Context, _ any) (fs.Map, error) {
 	if err := ss.change(c, func(dir string) error {
 		for _, s := range ss.removeRelationsTo(schemaName) {
 			if err := s.SaveToFile(filepath.Join(dir, s.Name+".json")); err != nil {
-				return errors.InternalServerError(err.Error())
+				return errors.InternalServerError().Wrap(err)
 			}
 		}
 
 		if err := os.Remove(filepath.Join(dir, schemaName+".json")); err != nil {
-			return errors.InternalServerError(err.Error())
+			return errors.InternalServerError().Wrap(err)
 		}
 
 		return nil

@@ -18,7 +18,7 @@ func (rs *RoleService) Detail(c fs.Context, _ any) (*fs.Role, error) {
 		First(c)
 	if err != nil {
 		e := utils.If(db.IsNotFound(err), errors.NotFound, errors.InternalServerError)
-		return nil, e(err.Error())
+		return nil, e().Wrap(err)
 	}
 
 	return role, nil

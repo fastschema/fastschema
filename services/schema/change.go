@@ -1,6 +1,7 @@
 package schemaservice
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -33,7 +34,7 @@ func (ss *SchemaService) change(c fs.Context, edit func(dir string) error) (err 
 	dir := ss.app.SchemaBuilder().Dir()
 	backup, err := readSchemaFiles(dir)
 	if err != nil {
-		return errors.InternalServerError(err.Error())
+		return errors.InternalServerError().Wrap(err)
 	}
 
 	reloading := false
@@ -64,7 +65,7 @@ func (ss *SchemaService) change(c fs.Context, edit func(dir string) error) (err 
 	reloading = true
 	if err = ss.app.Reload(c, nil); err != nil {
 		c.Logger().Errorf("could not reload app: %s", err.Error())
-		return errors.InternalServerError("could not reload app: %s", err.Error())
+		return errors.InternalServerError().Wrap(fmt.Errorf("could not reload app: %w", err))
 	}
 
 	return nil

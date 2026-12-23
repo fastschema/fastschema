@@ -281,7 +281,10 @@ func WSResourceHandler(r *fs.Resource, hooks *fs.Hooks, router *Router) {
 			if hooks != nil {
 				for _, hook := range hooks.PreResolve {
 					if err := hook(c); err != nil {
-						if closeErr := client.Close(err.Error()); closeErr != nil {
+						if message := publicMessage(err); message != err.Error() {
+							c.Logger().Error(err)
+						}
+						if closeErr := client.Close(publicMessage(err)); closeErr != nil {
 							router.logger.Error(closeErr)
 						}
 						return

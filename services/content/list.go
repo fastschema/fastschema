@@ -97,7 +97,7 @@ func (cs *ContentService) List(c fs.Context, _ any) (*Pagination, error) {
 
 	total, err := model.Query(predicates...).Count(c, &db.QueryOption{})
 	if err != nil {
-		return nil, errors.BadRequest(err.Error())
+		return nil, errors.BadRequest().Wrap(err)
 	}
 
 	query := model.Query(predicates...).

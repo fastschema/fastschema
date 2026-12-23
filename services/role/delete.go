@@ -18,7 +18,7 @@ func (rs *RoleService) Delete(c fs.Context, _ any) (any, error) {
 	role, err := db.Builder[*fs.Role](rs.DB()).Where(db.EQ("id", id)).First(c)
 	if err != nil {
 		e := utils.If(db.IsNotFound(err), errors.NotFound, errors.InternalServerError)
-		return nil, e(err.Error())
+		return nil, e().Wrap(err)
 	}
 
 	if role.System {

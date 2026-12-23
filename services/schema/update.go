@@ -85,20 +85,20 @@ func (ss *SchemaService) Update(
 		// rollback
 		// remove the current schema dir that contains the new schema files
 		if e := os.RemoveAll(currentSchemaBuilderDir); e != nil {
-			return nil, errors.InternalServerError(e.Error())
+			return nil, errors.InternalServerError().Wrap(e)
 		}
 
 		// rename the backup dir to the current schema dir
 		// newSchemaBuilderDir is now holding the original schemas
 		if e := os.Rename(su.newSchemaBuilderDir, currentSchemaBuilderDir); e != nil {
-			return nil, errors.InternalServerError(e.Error())
+			return nil, errors.InternalServerError().Wrap(e)
 		}
 
 		if e := ss.app.Reload(c, nil); e != nil {
-			return nil, errors.InternalServerError(e.Error())
+			return nil, errors.InternalServerError().Wrap(e)
 		}
 
-		return nil, errors.InternalServerError(err.Error())
+		return nil, errors.InternalServerError().Wrap(err)
 	}
 
 	return ss.app.SchemaBuilder().Schema(updateData.Data.Name)
@@ -106,7 +106,7 @@ func (ss *SchemaService) Update(
 
 func (su *SchemaUpdate) update() (err error) {
 	if err := su.createNewSchemaDir(); err != nil {
-		return errors.InternalServerError(err.Error())
+		return errors.InternalServerError().Wrap(err)
 	}
 
 	// add the type and schema information to the rename fields

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 
 	"github.com/fastschema/fastschema/fs"
@@ -58,6 +59,10 @@ func TestDatabaseErrorsAreNotPublic(t *testing.T) {
 		{"mysql", &mysql.MySQLError{Number: 1054, Message: "secret"}, 500, "Internal Server Error"},
 		{"postgres", fmt.Errorf("query: %w", &pgconn.PgError{Code: "42703", Message: "secret"}), 500, "Internal Server Error"},
 		{"sqlite", errors.InternalServerError().Wrap(sqliteError{}), 500, "Internal Server Error"},
+		{"file", errors.InternalServerError().Wrap(&os.PathError{Op: "open", Path: "secret", Err: os.ErrNotExist}), 500, "Internal Server Error"},
+		{"mysql duplicate", errors.BadRequest().Wrap(&mysql.MySQLError{Number: 1062, Message: "secret"}), 400, "A record with the same value already exists"},
+		{"postgres null", errors.BadRequest().Wrap(&pgconn.PgError{Message: "secret violates not-null constraint"}), 400, "A required field has no value"},
+		{"sqlite column", errors.BadRequest().Wrap(sqliteError{}), 400, "The database does not accept the request"},
 		{"other error", stderrors.New("100% wrong"), 500, "100% wrong"},
 		{"error with status", errors.InternalServerError("no disk"), 500, "no disk"},
 		{"client error", errors.BadRequest("a 5% discount"), 400, "a 5% discount"},
@@ -73,7 +78,7 @@ func TestDatabaseErrorsAreNotPublic(t *testing.T) {
 			require.NoError(t, resp.Body.Close())
 			assert.Equal(t, tt.status, resp.StatusCode, tt.name)
 			assert.Equal(t, tt.message, result.Error.Message, "%s in the %s", tt.name, source)
-			if tt.status == 500 {
+			if tt.status == 500 || tt.err.Error() != "[400] "+tt.message {
 				assert.Contains(t, fmt.Sprint(mockLogger.Messages), tt.err.Error(), "the log needs the reason")
 			}
 		}

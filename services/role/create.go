@@ -38,7 +38,7 @@ func (rs *RoleService) Create(c fs.Context, _ any) (_ *fs.Role, err error) {
 
 	tx, err := rs.DB().Tx(c)
 	if err != nil {
-		return nil, errors.InternalServerError(err.Error())
+		return nil, errors.InternalServerError().Wrap(err)
 	}
 
 	// Register tx finalization before the first write so every error path
@@ -51,7 +51,7 @@ func (rs *RoleService) Create(c fs.Context, _ any) (_ *fs.Role, err error) {
 
 		if err = tx.Commit(); err != nil {
 			err = fmt.Errorf("commit error: %w, rollback error: %w", err, tx.Rollback())
-			err = errors.InternalServerError(err.Error())
+			err = errors.InternalServerError().Wrap(err)
 			return
 		}
 
@@ -66,7 +66,7 @@ func (rs *RoleService) Create(c fs.Context, _ any) (_ *fs.Role, err error) {
 			strings.Contains(strings.ToLower(err.Error()), "duplicate") {
 			return nil, errors.BadRequest("role name already exists")
 		}
-		return nil, errors.InternalServerError(err.Error())
+		return nil, errors.InternalServerError().Wrap(err)
 	}
 
 	updateRoleData := entity.New(createdRole.ID).Set("permissions", rolePermissions)
@@ -76,7 +76,7 @@ func (rs *RoleService) Create(c fs.Context, _ any) (_ *fs.Role, err error) {
 		First(c)
 	if err != nil {
 		e := utils.If(db.IsNotFound(err), errors.NotFound, errors.InternalServerError)
-		return nil, e(err.Error())
+		return nil, e().Wrap(err)
 	}
 
 	if err := updateRolePermissions(
@@ -89,7 +89,7 @@ func (rs *RoleService) Create(c fs.Context, _ any) (_ *fs.Role, err error) {
 	}
 
 	if _, err := db.Update[*fs.Role](c, tx, updateRoleData, []*db.Predicate{db.EQ("id", createdRole.ID)}); err != nil {
-		return nil, errors.InternalServerError(err.Error())
+		return nil, errors.InternalServerError().Wrap(err)
 	}
 
 	return db.Builder[*fs.Role](tx).
