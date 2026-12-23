@@ -13,12 +13,14 @@ import (
 	"github.com/fastschema/fastschema/pkg/utils"
 )
 
-// planRenames returns the plan that renames columns and then tables, or nil if
-// there is nothing to rename. A column that already has the new name is skipped.
+// planRenames returns the plan that applies the first changes, and then renames
+// columns and tables. It is nil if there is nothing to do. A column that already has
+// the new name is skipped.
 func planRenames(
 	ctx context.Context,
 	migrateDriver atlasMigrate.Driver,
 	changes *db.Changes,
+	first ...atlasSchema.Change,
 ) (*atlasMigrate.Plan, error) {
 	names := []string{}
 	for _, c := range changes.RenameFields {
@@ -27,7 +29,7 @@ func planRenames(
 	for _, c := range changes.RenameTables {
 		names = append(names, c.From)
 	}
-	if len(names) == 0 {
+	if len(names) == 0 && len(first) == 0 {
 		return nil, nil
 	}
 
@@ -36,7 +38,7 @@ func planRenames(
 		return nil, err
 	}
 
-	plan := []atlasSchema.Change{}
+	plan := first
 	for _, c := range changes.RenameFields {
 		table, ok := current.Table(c.SchemaNamespace)
 		if !ok {

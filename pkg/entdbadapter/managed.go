@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	atlasMigrate "ariga.io/atlas/sql/migrate"
@@ -120,6 +121,11 @@ func (m *managedObjects) checkTable(ctx context.Context) (exists, broken bool) {
 	}
 	_, exists = current.Table(managedTable)
 	return exists, exists
+}
+
+// forget removes what is known about tables, because others get their names.
+func (m *managedObjects) forget(tables []string) {
+	maps.DeleteFunc(m.rows, func(key managedKey, _ string) bool { return slices.Contains(tables, key.table) })
 }
 
 // rename follows the renames of a migration.

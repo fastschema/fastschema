@@ -40,7 +40,11 @@ func (d *Adapter) Migrate(
 	}
 
 	managed := loadManagedObjects(ctx, d.config, driver, atlasDriver, disableForeignKeys)
-	renames, err := planRenames(ctx, atlasDriver, changes)
+	oldJunctions, oldJunctionNames, err := d.planJunctions(ctx, managed, changes)
+	if err != nil {
+		return err
+	}
+	renames, err := planRenames(ctx, atlasDriver, changes, oldJunctions...)
 	if err != nil {
 		return err
 	}
@@ -52,6 +56,7 @@ func (d *Adapter) Migrate(
 		}
 		applied.Changes = append(applied.Changes, renames.Changes...)
 	}
+	managed.forget(oldJunctionNames)
 	managed.rename(changes)
 
 	var migrate *entSchema.Atlas
