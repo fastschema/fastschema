@@ -43,16 +43,13 @@ func TestRefreshTokenCanBeUsedOnce(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				for {
-					_, err := service.RefreshToken(newSecurityTestContext(), &RefreshTokenRequest{tokens.RefreshToken})
-					if err == nil {
-						succeeded.Add(1)
-					}
-					// SQLite refuses some of the parallel requests. Clients try again.
-					if err == nil || errors.Is(err, errors.Unauthorized()) {
-						return
-					}
+				_, err := service.RefreshToken(newSecurityTestContext(), &RefreshTokenRequest{tokens.RefreshToken})
+				if err == nil {
+					succeeded.Add(1)
+					return
 				}
+				// SQLite must not refuse parallel requests with another error.
+				assert.True(t, errors.Is(err, errors.Unauthorized()), err)
 			}()
 		}
 		close(start)
