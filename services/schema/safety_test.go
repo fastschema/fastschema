@@ -187,3 +187,56 @@ func TestRejectedUpdateLeavesNoBackup(t *testing.T) {
 		assert.Empty(t, entries)
 	}
 }
+
+// The names of columns and junction tables must survive updates, or the content of
+// a relation is not found anymore.
+func TestUpdateKeepsTheNamesOfRelations(t *testing.T) {
+	app, _, server := createSchemaService(t, &testSchemaSeviceConfig{extraSchemas: map[string]string{"tag": testTagJSON}})
+	tags := strings.Replace(testBlogJSONFields["tags"], `"type": "m2m",`, `"type": "m2m", "junction_table": "legacy_tags", "source_column": "tag_id", "target_column": "blog_id",`, 1)
+	category := strings.Replace(testBlogJSONFields["category"], `"type": "o2m",`, `"type": "o2m", "source_column": "cat",`, 1)
+	status, body := send(t, server, "POST", "/schema", blogWith(tags, category))
+	require.Equal(t, 200, status, body)
+
+	check := func(field string) {
+		t.Helper()
+		relation := app.Schema("blog").Field(field).Relation
+		assert.Equal(t, "legacy_tags", relation.JunctionTable)
+		assert.Equal(t, []string{"tag_id", "blog_id"}, []string{relation.SourceColumn, relation.TargetColumn})
+		backRef := app.Schema("tag").Field("blogs").Relation
+		assert.Equal(t, "legacy_tags", backRef.JunctionTable)
+		assert.Equal(t, []string{"blog_id", "tag_id"}, []string{backRef.SourceColumn, backRef.TargetColumn})
+		assert.Equal(t, "cat", app.Schema("blog").Field("category").Relation.SourceColumn)
+	}
+	check("tags")
+
+	// The dashboard sends the schema back that it got.
+	status, body = send(t, server, "GET", "/schema/blog", "")
+	require.Equal(t, 200, status, body)
+	current := strings.TrimSuffix(strings.TrimPrefix(body, `{"data":`), "}")
+	assert.Contains(t, current, "legacy_tags")
+	status, body = send(t, server, "PUT", "/schema/blog", `{"schema":`+current+`}`)
+	require.Equal(t, 200, status, body)
+	check("tags")
+
+	// A client that does not know these properties.
+	status, body = send(t, server, "PUT", "/schema/blog", `{"schema":`+blogWith(testBlogJSONFields["tags"], testBlogJSONFields["category"])+`}`)
+	require.Equal(t, 200, status, body)
+	check("tags")
+}
+
+func TestGeneratedNamesAreNotStored(t *testing.T) {
+	app, _, server := createSchemaService(t, &testSchemaSeviceConfig{extraSchemas: map[string]string{"tag": testTagJSON}})
+	status, body := send(t, server, "POST", "/schema", blogWith(testBlogJSONFields["tags"], testBlogJSONFields["category"]))
+	require.Equal(t, 200, status, body)
+	assert.Equal(t, "blogs_tags", app.Schema("blog").Field("tags").Relation.JunctionTable)
+
+	// A client sends generated names.
+	tags := strings.Replace(testBlogJSONFields["tags"], `"type": "m2m",`, `"type": "m2m", "junction_table": "blogs_tags",`, 1)
+	category := strings.Replace(testBlogJSONFields["category"], `"type": "o2m",`, `"type": "o2m", "source_column": "category_id",`, 1)
+	status, body = send(t, server, "PUT", "/schema/blog", `{"schema":`+blogWith(tags, category)+`}`)
+	require.Equal(t, 200, status, body)
+	for name, content := range readDir(t, app.schemaDir) {
+		assert.NotContains(t, content, "junction_table", name)
+		assert.NotContains(t, content, "_column", name)
+	}
+}

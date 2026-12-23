@@ -312,11 +312,7 @@ func (s *Schema) SaveToFile(filename string) error {
 
 // HasField checks if the schema has a field.
 func (s *Schema) HasField(fieldName string) bool {
-	existedFields := utils.Filter(s.Fields, func(f *Field) bool {
-		return f.Name == fieldName
-	})
-
-	return len(existedFields) > 0
+	return s.Field(fieldName) != nil
 }
 
 // Field return field by it's name

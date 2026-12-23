@@ -2,10 +2,11 @@ package schema
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/fastschema/fastschema/entity"
@@ -231,14 +232,11 @@ func (b *Builder) SchemaFile(name string) string {
 	return path.Join(b.dir, name+".json")
 }
 
-// Schemas returns all schemas
+// Schemas returns all schemas, sorted by name.
 func (b *Builder) Schemas() []*Schema {
-	schemas := make([]*Schema, 0)
-	for _, schema := range b.schemas {
-		schemas = append(schemas, schema)
-	}
-
-	return schemas
+	return slices.SortedFunc(maps.Values(b.schemas), func(x, y *Schema) int {
+		return strings.Compare(x.Name, y.Name)
+	})
 }
 
 // AddSchema adds a new schema
@@ -268,7 +266,8 @@ func (b *Builder) Relations() []*Relation {
 func (b *Builder) CreateRelations() error {
 	errs := &BuilderErrors{}
 
-	for _, s := range b.schemas {
+	// The first relation of a pair defines the junction schema, so the order matters.
+	for _, s := range b.Schemas() {
 		for _, field := range s.Fields {
 			if !field.Type.IsRelationType() {
 				continue
@@ -387,6 +386,11 @@ func (b *Builder) CreateFKs() error {
 
 // Schema returns a node by it's name
 func (b *Builder) Schema(name string) (*Schema, error) {
+	if schema, ok := b.schemas[name]; ok && schema.Name == name {
+		return schema, nil
+	}
+
+	// A schema can be stored under another key, see ReplaceSchema.
 	for _, schema := range b.schemas {
 		if schema.Name == name {
 			return schema, nil
@@ -447,18 +451,13 @@ func (b *Builder) CreateM2mJunctionSchema(sourceSchema *Schema, r *Relation) (*S
 	defaultFirstFKName := utils.If(r.IsBidi(), r.SourceSchemaName, r.SourceFieldName)
 	defaultSecondFKName := r.TargetFieldName
 
-	sourceColumn := utils.If(r.SourceColumn == "", defaultFirstFKName, r.SourceColumn)
-	targetColumn := utils.If(r.TargetColumn == "", defaultSecondFKName, r.TargetColumn)
-	fKColumnNames := []string{sourceColumn, targetColumn}
+	setGenerated(&r.SourceColumn, &r.sourceColumnGenerated, defaultFirstFKName)
+	setGenerated(&r.TargetColumn, &r.targetColumnGenerated, defaultSecondFKName)
+	fKColumnNames := []string{r.SourceColumn, r.TargetColumn}
 	r.RelationSchemas = []*Schema{targetSchema, sourceSchema}
-	r.SourceColumn = sourceColumn
-	r.TargetColumn = targetColumn
 
-	tableNameParts := []string{sourceColumn, targetColumn}
-	sort.Strings(tableNameParts)
-	if r.JunctionTable == "" {
-		r.JunctionTable = strings.Join(tableNameParts, "_")
-	}
+	tableNameParts := slices.Sorted(slices.Values(fKColumnNames))
+	setGenerated(&r.JunctionTable, &r.junctionTableGenerated, strings.Join(tableNameParts, "_"))
 
 	// If the junction schema already exists, skip creating it
 	junctionSchema, _ := b.Schema(r.JunctionTable)

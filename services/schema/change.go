@@ -165,18 +165,32 @@ func (ss *SchemaService) addBackReferences(
 			Label:    cases.Title(language.Und, cases.NoLower).String(relation.TargetFieldName),
 			Optional: isTargetRelationOwner,
 			Sortable: false,
-			Relation: &schema.Relation{
-				TargetSchemaName: newSchema.Name,
-				TargetFieldName:  field.Name,
-				Type:             relation.Type,
-				Owner:            isTargetRelationOwner,
-				Optional:         isTargetRelationOwner,
-			},
+			Relation: backReference(relation, newSchema.Name, field.Name, isTargetRelationOwner),
 		})
 		changed[targetSchema.Name] = targetSchema
 	}
 
 	return nil
+}
+
+// backReference returns the relation of the other side.
+func backReference(relation *schema.Relation, schemaName, fieldName string, optional bool) *schema.Relation {
+	backRef := &schema.Relation{
+		TargetSchemaName: schemaName,
+		TargetFieldName:  fieldName,
+		Type:             relation.Type,
+		Owner:            !relation.Owner,
+		Optional:         optional,
+	}
+
+	// Both sides use the same junction table.
+	if relation.Type.IsM2M() {
+		backRef.JunctionTable = relation.JunctionTable
+		backRef.SourceColumn = relation.TargetColumn
+		backRef.TargetColumn = relation.SourceColumn
+	}
+
+	return backRef
 }
 
 // removeRelationsTo returns copies of the other schemas that have relations to a

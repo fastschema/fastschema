@@ -221,13 +221,7 @@ func (su *SchemaUpdate) applyAddNewRelationFields() error {
 				Label:    cases.Title(language.Und, cases.NoLower).String(f.Relation.TargetFieldName),
 				Optional: backRefOptional,
 				Sortable: false,
-				Relation: &schema.Relation{
-					TargetSchemaName: su.currentSchema.Name,
-					TargetFieldName:  f.Name,
-					Type:             f.Relation.Type,
-					Owner:            !f.Relation.Owner,
-					Optional:         backRefOptional,
-				},
+				Relation: backReference(f.Relation, su.currentSchema.Name, f.Name, backRefOptional),
 			},
 		)
 	}
@@ -384,6 +378,13 @@ func (su *SchemaUpdate) updateBasicData() (err error) {
 	for _, updateField := range su.updateData.Data.Fields {
 		if cf := su.currentSchema.Field(updateField.Name); cf != nil {
 			updateField.IsSystemField = cf.IsSystemField
+			updateField.Relation.KeepNames(cf.Relation)
+		} else if renamed := utils.Find(su.updateData.RenameFields, func(f *db.RenameItem) bool {
+			return f.To == updateField.Name
+		}); renamed != nil {
+			if cf := su.currentSchema.Field(renamed.From); cf != nil {
+				updateField.Relation.KeepNames(cf.Relation)
+			}
 		}
 	}
 

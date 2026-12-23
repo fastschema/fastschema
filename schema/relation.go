@@ -39,10 +39,15 @@ type Relation struct {
 	// column that references the source schema's primary key.
 	TargetColumn string `json:"target_column,omitempty"`
 
-	// sourceColumnUserDefined tracks if SourceColumn was explicitly set by user
-	sourceColumnUserDefined bool `json:"-"`
-	// targetColumnUserDefined tracks if TargetColumn was explicitly set by user
-	targetColumnUserDefined bool `json:"-"`
+	// The names that were not set by the user. They depend on the names of the
+	// fields, so they are not part of clones and files.
+	sourceColumnGenerated  bool
+	targetColumnGenerated  bool
+	junctionTableGenerated bool
+
+	// The actions that were not set by the user. They depend on Optional.
+	onDeleteGenerated bool
+	onUpdateGenerated bool
 
 	// JunctionTable is the junction table name for m2m relation
 	JunctionTable   string    `json:"junction_table,omitempty"`
@@ -66,11 +71,11 @@ func (r *Relation) Init(schema *Schema, relationSchema *Schema, f *Field) *Relat
 	)
 
 	if r.HasFKs() && !r.OnDelete.Valid() {
-		r.OnDelete = r.defaultOnDeleteOption()
+		r.OnDelete, r.onDeleteGenerated = r.defaultOnDeleteOption(), true
 	}
 
 	if r.HasFKs() && !r.OnUpdate.Valid() {
-		r.OnUpdate = r.defaultOnUpdateOption()
+		r.OnUpdate, r.onUpdateGenerated = r.defaultOnUpdateOption(), true
 	}
 
 	if r.HasFKs() {
@@ -81,27 +86,47 @@ func (r *Relation) Init(schema *Schema, relationSchema *Schema, f *Field) *Relat
 			}
 		}
 
-		// Track if user explicitly defined the columns before auto-generating
-		r.sourceColumnUserDefined = r.SourceColumn != ""
-		r.targetColumnUserDefined = r.TargetColumn != ""
-
-		sourceColumn := fmt.Sprintf("%s_%s", r.SourceFieldName, targetPrimary)
-		r.SourceColumn = utils.If(
-			r.SourceColumn == "",
-			sourceColumn,
-			r.SourceColumn,
-		)
+		setGenerated(&r.SourceColumn, &r.sourceColumnGenerated, fmt.Sprintf("%s_%s", r.SourceFieldName, targetPrimary))
 
 		if !r.Type.IsM2M() {
-			r.TargetColumn = utils.If(
-				r.TargetColumn == "",
-				targetPrimary,
-				r.TargetColumn,
-			)
+			setGenerated(&r.TargetColumn, &r.targetColumnGenerated, targetPrimary)
 		}
 	}
 
 	return r
+}
+
+// setGenerated sets a name that the user did not set.
+func setGenerated(name *string, generated *bool, value string) {
+	if *name == "" {
+		*name = value
+		*generated = true
+	}
+}
+
+// KeepNames completes the relation of an updated field with the names of its
+// current relation in the database. Clients can send names that were generated
+// for the current relation, or leave out names that they do not know.
+func (r *Relation) KeepNames(current *Relation) {
+	if r == nil || current == nil || r.Type != current.Type || r.Owner != current.Owner {
+		return
+	}
+
+	for _, name := range []struct {
+		updated   *string
+		current   string
+		generated bool
+	}{
+		{&r.SourceColumn, current.SourceColumn, current.sourceColumnGenerated},
+		{&r.TargetColumn, current.TargetColumn, current.targetColumnGenerated},
+		{&r.JunctionTable, current.JunctionTable, current.junctionTableGenerated},
+	} {
+		if name.generated && *name.updated == name.current {
+			*name.updated = ""
+		} else if !name.generated && *name.updated == "" {
+			*name.updated = name.current
+		}
+	}
 }
 
 // Clone clone the relation
@@ -122,25 +147,23 @@ func (r *Relation) Clone() *Relation {
 		Type:     r.Type,
 		Owner:    r.Owner,
 		Optional: r.Optional,
-
-		sourceColumnUserDefined: r.sourceColumnUserDefined,
-		targetColumnUserDefined: r.targetColumnUserDefined,
 	}
 
-	// Only include OnDelete and OnUpdate if they are not the default "NO ACTION"
-	if r.OnDelete != NoAction {
+	if !r.onDeleteGenerated {
 		newRelation.OnDelete = r.OnDelete
 	}
-	if r.OnUpdate != NoAction {
+	if !r.onUpdateGenerated {
 		newRelation.OnUpdate = r.OnUpdate
 	}
 
-	// Only include SourceColumn and TargetColumn if user explicitly defined them
-	if r.sourceColumnUserDefined {
+	if !r.sourceColumnGenerated {
 		newRelation.SourceColumn = r.SourceColumn
 	}
-	if r.targetColumnUserDefined {
+	if !r.targetColumnGenerated {
 		newRelation.TargetColumn = r.TargetColumn
+	}
+	if !r.junctionTableGenerated {
+		newRelation.JunctionTable = r.JunctionTable
 	}
 
 	return newRelation

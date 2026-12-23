@@ -12,5 +12,5 @@ func (ss *SchemaService) Detail(c fs.Context, _ any) (*schema.Schema, error) {
 		return nil, errors.NotFound(err.Error())
 	}
 
-	return s, nil
+	return s.Clone(), nil
 }

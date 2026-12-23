@@ -426,12 +426,10 @@ func TestCreateM2mJunctionSchemaError(t *testing.T) {
 }
 
 func TestSaveToDirPermissionError(t *testing.T) {
-	// make tmp dir read only
-	tmpDir, err := os.MkdirTemp("", "testsave")
-	assert.Nil(t, err)
-
-	err = os.Chmod(tmpDir, 0400)
-	assert.Nil(t, err)
+	// A directory cannot be created below a file
+	file := filepath.Join(t.TempDir(), "file")
+	assert.NoError(t, os.WriteFile(file, nil, 0600))
+	tmpDir := filepath.Join(file, "schemas")
 
 	// Create a new builder
 	builder := &Builder{
@@ -448,8 +446,7 @@ func TestSaveToDirPermissionError(t *testing.T) {
 	builder.schemas[schema.Name] = schema
 
 	// Save the schemas to the temporary directory
-	err = builder.SaveToDir(tmpDir)
-	assert.Error(t, err)
+	assert.Error(t, builder.SaveToDir(tmpDir))
 }
 
 func TestGetSchemasFromDirError(t *testing.T) {
@@ -1128,4 +1125,3 @@ func TestNewBuilderFromRelations_CircularValid(t *testing.T) {
 	assert.NotNil(t, b.schemas["a"])
 	assert.NotNil(t, b.schemas["b"])
 }
-
