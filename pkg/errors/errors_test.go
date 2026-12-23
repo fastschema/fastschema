@@ -121,6 +121,12 @@ func TestIs(t *testing.T) {
 		result := Is(e, nil)
 		assert.False(t, result)
 	})
+
+	t.Run("NoError", func(t *testing.T) {
+		assert.False(t, Is(nil, Unauthorized()))
+		assert.False(t, Is(Unauthorized(), nil))
+		assert.True(t, Is(nil, nil))
+	})
 }
 
 type MyCustomError struct {

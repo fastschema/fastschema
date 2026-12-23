@@ -109,6 +109,10 @@ func New(message string, extras ...string) *Error {
 
 // Is reports whether any error in err's chain matches target.
 func Is(err, target error) bool {
+	if err == nil || target == nil {
+		return err == nil && target == nil
+	}
+
 	var e, t *Error
 	if errors.As(err, &e) {
 		if errors.As(target, &t) {
