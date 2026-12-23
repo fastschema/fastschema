@@ -20,6 +20,11 @@ import (
 // that every mail would wait forever if the server does not answer.
 var smtpTimeout = time.Minute
 
+// Connections to this port are encrypted from the start, without STARTTLS.
+var implicitTLSPort = 465
+
+var smtpDial = net.DialTimeout
+
 type SMTPConfig struct {
 	DefaultSenderName string
 	DefaultSenderMail string
@@ -27,7 +32,9 @@ type SMTPConfig struct {
 	Port              int
 	Username          string
 	Password          string
-	Insecure          bool
+	// Insecure accepts any certificate of the server, and sends the password even if
+	// the connection is not encrypted.
+	Insecure bool
 }
 
 type SMTPMailer struct {
@@ -91,16 +98,37 @@ func (s *SMTPMailer) Send(content *fs.Mail, froms ...mail.Address) error {
 	// Authentication
 	var auth smtp.Auth
 	if s.config.Username != "" {
+		// PlainAuth refuses to send the password without encryption, except to localhost.
 		auth = smtp.PlainAuth("", s.config.Username, s.config.Password, s.config.Host)
+		if s.config.Insecure {
+			auth = &insecureAuth{username: s.config.Username, password: s.config.Password}
+		}
 	}
 
 	return s.send(auth, from.Address, recipients, []byte(message))
 }
 
-// send does the same as smtp.SendMail, but with a timeout.
+// insecureAuth is smtp.PlainAuth without the check of the connection.
+type insecureAuth struct {
+	username, password string
+}
+
+func (a *insecureAuth) Start(*smtp.ServerInfo) (string, []byte, error) {
+	return "PLAIN", []byte("\x00" + a.username + "\x00" + a.password), nil
+}
+
+func (a *insecureAuth) Next(_ []byte, more bool) ([]byte, error) {
+	if more {
+		return nil, errors.New("smtp: unexpected challenge of the server")
+	}
+
+	return nil, nil
+}
+
+// send does the same as smtp.SendMail, but with a timeout and implicit TLS.
 func (s *SMTPMailer) send(auth smtp.Auth, from string, recipients []string, message []byte) (err error) {
 	addr := net.JoinHostPort(s.config.Host, strconv.Itoa(s.config.Port))
-	conn, err := net.DialTimeout("tcp", addr, smtpTimeout)
+	conn, err := smtpDial("tcp", addr, smtpTimeout)
 	if err != nil {
 		return err
 	}
@@ -109,14 +137,29 @@ func (s *SMTPMailer) send(auth smtp.Auth, from string, recipients []string, mess
 		return err
 	}
 
+	tlsConfig := &tls.Config{
+		ServerName:         s.config.Host,
+		MinVersion:         tls.VersionTLS12,
+		InsecureSkipVerify: s.config.Insecure, // only if the config allows it
+	}
+	implicitTLS := s.config.Port == implicitTLSPort
+	if implicitTLS {
+		tlsConn := tls.Client(conn, tlsConfig)
+		if err := tlsConn.Handshake(); err != nil {
+			_ = conn.Close()
+			return err
+		}
+		conn = tlsConn
+	}
+
 	client, err := smtp.NewClient(conn, s.config.Host)
 	if err != nil {
 		return err
 	}
 	defer client.Close()
 
-	if ok, _ := client.Extension("STARTTLS"); ok {
-		if err := client.StartTLS(&tls.Config{ServerName: s.config.Host, MinVersion: tls.VersionTLS12}); err != nil {
+	if ok, _ := client.Extension("STARTTLS"); ok && !implicitTLS {
+		if err := client.StartTLS(tlsConfig); err != nil {
 			return err
 		}
 	}
