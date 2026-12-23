@@ -9,6 +9,7 @@ import (
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
+	"github.com/fastschema/fastschema/expr"
 	"github.com/fastschema/fastschema/schema"
 )
 
@@ -77,6 +78,23 @@ func (m *Model) DBColumns() []string {
 		}
 	}
 	return columns
+}
+
+// applyGetters runs the schema getters on entities loaded from the database.
+// Every code path that builds entities of a model from rows must call it,
+// because getters are what hides fields such as the user password.
+func (m *Model) applyGetters(ctx context.Context, entAdapter EntAdapter, entities []*entity.Entity) error {
+	for _, e := range entities {
+		if err := m.schema.ApplyGetters(ctx, e, expr.Config{
+			DB: func() expr.DBLike {
+				return entAdapter
+			},
+		}); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // Query returns a new query builder for the model

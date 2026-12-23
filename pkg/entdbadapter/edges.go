@@ -357,6 +357,10 @@ func (e *edgeLoader) loadM2MWithWindowFunction(parentIDs []driver.Value, parentB
 		return err
 	}
 
+	if err := e.edgeModel.applyGetters(e.ctx, entAdapter, entities); err != nil {
+		return err
+	}
+
 	// Map neighbors to parents using junction values
 	for i, neighbor := range entities {
 		if i >= len(junctionValues) {

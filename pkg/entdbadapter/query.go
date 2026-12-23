@@ -10,7 +10,6 @@ import (
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
-	"github.com/fastschema/fastschema/expr"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 )
@@ -435,15 +434,8 @@ func (q *Query) Get(ctx context.Context) (_ []*entity.Entity, err error) {
 		return nil, err
 	}
 
-	// Apply getters
-	for _, entity := range q.entities {
-		if err := q.model.schema.ApplyGetters(ctx, entity, expr.Config{
-			DB: func() expr.DBLike {
-				return entAdapter
-			},
-		}); err != nil {
-			return nil, err
-		}
+	if err := q.model.applyGetters(ctx, entAdapter, q.entities); err != nil {
+		return nil, err
 	}
 
 	return runPostDBQueryHooks(ctx, q.client, option, q.entities)
@@ -533,15 +525,8 @@ func (q *Query) getWithPerParentLimit(
 		return nil, err
 	}
 
-	// Apply getters
-	for _, entity := range q.entities {
-		if err := q.model.schema.ApplyGetters(ctx, entity, expr.Config{
-			DB: func() expr.DBLike {
-				return entAdapter
-			},
-		}); err != nil {
-			return nil, err
-		}
+	if err := q.model.applyGetters(ctx, entAdapter, q.entities); err != nil {
+		return nil, err
 	}
 
 	option := q.Options()

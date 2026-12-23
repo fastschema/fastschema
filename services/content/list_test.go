@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/fastschema/fastschema/entity"
@@ -133,4 +135,59 @@ func TestContentServiceList(t *testing.T) {
 	assert.Contains(t, response, `"username":`)
 	assert.Contains(t, response, `"roles":`)
 	assert.Contains(t, response, `"created_at":`)
+}
+
+// Fields hidden by a getter must stay hidden whichever query loads the relation.
+func TestContentServiceRelationHidesUserPassword(t *testing.T) {
+	cs, server := createContentService(t)
+	ctx := context.Background()
+	userModel := utils.Must(cs.DB().Model("user"))
+	roleModel := utils.Must(cs.DB().Model("role"))
+	fileModel := utils.Must(cs.DB().Model("file"))
+
+	ownerID := utils.Must(userModel.CreateFromJSON(ctx, `{"username": "owner", "password": "secret", "provider": "local"}`))
+	fileID := utils.Must(fileModel.CreateFromJSON(ctx, fmt.Sprintf(`{
+		"disk": "public", "name": "avatar", "path": "avatar.png", "type": "image/png", "size": 1, "owner": {"id": "%v"}
+	}`, ownerID)))
+	users := make([]string, 0, 2)
+	for i := range 2 {
+		userID := utils.Must(userModel.CreateFromJSON(ctx, fmt.Sprintf(`{
+			"username": "user%d", "password": "secret", "provider": "local", "avatar": {"id": "%v"}
+		}`, i, fileID)))
+		users = append(users, fmt.Sprintf(`{"id": "%v"}`, userID))
+	}
+	roleID := utils.Must(roleModel.CreateFromJSON(ctx, fmt.Sprintf(
+		`{"name": "editor", "users": [%s]}`, strings.Join(users, ","),
+	)))
+
+	options := map[string]string{
+		"no options":       ``,
+		"limit":            `{"users":{"limit":1}}`,
+		"offset":           `{"users":{"offset":1}}`,
+		"limit and select": `{"users":{"limit":1,"select":["username","password"]}}`,
+	}
+
+	// role.users is m2m, file.users is o2m.
+	for schemaName, id := range map[string]any{"role": roleID, "file": fileID} {
+		for optionName, option := range options {
+			if schemaName == "file" && optionName == "limit and select" {
+				continue // o2m needs the foreign key in the selected fields
+			}
+			for _, selected := range []string{"users", "users.username,users.password"} {
+				for _, path := range []string{schemaName, fmt.Sprintf("%s/%v", schemaName, id)} {
+					t.Run(fmt.Sprintf("%s/%s/%s", path, optionName, selected), func(t *testing.T) {
+						req := httptest.NewRequest("GET", fmt.Sprintf(
+							"/content/%s?select=%s&select_options=%s", path, selected, url.QueryEscape(option),
+						), nil)
+						resp := utils.Must(server.Test(req))
+						defer func() { assert.NoError(t, resp.Body.Close()) }()
+						body := utils.Must(utils.ReadCloserToString(resp.Body))
+						assert.Equal(t, 200, resp.StatusCode, body)
+						assert.Contains(t, body, `"username":"user`)
+						assert.NotContains(t, body, `"password"`)
+					})
+				}
+			}
+		}
+	}
 }
