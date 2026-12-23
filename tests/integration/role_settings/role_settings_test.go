@@ -33,9 +33,9 @@ type testEnv struct {
 	userToken  string
 }
 
-// cleanup closes the database connection
+// cleanup closes the database connection and the log file
 func (te *testEnv) cleanup() {
-	te.app.DB().Close()
+	require.NoError(te.t, te.app.Shutdown())
 }
 
 // clearEnvs clears environment variables that might interfere with tests

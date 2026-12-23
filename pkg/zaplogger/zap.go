@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/fastschema/fastschema/logger"
@@ -19,7 +20,8 @@ type ZapLogger struct {
 	file   *os.File
 }
 
-// Close closes the log file.
+// Close closes the log file. Messages that are logged later are only written to
+// the console.
 func (l *ZapLogger) Close() error {
 	if l.file == nil {
 		return nil
@@ -29,25 +31,24 @@ func (l *ZapLogger) Close() error {
 }
 
 func NewZapLogger(config *logger.Config) (_ *ZapLogger, err error) {
+	zapConfig := zap.NewProductionEncoderConfig()
+	// zapConfig.EncodeTime = zapcore.ISO8601TimeEncoder
+	zapConfig.EncodeTime = zapcore.TimeEncoderOfLayout(time.RFC3339Nano)
+	defaultLogLevel := zapcore.DebugLevel
+	core := zapcore.NewNopCore()
+
 	var logFile *os.File
 	if config.LogFile != "" {
 		if err := os.MkdirAll(filepath.Dir(config.LogFile), 0755); err != nil {
 			return nil, err
 		}
 
-		if logFile, err = os.OpenFile(config.LogFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644); err != nil {
+		logFile, err = os.OpenFile(config.LogFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+		if err != nil {
 			return nil, err
 		}
-	}
 
-	zapConfig := zap.NewProductionEncoderConfig()
-	// zapConfig.EncodeTime = zapcore.ISO8601TimeEncoder
-	zapConfig.EncodeTime = zapcore.TimeEncoderOfLayout(time.RFC3339Nano)
-	fileEncoder := zapcore.NewJSONEncoder(zapConfig)
-	defaultLogLevel := zapcore.DebugLevel
-	core := zapcore.NewNopCore()
-	if logFile != nil {
-		core = zapcore.NewCore(fileEncoder, zapcore.AddSync(logFile), defaultLogLevel)
+		core = zapcore.NewCore(zapcore.NewJSONEncoder(zapConfig), zapcore.AddSync(logFile), defaultLogLevel)
 	}
 
 	if !config.DisableConsole {
@@ -69,6 +70,24 @@ func NewZapLogger(config *logger.Config) (_ *ZapLogger, err error) {
 		zap.AddCallerSkip(callerSkip),
 		zap.AddStacktrace(zapcore.ErrorLevel),
 	)
+
+	defer func() {
+		// Currently, there always an error when calling Sync()
+		// sync /dev/stdout: invalid argument
+		// Skip this error for now
+		e := zapLogger.Sync()
+		if e != nil {
+			// check if the error is related to /dev/stdout
+			errStr := e.Error()
+			if strings.Contains(errStr, "sync /dev/stdout: invalid argument") ||
+				strings.Contains(errStr, "sync /dev/stdout: The handle is invalid") ||
+				strings.Contains(errStr, "sync /dev/stdout: inappropriate ioctl for device") {
+				return
+			}
+
+			err = e
+		}
+	}()
 
 	return &ZapLogger{
 		Logger:     zapLogger,

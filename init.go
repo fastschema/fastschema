@@ -429,8 +429,13 @@ func (a *App) createLogger() (err error) {
 		}
 	}
 
-	a.config.Logger, err = zaplogger.NewZapLogger(a.config.LoggerConfig)
-	return
+	zapLogger, err := zaplogger.NewZapLogger(a.config.LoggerConfig)
+	if err != nil {
+		return err
+	}
+	a.config.Logger, a.closeLogger = zapLogger, zapLogger.Close
+
+	return nil
 }
 
 // createAuditConfig resolves the audit-trail config from the programmatic

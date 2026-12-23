@@ -34,6 +34,7 @@ func TestAuditTrailCaptureCRUD(t *testing.T) {
 	config := &fs.Config{HideResourcesInfo: true, Dir: t.TempDir()}
 	app, err := fastschema.New(config)
 	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, app.Shutdown()) })
 	require.NotNil(t, app)
 
 	ctx := context.Background()
@@ -86,6 +87,7 @@ func TestAuditTrailRedactsSecrets(t *testing.T) {
 	config := &fs.Config{HideResourcesInfo: true, Dir: t.TempDir()}
 	app, err := fastschema.New(config)
 	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, app.Shutdown()) })
 
 	ctx := context.Background()
 	client := app.DB()
@@ -111,6 +113,7 @@ func TestAuditTrailSkipsSession(t *testing.T) {
 	config := &fs.Config{HideResourcesInfo: true, Dir: t.TempDir()}
 	app, err := fastschema.New(config)
 	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, app.Shutdown()) })
 
 	ctx := context.Background()
 	client := app.DB()

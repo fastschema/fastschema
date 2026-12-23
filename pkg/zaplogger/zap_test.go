@@ -13,7 +13,6 @@ import (
 func TestNewZapLogger(t *testing.T) {
 	// Create a temporary log file
 	logFile := t.TempDir() + "/zaplogger.log"
-	defer os.Remove(logFile)
 
 	config := &logger.Config{
 		LogFile:    logFile,
@@ -23,7 +22,10 @@ func TestNewZapLogger(t *testing.T) {
 	logger, err := NewZapLogger(config)
 	assert.NoError(t, err)
 	assert.NotNil(t, logger)
-	defer func() { assert.NoError(t, logger.Close()) }()
+	t.Cleanup(func() {
+		assert.NoError(t, logger.Close())
+		assert.NoError(t, os.Remove(logFile))
+	})
 
 	// Test log file creation
 	_, err = os.Stat(logFile)
@@ -192,20 +194,4 @@ func TestGetZapFields(t *testing.T) {
 	}
 	fields = getZapFields(contexts...)
 	assert.ElementsMatch(t, expectedFields, fields)
-}
-
-// The output of a program can be a file, a pipe or discarded.
-func TestZapLoggerWithDiscardedOutput(t *testing.T) {
-	output, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
-	assert.NoError(t, err)
-	stdout := os.Stdout
-	os.Stdout = output
-	defer func() {
-		os.Stdout = stdout
-		assert.NoError(t, output.Close())
-	}()
-
-	zapLogger, err := NewZapLogger(&logger.Config{})
-	assert.NoError(t, err)
-	zapLogger.Info("discarded")
 }

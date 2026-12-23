@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -136,4 +138,14 @@ func TestShutdownTimeout(t *testing.T) {
 	assert.InDelta(t, 1, time.Since(start).Seconds(), 0.7)
 	assert.Error(t, app.DB().DB().PingContext(context.Background()), "the database must be closed")
 	assert.ErrorIs(t, <-app.stopped, context.DeadlineExceeded)
+}
+
+// Windows does not remove a file that is still open.
+func TestShutdownClosesTheLogFile(t *testing.T) {
+	clearEnvs(t)
+	dir := t.TempDir()
+	app, err := fastschema.New(&fs.Config{HideResourcesInfo: true, Dir: dir})
+	require.NoError(t, err)
+	require.NoError(t, app.Shutdown())
+	assert.NoError(t, os.Remove(filepath.Join(dir, "data", "logs", "app.log")))
 }

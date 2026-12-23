@@ -76,6 +76,7 @@ type App struct {
 	shutdownOnce sync.Once
 	shutdownDone chan struct{} // closed when Shutdown is finished
 	shutdownErr  error
+	closeLogger  func() error // set if the app created the logger
 	stopping     atomic.Bool
 }
 
@@ -88,11 +89,17 @@ func New(config *fs.Config) (_ *App, err error) {
 		shutdownDone:  make(chan struct{}),
 	}
 
+	defer func() {
+		if err != nil {
+			a.closeAfterFailedInit(config.DB == nil)
+		}
+	}()
+
 	if a.wd, err = os.Getwd(); err != nil {
 		return nil, err
 	}
 
-	if err := a.prepareConfig(); err != nil {
+	if err = a.prepareConfig(); err != nil {
 		return nil, err
 	}
 
@@ -101,6 +108,18 @@ func New(config *fs.Config) (_ *App, err error) {
 	}
 
 	return a, nil
+}
+
+// closeAfterFailedInit closes what New has opened, because the caller gets no app
+// to shut down.
+func (a *App) closeAfterFailedInit(ownDB bool) {
+	if ownDB && a.DB() != nil {
+		_ = a.DB().Close()
+	}
+
+	if a.closeLogger != nil {
+		_ = a.closeLogger()
+	}
 }
 
 func (a *App) SystemSchemas() []any {
@@ -620,6 +639,10 @@ func (a *App) shutdown() (err error) {
 
 	if a.DB() != nil {
 		err = errors.Join(err, a.DB().Close())
+	}
+
+	if a.closeLogger != nil {
+		err = errors.Join(err, a.closeLogger())
 	}
 
 	return err
