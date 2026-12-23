@@ -27,6 +27,7 @@ var tests = []struct {
 	{"DBCreateNodeEdges", DBCreateNodeEdges},
 	{"DBUpdateNodes", DBUpdateNodes},
 	{"DBDeleteNodes", DBDeleteNodes},
+	{"DBNestedTx", DBNestedTx},
 }
 
 const (
