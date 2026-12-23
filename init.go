@@ -765,6 +765,7 @@ func (a *App) createDBClient() (err error) {
 			LogQueries:             utils.Env("DB_LOGGING", "false") == "true",
 			DisableForeignKeys:     utils.Env("DB_DISABLE_FOREIGN_KEYS", "false") == "true",
 			UseSoftDeletes:         utils.Env("DB_USE_SOFT_DELETES", "false") == "true",
+			MigrationMode:          utils.Env("DB_MIGRATION_MODE"),
 			MigrationDropUnmanaged: utils.Env("DB_MIGRATION_DROP_UNMANAGED", "false") == "true",
 			MaxOpenConns:           utils.EnvInt("DB_MAX_OPEN_CONNS"),
 			MaxIdleConns:           utils.EnvInt("DB_MAX_IDLE_CONNS"),

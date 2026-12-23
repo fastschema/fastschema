@@ -42,6 +42,7 @@ func clearEnvs(t *testing.T) {
 		"DB_PORT",
 		"DB_USER",
 		"DB_PASS",
+		"DB_MIGRATION_MODE",
 		"STORAGE",
 		"MAIL",
 		"AUTH",
@@ -1021,4 +1022,19 @@ func openDir(t *testing.T) string {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	return dir
+}
+
+func TestFastschemaMigrationModeFromEnv(t *testing.T) {
+	clearEnvs(t)
+	config := &fs.Config{HideResourcesInfo: true, Dir: openDir(t)}
+	app, err := fastschema.New(config)
+	require.NoError(t, err)
+	assert.Empty(t, app.DB().Config().MigrationMode)
+	require.NoError(t, app.DB().Close())
+
+	t.Setenv("DB_MIGRATION_MODE", "manual")
+	app, err = fastschema.New(&fs.Config{HideResourcesInfo: true, Dir: config.Dir})
+	require.NoError(t, err)
+	defer app.DB().Close()
+	assert.Equal(t, "manual", app.DB().Config().MigrationMode)
 }
