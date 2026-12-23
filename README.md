@@ -164,6 +164,37 @@ func main() {
 }
 ```
 
+## Login sessions
+
+The `AUTH` environment variable (or `AuthConfig` in Go) configures how long a login is valid. All times are in seconds:
+
+```json
+{
+  "enable_refresh_token": true,
+  "access_token_lifetime": 900,
+  "refresh_token_lifetime": 604800,
+  "token_check_cache": 30
+}
+```
+
+- Without `enable_refresh_token`, a login only returns an access token, which is valid for 7 days by default.
+- With `enable_refresh_token`, the access token is valid for 15 minutes and the refresh token for 7 days by default.
+- A refresh token can be used once. Every refresh returns a new one, which is valid for the full lifetime again. If a
+  refresh token is used a second time, it may have been stolen: the login ends, and the user has to log in again on that
+  device. Repeating a request within 10 seconds only returns an error, so a client that sends two refresh requests at
+  the same time stays logged in.
+- A logout ends the session of the access token, and the one of the refresh token if it is sent.
+- A new password ends all sessions of the user on all devices, also the one that changed it.
+- The access tokens of a session that has ended are refused at once. If more than one instance of the app is running, the
+  others follow after `token_check_cache` seconds. A negative value checks every request against the database.
+
+## Names of the environment variables
+
+`AUTH`, `MAIL`, `STORAGE` and `AUDIT` contain a JSON value. Other programs use these names as well, so you can write
+`FASTSCHEMA_AUTH`, `FASTSCHEMA_MAIL`, `FASTSCHEMA_STORAGE` and `FASTSCHEMA_AUDIT` instead, which win if both are set. A
+path in one of the short names is ignored with a warning, because many Linux systems set `MAIL` to the path of the
+mailbox.
+
 ## Features
 
 FastSchema offers a comprehensive suite of features designed to streamline and simplify the process of building and

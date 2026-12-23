@@ -366,16 +366,40 @@ func (a *App) createSetupPage() error {
 	return nil
 }
 
+// readJSONEnv reads the JSON value of an environment variable. FASTSCHEMA_<name>
+// wins over <name>, which is a name that other programs use as well. Many Linux
+// systems set MAIL to the path of the mailbox, so a path is ignored.
+func (a *App) readJSONEnv(name string, target any) error {
+	value := utils.Env("FASTSCHEMA_" + name)
+	if value != "" {
+		name = "FASTSCHEMA_" + name
+	} else if value = utils.Env(name); strings.HasPrefix(value, "/") {
+		a.startupMessages = append(a.startupMessages, fmt.Sprintf(
+			"%s is ignored because it is a path and not a JSON object. Set FASTSCHEMA_%s to configure FastSchema",
+			name, name,
+		))
+		return nil
+	}
+
+	if value == "" {
+		return nil
+	}
+
+	if err := json.Unmarshal([]byte(value), target); err != nil {
+		return fmt.Errorf("%s is not valid: %w", name, err)
+	}
+
+	return nil
+}
+
 func (a *App) createDisks() (err error) {
-	storage := utils.Env("STORAGE")
 	if a.config.StorageConfig == nil {
-		if storage != "" {
-			if err := json.Unmarshal([]byte(storage), &a.config.StorageConfig); err != nil {
-				return err
-			}
-		} else {
-			a.config.StorageConfig = &fs.StorageConfig{}
+		if err := a.readJSONEnv("STORAGE", &a.config.StorageConfig); err != nil {
+			return err
 		}
+	}
+	if a.config.StorageConfig == nil {
+		a.config.StorageConfig = &fs.StorageConfig{}
 	}
 
 	defaultDiskName := a.config.StorageConfig.DefaultDisk
@@ -444,13 +468,11 @@ func (a *App) createLogger() (err error) {
 func (a *App) createAuditConfig() {
 	if a.config.AuditConfig == nil {
 		a.config.AuditConfig = &fs.AuditConfig{RetentionDays: fs.DefaultAuditRetentionDays}
-		if env := utils.Env("AUDIT"); env != "" {
-			if err := json.Unmarshal([]byte(env), a.config.AuditConfig); err != nil {
-				a.startupMessages = append(
-					a.startupMessages,
-					"Invalid AUDIT config env, using defaults: "+err.Error(),
-				)
-			}
+		if err := a.readJSONEnv("AUDIT", a.config.AuditConfig); err != nil {
+			a.startupMessages = append(
+				a.startupMessages,
+				"Invalid AUDIT config env, using defaults: "+err.Error(),
+			)
 		}
 	}
 
@@ -559,13 +581,12 @@ func splitCSVEnv(name string) []string {
 
 func (a *App) createAuthProviders() (err error) {
 	if a.config.AuthConfig == nil {
-		if utils.Env("AUTH") != "" {
-			if err := json.Unmarshal([]byte(utils.Env("AUTH")), &a.config.AuthConfig); err != nil {
-				return err
-			}
-		} else {
-			a.config.AuthConfig = &fs.AuthConfig{}
+		if err := a.readJSONEnv("AUTH", &a.config.AuthConfig); err != nil {
+			return err
 		}
+	}
+	if a.config.AuthConfig == nil {
+		a.config.AuthConfig = &fs.AuthConfig{}
 	}
 
 	// Override with individual environment variables if set
@@ -854,13 +875,12 @@ func (a *App) finishInit() error {
 
 func (a *App) createMailClients() (err error) {
 	if a.config.MailConfig == nil {
-		if utils.Env("MAIL") != "" {
-			if err := json.Unmarshal([]byte(utils.Env("MAIL")), &a.config.MailConfig); err != nil {
-				return err
-			}
-		} else {
-			a.config.MailConfig = &fs.MailConfig{}
+		if err := a.readJSONEnv("MAIL", &a.config.MailConfig); err != nil {
+			return err
 		}
+	}
+	if a.config.MailConfig == nil {
+		a.config.MailConfig = &fs.MailConfig{}
 	}
 
 	if a.config.MailConfig == nil || len(a.config.MailConfig.Clients) == 0 {
