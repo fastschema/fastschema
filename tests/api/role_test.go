@@ -356,8 +356,8 @@ func TestRoleRules(t *testing.T) {
 			"name": "time_based_role",
 			"rule": `
 				let user = $context.User();
-				let now = date("now");
-				user.Active && now.Hour() >= 9 && now.Hour() <= 17
+				let current = now();
+				user.Active && current.Hour() >= 9 && current.Hour() <= 17
 			`,
 		}, app.adminToken)
 		app.AssertStatus(resp, 200)

@@ -94,8 +94,7 @@ func (rs *RoleService) UpdateRole(
 		return nil, err
 	}
 
-	checkRole := &fs.Role{Rule: updateRoleData.GetString("rule", "")}
-	if err := checkRole.Compile(); err != nil {
+	if err := checkRule(updateRoleData); err != nil {
 		return nil, errors.InternalServerError(err.Error())
 	}
 

@@ -50,6 +50,31 @@ func (rs *RoleService) CreateResource(api *fs.Resource) {
 		}))
 }
 
+// checkRule returns an error if the rule of a new or updated role is invalid.
+func checkRule(data *entity.Entity) error {
+	rules := []any{data.Get("rule")}
+	if set, ok := data.Get("$set").(*entity.Entity); ok {
+		rules = append(rules, set.Get("rule"))
+	}
+
+	for _, rule := range rules {
+		if rule == nil {
+			continue
+		}
+
+		value, ok := rule.(string)
+		if !ok {
+			return errors.BadRequest("rule must be a string")
+		}
+
+		if err := (&fs.Role{Rule: value}).Compile(); err != nil {
+			return errors.BadRequest("invalid rule: %s", err.Error())
+		}
+	}
+
+	return nil
+}
+
 func updateRolePermissions(
 	ctx context.Context,
 	existingRole *fs.Role,

@@ -33,5 +33,10 @@ func (rs *RoleService) Delete(c fs.Context, _ any) (any, error) {
 		db.EQ("id", id),
 	}
 
-	return db.Delete[*fs.Role](c, rs.DB(), conditions)
+	affected, err := db.Delete[*fs.Role](c, rs.DB(), conditions)
+	if err != nil {
+		return nil, err
+	}
+
+	return affected, rs.UpdateCache(c)
 }

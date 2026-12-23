@@ -11,7 +11,7 @@ import (
 	"github.com/fastschema/fastschema/pkg/utils"
 )
 
-func (rs *RoleService) Create(c fs.Context, _ any) (*fs.Role, error) {
+func (rs *RoleService) Create(c fs.Context, _ any) (_ *fs.Role, err error) {
 	payload, err := c.Payload()
 	if err != nil {
 		return nil, errors.BadRequest(err.Error())
@@ -20,6 +20,11 @@ func (rs *RoleService) Create(c fs.Context, _ any) (*fs.Role, error) {
 		return nil, errors.BadRequest("The request has no body")
 	}
 	if err := checkSetsRoot(c, payload); err != nil {
+		return nil, err
+	}
+
+	// The app does not start with an invalid rule in the database.
+	if err := checkRule(payload); err != nil {
 		return nil, err
 	}
 
@@ -40,7 +45,7 @@ func (rs *RoleService) Create(c fs.Context, _ any) (*fs.Role, error) {
 	// (including the unique-name violation below) rolls back the open tx.
 	defer func() {
 		if err != nil {
-			err = fmt.Errorf("role update error: %w, rollback error: %w", err, tx.Rollback())
+			err = fmt.Errorf("role create error: %w, rollback error: %w", err, tx.Rollback())
 			return
 		}
 
@@ -81,11 +86,6 @@ func (rs *RoleService) Create(c fs.Context, _ any) (*fs.Role, error) {
 		tx,
 	); err != nil {
 		return nil, err
-	}
-
-	checkRole := &fs.Role{Rule: updateRoleData.GetString("rule", "")}
-	if err := checkRole.Compile(); err != nil {
-		return nil, errors.InternalServerError(err.Error())
 	}
 
 	if _, err := db.Update[*fs.Role](c, tx, updateRoleData, []*db.Predicate{db.EQ("id", createdRole.ID)}); err != nil {
