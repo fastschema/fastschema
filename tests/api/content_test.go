@@ -1,15 +1,23 @@
 package api_test
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http/httptest"
+	"net/url"
 	"testing"
+	"time"
 
 	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/utils"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"net/url"
 )
 
 func TestContentList(t *testing.T) {
@@ -541,4 +549,116 @@ func TestContentRoleAssignment(t *testing.T) {
 		app.AssertStatus(resp, 200)
 		assert.ElementsMatch(t, []string{fs.RoleUser.Name, fs.RoleAdmin.Name}, rolesOf("user"))
 	})
+}
+
+// A user who may edit all content must not be able to become root, or to take
+// over an account that is.
+func TestContentPrivilegeEscalation(t *testing.T) {
+	app := CreateTestApp(t)
+	permissions := []*fs.Permission{{Resource: "api.content.*", Value: "allow"}, {Resource: "api.role.*", Value: "allow"}}
+	app.authService.Roles = func() []*fs.Role {
+		return []*fs.Role{
+			{ID: app.adminRoleID, Name: fs.RoleAdmin.Name, Root: true},
+			{ID: app.userRoleID, Name: fs.RoleUser.Name, Permissions: permissions},
+		}
+	}
+
+	ctx := t.Context()
+	otherRoot := utils.Must(utils.Must(app.db.Model("role")).Create(ctx, entity.New().Set("name", "other root").Set("root", true)))
+	permission := utils.Must(db.Builder[*fs.Permission](app.db).First(ctx))
+	expires := time.Now().Add(time.Hour)
+	sessionID := utils.Must(uuid.NewV7())
+	utils.Must(db.Builder[*fs.Session](app.db).Create(ctx, entity.New(sessionID).
+		Set("user_id", app.adminUser.ID).Set("status", "pending_otp").Set("otp_hash", "hash").Set("expires_at", expires)))
+
+	type object = map[string]any
+	ownRole, adminRole := fmt.Sprintf("role/%v", app.userRoleID), fmt.Sprintf("role/%v", app.adminRoleID)
+	admin := fmt.Sprintf("content/user/%v", app.adminUser.ID)
+	self := []any{object{"id": app.normalUser.ID}}
+	filter := func(value string) string { return "?filter=" + url.QueryEscape(value) }
+
+	forbidden := []struct {
+		name, method, path string
+		body               object
+	}{
+		{"role root", "PUT", "content/" + ownRole, object{"root": true}},
+		{"role root in $set", "PUT", "content/" + ownRole, object{"$set": object{"root": true}}},
+		{"role rule", "PUT", "content/" + ownRole, object{"rule": "true"}},
+		{"role bulk", "PUT", "content/role/update" + filter(`{"name":"User"}`), object{"root": true}},
+		{"role create", "POST", "content/role", object{"name": "new", "root": true}},
+		{"role delete", "DELETE", "content/" + ownRole, nil},
+		{"role bulk delete", "DELETE", "content/role/delete" + filter(`{"name":"User"}`), nil},
+		{"permission create", "POST", "content/permission", object{"resource": "api.*", "value": "allow", "role_id": app.userRoleID}},
+		{"permission update", "PUT", fmt.Sprintf("content/permission/%v", permission.ID), object{"resource": "api.*"}},
+		{"permission bulk", "PUT", "content/permission/update", object{"resource": "api.*"}},
+		{"permission delete", "DELETE", fmt.Sprintf("content/permission/%v", permission.ID), nil},
+		{"session list", "GET", "content/session", nil},
+		{"session detail", "GET", fmt.Sprintf("content/session/%v", sessionID), nil},
+		{"session create", "POST", "content/session", object{"id": uuid.New(), "user_id": app.adminUser.ID, "expires_at": expires}},
+		{"session update", "PUT", fmt.Sprintf("content/session/%v", sessionID), object{"status": "verified"}},
+		{"session delete", "DELETE", fmt.Sprintf("content/session/%v", sessionID), nil},
+		{"root user password", "PUT", admin, object{"password": "changed"}},
+		{"root user email in $set", "PUT", admin, object{"$set": object{"email": "changed@test.local"}}},
+		{"root user in bulk", "PUT", "content/user/update" + filter(`{"provider":"local"}`), object{"password": "changed"}},
+		{"root user in bulk without filter", "PUT", "content/user/update", object{"password": "changed"}},
+
+		{"role service root", "PUT", ownRole, object{"root": true}},
+		{"role service root in $set", "PUT", ownRole, object{"$set": object{"root": true}}},
+		{"role service create root", "POST", "role", object{"name": "new", "root": true}},
+		{"role service create root in $set", "POST", "role", object{"name": "new", "$set": object{"root": true}}},
+		{"role service join root role", "PUT", adminRole, object{"$add": object{"users": self}}},
+		{"role service delete root role", "DELETE", fmt.Sprintf("role/%v", otherRoot), nil},
+	}
+	state := func() string {
+		c := context.WithValue(ctx, "keeppassword", "true") //nolint:staticcheck
+		parts := []any{
+			utils.Must(db.Builder[*fs.Role](app.db).Select("id", "name", "root", "rule", "users").Order("id").Get(c)),
+			utils.Must(db.Builder[*fs.Permission](app.db).Select("id", "resource", "value").Order("id").Get(c)),
+			utils.Must(db.Builder[*fs.Session](app.db).Select("id", "status").Order("id").Get(c)),
+			utils.Must(db.Builder[*fs.User](app.db).Select("id", "email", "password").Order("id").Get(c)),
+		}
+		return string(utils.Must(json.Marshal(parts)))
+	}
+	before := state()
+	for _, tt := range forbidden {
+		t.Run(tt.name, func(t *testing.T) {
+			var body io.Reader
+			if tt.body != nil {
+				body = bytes.NewReader(utils.Must(json.Marshal(tt.body)))
+			}
+			req := httptest.NewRequest(tt.method, "/api/"+tt.path, body)
+			req.Header.Set("Authorization", "Bearer "+app.normalToken)
+			resp, _ := app.doRequest(req)
+			assert.Equal(t, 403, resp.Code)
+			after := state()
+			assert.True(t, before == after, "the data has changed")
+			before = after
+		})
+	}
+
+	allowed := []struct {
+		name, method, path, token string
+		body                      object
+	}{
+		{"own account", "PUT", fmt.Sprintf("content/user/%v", app.normalUser.ID), app.normalToken, object{"password": "changed"}},
+		{"users that are not root", "PUT", "content/user/update" + filter(`{"username":"user"}`), app.normalToken, object{"bio": "changed"}},
+		{"read roles", "GET", "content/role", app.normalToken, nil},
+		{"role service", "PUT", ownRole, app.normalToken, object{"description": "changed", "root": false}},
+		{"root edits roles", "PUT", "content/" + ownRole, app.adminToken, object{"root": true}},
+		{"root edits root users", "PUT", admin, app.adminToken, object{"password": "changed"}},
+		{"root reads sessions", "GET", "content/session", app.adminToken, nil},
+		{"root edits root roles", "PUT", adminRole, app.adminToken, object{"description": "changed"}},
+	}
+	for _, tt := range allowed {
+		t.Run(tt.name, func(t *testing.T) {
+			var body io.Reader
+			if tt.body != nil {
+				body = bytes.NewReader(utils.Must(json.Marshal(tt.body)))
+			}
+			req := httptest.NewRequest(tt.method, "/api/"+tt.path, body)
+			req.Header.Set("Authorization", "Bearer "+tt.token)
+			resp, _ := app.doRequest(req)
+			assert.Equal(t, 200, resp.Code)
+		})
+	}
 }

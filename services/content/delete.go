@@ -38,6 +38,9 @@ func (cs *ContentService) Delete(c fs.Context, _ any) (any, error) {
 	if err != nil {
 		return nil, errors.BadRequest(err.Error())
 	}
+	if err := cs.checkWrite(c, model.Schema(), nil); err != nil {
+		return nil, err
+	}
 
 	idValue, err := parseIDArg(model.Schema(), c.Arg("id"))
 	if err != nil {
@@ -77,6 +80,9 @@ func (cs *ContentService) BulkDelete(c fs.Context, _ any) (int, error) {
 	model, err := cs.DB().Model(schemaName)
 	if err != nil {
 		return 0, errors.BadRequest(err.Error())
+	}
+	if err := cs.checkWrite(c, model.Schema(), nil); err != nil {
+		return 0, err
 	}
 
 	predicates, err := db.CreatePredicatesFromFilterObject(

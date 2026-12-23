@@ -16,6 +16,9 @@ func (cs *ContentService) Detail(c fs.Context, _ any) (*entity.Entity, error) {
 	if err != nil {
 		return nil, errors.BadRequest(err.Error())
 	}
+	if err := cs.checkRead(c, model.Schema()); err != nil {
+		return nil, err
+	}
 
 	idValue, err := parseIDArg(model.Schema(), c.Arg("id"))
 	if err != nil {

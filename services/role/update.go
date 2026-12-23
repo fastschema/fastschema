@@ -21,6 +21,18 @@ func (rs *RoleService) Update(c fs.Context, _ any) (_ *fs.Role, err error) {
 	if err != nil {
 		return nil, errors.BadRequest(err.Error())
 	}
+	if err := checkSetsRoot(c, updateRoleData); err != nil {
+		return nil, err
+	}
+
+	role, err := db.Builder[*fs.Role](rs.DB()).Where(db.EQ("id", id)).First(c)
+	if err != nil {
+		e := utils.If(db.IsNotFound(err), errors.NotFound, errors.InternalServerError)
+		return nil, e(err.Error())
+	}
+	if err := checkRootRole(c, role); err != nil {
+		return nil, err
+	}
 
 	return rs.UpdateRole(c, id, updateRoleData)
 }

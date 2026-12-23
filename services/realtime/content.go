@@ -276,6 +276,11 @@ func (rs *RealtimeService) createContentSerializer(c fs.Context) (*WSContentSeri
 		return nil, fmt.Errorf("realtime.content: schema not found: %v", schemaName)
 	}
 
+	// The content API has the same rule.
+	if schema.Name == "session" && !c.User().IsRoot() {
+		return nil, fmt.Errorf("realtime.content: only root users can access sessions")
+	}
+
 	if filter != "" {
 		predicates, err = db.CreatePredicatesFromFilterObject(rs.DB().SchemaBuilder(), schema, filter)
 		if err != nil {

@@ -35,6 +35,9 @@ func (cs *ContentService) List(c fs.Context, _ any) (*Pagination, error) {
 	if err != nil {
 		return nil, errors.BadRequest(err.Error())
 	}
+	if err := cs.checkRead(c, model.Schema()); err != nil {
+		return nil, err
+	}
 
 	predicates, err := db.CreatePredicatesFromFilterObject(
 		cs.DB().SchemaBuilder(),

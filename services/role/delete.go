@@ -25,6 +25,10 @@ func (rs *RoleService) Delete(c fs.Context, _ any) (any, error) {
 		return nil, errors.BadRequest("Can't delete default roles")
 	}
 
+	if err := checkRootRole(c, role); err != nil {
+		return nil, err
+	}
+
 	conditions := []*db.Predicate{
 		db.EQ("id", id),
 	}

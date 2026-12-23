@@ -16,6 +16,9 @@ func (rs *RoleService) Create(c fs.Context, _ any) (*fs.Role, error) {
 	if err != nil {
 		return nil, errors.BadRequest(err.Error())
 	}
+	if err := checkSetsRoot(c, payload); err != nil {
+		return nil, err
+	}
 
 	rolePermissions := []*entity.Entity{}
 	var ok bool

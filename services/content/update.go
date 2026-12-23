@@ -38,7 +38,7 @@ func (cs *ContentService) Update(c fs.Context, _ any) (*entity.Entity, error) {
 		return nil, errors.BadRequest(err.Error())
 	}
 
-	if err := cs.checkRoleAssignment(c, model.Schema(), entity); err != nil {
+	if err := cs.checkUpdate(c, model, entity, db.EQ(pkName, idValue)); err != nil {
 		return nil, err
 	}
 
@@ -80,7 +80,7 @@ func (cs *ContentService) BulkUpdate(c fs.Context, _ any) (int, error) {
 		return 0, nil
 	}
 
-	if err := cs.checkRoleAssignment(c, model.Schema(), entity); err != nil {
+	if err := cs.checkUpdate(c, model, entity, predicates...); err != nil {
 		return 0, err
 	}
 

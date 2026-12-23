@@ -115,6 +115,14 @@ func TestRealtimeContent(t *testing.T) {
 	_, _, err3 = conn3.ReadMessage()
 	assert.Contains(t, err3.Error(), "realtime.content: schema not found")
 
+	// Sessions are only for root users
+	sessionConn, sessionResp, sessionErr := dial("ws://localhost:55555/api/realtime/content?schema=session", nil)
+	assert.NoError(t, sessionResp.Body.Close())
+	assert.NoError(t, sessionErr)
+	assert.NoError(t, sessionConn.SetReadDeadline(time.Now().Add(2*time.Second)))
+	_, _, sessionErr = sessionConn.ReadMessage()
+	assert.ErrorContains(t, sessionErr, "only root users can access sessions")
+
 	// Connect with invalid filter
 	conn4, resp4, err4 := dial("ws://localhost:55555/api/realtime/content?schema=blog&filter=invalid", nil)
 	resp4.Body.Close()
