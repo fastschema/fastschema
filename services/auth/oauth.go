@@ -107,6 +107,11 @@ func (as *AuthService) VerifyIDToken(c fs.Context, payload fs.IDToken) (u *fs.JW
 }
 
 func (as *AuthService) createLoginResponse(c fs.Context, providerUser *fs.User) (*fs.JWTTokens, error) {
+	// All users without an ID would share one account.
+	if providerUser.ProviderID == "" {
+		return nil, errors.Unauthorized("invalid user")
+	}
+
 	loginUser, err := db.Builder[*fs.User](as.DB()).
 		Where(db.And(
 			db.EQ("provider", providerUser.Provider),
@@ -122,6 +127,8 @@ func (as *AuthService) createLoginResponse(c fs.Context, providerUser *fs.User) 
 		if loginUser, err = as.createUser(c, providerUser); err != nil {
 			return nil, err
 		}
+	} else if !loginUser.Active {
+		return nil, errors.Unauthorized(auth.MSG_USER_IS_INACTIVE)
 	}
 
 	return as.GenerateJWTTokens(c, loginUser)
@@ -141,23 +148,31 @@ func (as *AuthService) createUser(c fs.Context, providerUser *fs.User) (*fs.User
 	if err := as.fireOnPreUserRegister(c, in); err != nil {
 		return nil, err
 	}
-	providerUser.Email = in.Email
-	providerUser.Username = in.Username
+	providerUser.Email = strings.TrimSpace(in.Email)
+	providerUser.Username = strings.TrimSpace(in.Username)
 
-	// Check for existing user with same email but different provider
-	duplicateEmailUser, err := db.Builder[*fs.User](as.DB()).
-		Where(db.And(
-			db.EQ("email", providerUser.Email),
-			db.NEQ("provider", providerUser.Provider),
-		)).
-		Select("id", "email", "provider").
-		First(c)
-	if err != nil && !db.IsNotFound(err) {
-		return nil, err
+	// An account is never linked by its email, whatever the provider says about it.
+	if providerUser.Email != "" {
+		count, err := db.Builder[*fs.User](as.DB()).
+			Where(db.In("email", []any{providerUser.Email, strings.ToLower(providerUser.Email)})).
+			Count(c)
+		if err != nil {
+			return nil, err
+		}
+		if count > 0 {
+			return nil, errors.Unauthorized(auth.MSG_EXISTING_USER_WITH_EMAIL)
+		}
 	}
 
-	if duplicateEmailUser != nil {
-		return nil, errors.Unauthorized(auth.MSG_EXISTING_USER_WITH_EMAIL)
+	// Someone else can have the same username here.
+	if providerUser.Username != "" {
+		count, err := db.Builder[*fs.User](as.DB()).Where(db.EQ("username", providerUser.Username)).Count(c)
+		if err != nil {
+			return nil, err
+		}
+		if count > 0 {
+			providerUser.Username = providerUser.Provider + "_" + providerUser.ProviderID
+		}
 	}
 
 	// Resolve the role by name from cache; role name is the stable identifier across deployments.
@@ -183,10 +198,17 @@ func (as *AuthService) createUser(c fs.Context, providerUser *fs.User) (*fs.User
 		"provider":          providerUser.Provider,
 		"provider_id":       providerUser.ProviderID,
 		"provider_username": providerUser.ProviderUsername,
-		"username":          strings.TrimSpace(providerUser.Username),
-		"email":             strings.TrimSpace(providerUser.Email),
 		"active":            true,
 		"roles":             []*entity.Entity{entity.New(role.ID)},
+	}
+
+	// The columns are unique, so only one user could have an empty value.
+	if providerUser.Username != "" {
+		userEntity["username"] = providerUser.Username
+	}
+
+	if providerUser.Email != "" {
+		userEntity["email"] = providerUser.Email
 	}
 
 	if providerUser.FirstName != "" {
