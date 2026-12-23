@@ -1,8 +1,6 @@
 package restfulresolver
 
 import (
-	"maps"
-
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
 	"github.com/fastschema/fastschema/pkg/errors"
@@ -54,22 +52,9 @@ func TransformMiddlewares(inputs []fs.Middleware) []Handler {
 }
 
 func CreateContext(r *fs.Resource, c *fiber.Ctx, logger logger.Logger, wsClients ...fs.WSClient) *Context {
-	args := make(map[string]string)
-	allParams := c.AllParams()
-	queries := c.Queries()
-
-	maps.Copy(args, allParams)
-
-	for k, v := range queries {
-		if _, exists := args[k]; !exists {
-			args[k] = v
-		}
-	}
-
 	ctx := &Context{
 		ctx:         c,
 		fasthttpCtx: c.Context(),
-		args:        args,
 		resource:    r,
 		logger:      logger,
 	}

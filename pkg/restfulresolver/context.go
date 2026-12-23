@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fastschema/fastschema/entity"
@@ -24,6 +25,7 @@ type Context struct {
 	canceled    <-chan struct{}      `json:"-"`
 
 	args     map[string]string
+	argsOnce sync.Once
 	resource *fs.Resource
 	result   *fs.Result
 	entity   *entity.Entity
@@ -39,16 +41,29 @@ func (c *Context) Result(results ...*fs.Result) *fs.Result {
 }
 
 func (c *Context) SetArg(name, value string) string {
-	c.args[name] = value
+	c.Args()[name] = value
 	return value
 }
 
+// Args returns the parameters of the path and of the query. They are only read if
+// they are needed, because every middleware has its own context.
 func (c *Context) Args() map[string]string {
+	c.argsOnce.Do(func() {
+		if c.args != nil {
+			return
+		}
+
+		params, queries := c.ctx.AllParams(), c.ctx.Queries()
+		c.args = make(map[string]string, len(params)+len(queries))
+		maps.Copy(c.args, queries)
+		maps.Copy(c.args, params)
+	})
+
 	return c.args
 }
 
 func (c *Context) Arg(name string, defaults ...string) string {
-	v, ok := c.args[name]
+	v, ok := c.Args()[name]
 	if !ok && len(defaults) > 0 {
 		return defaults[0]
 	}
