@@ -9,6 +9,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/schema"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -20,6 +21,7 @@ func TestAuditRetentionPurge(t *testing.T) {
 	config := &fs.Config{HideResourcesInfo: true, Dir: t.TempDir()}
 	app, err := fastschema.New(config)
 	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, app.Shutdown()) })
 
 	ctx := context.Background()
 	client := app.DB()
@@ -71,6 +73,7 @@ func TestAuditDisabledNoCapture(t *testing.T) {
 	}
 	app, err := fastschema.New(config)
 	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, app.Shutdown()) })
 
 	ctx := context.Background()
 	client := app.DB()
@@ -82,4 +85,57 @@ func TestAuditDisabledNoCapture(t *testing.T) {
 	rows, err := db.Builder[*fs.Activity](client).Get(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, rows, "audit disabled -> no activity rows captured")
+}
+
+func TestAuditRetentionPurgeWithSoftDeletes(t *testing.T) {
+	clearEnvs(t)
+	app, err := fastschema.New(&fs.Config{
+		HideResourcesInfo: true,
+		Dir:               t.TempDir(),
+		DBConfig:          &db.Config{Driver: "sqlite", UseSoftDeletes: true},
+	})
+	require.NoError(t, err)
+	defer func() { require.NoError(t, app.Shutdown()) }()
+
+	ctx := context.Background()
+	for i := range 3 {
+		_, err = db.Create[*fs.Activity](ctx, app.DB(), entity.New().
+			Set("action", "create").Set("record_id", "row").
+			Set("created_at", time.Now().UTC().AddDate(0, 0, -200*i)))
+		require.NoError(t, err)
+	}
+	app.Services().Activity().PurgeExpired(ctx, 90)
+
+	rows, err := app.DB().Query(ctx, "SELECT id FROM _activities WHERE record_id = 'row'")
+	require.NoError(t, err)
+	assert.Len(t, rows, 1)
+}
+
+func TestAuditRetentionPurgeInBatches(t *testing.T) {
+	clearEnvs(t)
+	largest := 0
+	app, err := fastschema.New(&fs.Config{
+		HideResourcesInfo: true,
+		Dir:               t.TempDir(),
+		Hooks: &fs.Hooks{DBHooks: &db.Hooks{PostDBDelete: []db.PostDBDelete{func(
+			_ context.Context, _ *schema.Schema, _ *[]*db.Predicate, rows []*entity.Entity, _ int,
+		) error {
+			largest = max(largest, len(rows))
+			return nil
+		}}}},
+	})
+	require.NoError(t, err)
+	defer func() { require.NoError(t, app.Shutdown()) }()
+
+	ctx := context.Background()
+	_, err = app.DB().Exec(ctx, `INSERT INTO _activities (id, record_id, created_at)
+		WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2500)
+		SELECT printf('%08x-0000-7000-8000-000000000000', i), 'old', ? FROM n`, time.Now().UTC().AddDate(0, 0, -200))
+	require.NoError(t, err)
+	app.Services().Activity().PurgeExpired(ctx, 90)
+
+	count, err := db.Builder[*fs.Activity](app.DB()).Where(db.EQ("record_id", "old")).Count(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, count)
+	assert.Equal(t, 1000, largest)
 }

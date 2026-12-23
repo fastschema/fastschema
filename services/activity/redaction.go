@@ -1,6 +1,11 @@
 package activityservice
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/fastschema/fastschema/entity"
+	"github.com/fastschema/fastschema/pkg/utils"
+)
 
 // redactedPlaceholder replaces the value of any field deemed sensitive.
 const redactedPlaceholder = "[REDACTED]"
@@ -29,14 +34,21 @@ func newRedactor(fields []string) *redactor {
 		fields = defaultRedactFields
 	}
 
-	return &redactor{fields: fields}
+	lower := make([]string, 0, len(fields))
+	for _, field := range fields {
+		if field = strings.ToLower(strings.TrimSpace(field)); field != "" {
+			lower = append(lower, field)
+		}
+	}
+
+	return &redactor{fields: lower}
 }
 
 // shouldRedact reports whether a field name matches the sensitive list.
 func (r *redactor) shouldRedact(key string) bool {
 	k := strings.ToLower(key)
 	for _, f := range r.fields {
-		if f != "" && strings.Contains(k, f) {
+		if strings.Contains(k, f) {
 			return true
 		}
 	}
@@ -45,9 +57,28 @@ func (r *redactor) shouldRedact(key string) bool {
 }
 
 // redactValue returns the placeholder for sensitive keys, the value otherwise.
+// Values can contain other values, such as related records and "$set" blocks.
 func (r *redactor) redactValue(key string, value any) any {
 	if r.shouldRedact(key) {
 		return redactedPlaceholder
+	}
+
+	switch v := value.(type) {
+	case *entity.Entity:
+		if v == nil {
+			return nil
+		}
+		return r.snapshot(v)
+	case []*entity.Entity:
+		return utils.Map(v, func(e *entity.Entity) any { return r.redactValue(key, e) })
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, item := range v {
+			out[k] = r.redactValue(k, item)
+		}
+		return out
+	case []any:
+		return utils.Map(v, func(item any) any { return r.redactValue(key, item) })
 	}
 
 	return value
