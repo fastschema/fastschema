@@ -333,6 +333,42 @@ func testSoftDeletes(t *testing.T, d *database) {
 	assert.Equal(t, []any{"tag1"}, names(d.get(d.model("tag").Query().OnlyTrashed()), "name"))
 	assert.Equal(t, []any{"tag1"}, names(d.get(d.model("tag").Query().WithTrashed().OnlyTrashed()), "name"))
 	assert.Len(t, d.get(d.model("tag").Query().WithTrashed()), 2)
+
+	// Filters do not find records by a deleted one that the result does not have.
+	titles := func(predicates ...*db.Predicate) []any {
+		return names(d.get(d.model("post").Query(predicates...).Order("title")), "title")
+	}
+	all := titles()
+	require.Len(t, all, 2)
+	assert.Empty(t, titles(db.EQ("tags.name", "tag1")))
+	assert.Empty(t, titles(db.EQ("tags.groups.name", "group")), "only the deleted tag has a group")
+	assert.Equal(t, all[:1], titles(db.EQ("tags.name", "tag2")))
+	assert.Equal(t, all, titles(db.NEQ("tags.name", "tag1")))
+	assert.Equal(t, all, titles(db.Null("tags.deleted_at", false)))
+
+	// Changes do not touch them, also not the time of the deletion.
+	deletedAt := func() any { return d.get(d.model("tag").Query().OnlyTrashed())[0].Get("deleted_at") }
+	_, err = d.Exec(ctx, "UPDATE tags SET deleted_at = '2024-01-01 00:00:00' WHERE deleted_at IS NOT NULL")
+	require.NoError(t, err)
+	before := deletedAt()
+	affected, err := d.model("tag").Mutation().Where(db.EQ("id", d.tag1)).Delete(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, affected)
+	affected, err = d.model("tag").Mutation().Where(db.EQ("id", d.tag1)).Update(ctx, entity.New().Set("name", "changed"))
+	require.NoError(t, err)
+	assert.Zero(t, affected)
+	affected, err = d.model("tag").Mutation().Update(ctx, entity.New().Set("name", "tag2"))
+	require.NoError(t, err)
+	assert.Equal(t, 1, affected)
+	assert.Equal(t, before, deletedAt())
+	assert.Equal(t, []any{"tag1"}, names(d.get(d.model("tag").Query().OnlyTrashed()), "name"))
+
+	// They can be changed on purpose, and restored.
+	affected, err = d.model("tag").Mutation().Where(db.Null("deleted_at", false)).Update(ctx, entity.New().Set("name", "trash"))
+	require.NoError(t, err)
+	assert.Equal(t, 1, affected)
+	d.update("tag", d.tag1, `{"deleted_at": null}`)
+	assert.Equal(t, all, titles(db.EQ("tags.name", "trash")))
 }
 
 func testTimes(t *testing.T, d *database) {

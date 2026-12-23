@@ -44,7 +44,7 @@ func (m *Mutation) Delete(ctx context.Context) (affected int, err error) {
 	if m.client != nil && m.client.Config().UseSoftDeletes {
 		if affected, err = m.model.
 			Mutation().
-			Where(*m.predicates...).
+			Where(m.withoutTrashed()...).
 			Update(ctx, entity.New().Set("deleted_at", time.Now())); err != nil {
 			return 0, fmt.Errorf("soft delete error: %w", err)
 		}

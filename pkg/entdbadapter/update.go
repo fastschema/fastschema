@@ -67,8 +67,12 @@ func (m *Mutation) Update(ctx context.Context, e *entity.Entity) (affected int, 
 		},
 	}
 
-	if len(*m.predicates) > 0 {
-		sqlPredicatesFn, err := createEntPredicates(entAdapter, m.model, *m.predicates)
+	predicates := *m.predicates
+	if !setsDeletedAt(e) {
+		predicates = m.withoutTrashed()
+	}
+	if len(predicates) > 0 {
+		sqlPredicatesFn, err := createEntPredicates(entAdapter, m.model, predicates)
 		if err != nil {
 			return 0, err
 		}

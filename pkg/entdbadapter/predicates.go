@@ -9,6 +9,7 @@ import (
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 )
@@ -257,6 +258,15 @@ func createRelationsPredicate(
 
 		pred = func(s2 *sql.Selector) {
 			s2.Where(sql.And(predFn(s2)...))
+		}
+	}
+
+	// Loading the relation does not return deleted records either.
+	if entTargetModel.usesSoftDeletes() && (hasNestedRelations || !usesDeletedAt([]*db.Predicate{lastFieldPredicate})) {
+		condition := pred
+		pred = func(s2 *sql.Selector) {
+			condition(s2)
+			s2.Where(sql.IsNull(s2.C(entity.FieldDeletedAt)))
 		}
 	}
 
