@@ -64,6 +64,7 @@ type App struct {
 	setupToken          string
 	startupMessages     []string
 	statics             []*fs.StaticFs
+	openAPIMu           sync.Mutex // held while openAPISpec is used
 	openAPISpec         []byte
 	authProviders       map[string]fs.AuthProvider
 	jwtCustomClaimsFunc fs.JwtCustomClaimsFunc
@@ -436,6 +437,9 @@ func (a *App) applyPermissionOverrides(roles []*fs.Role) {
 
 // CreateOpenAPISpec generates the openapi spec for the app.
 func (a *App) CreateOpenAPISpec(overrides ...bool) ([]byte, error) {
+	a.openAPIMu.Lock()
+	defer a.openAPIMu.Unlock()
+
 	overrides = append(overrides, false)
 
 	if a.openAPISpec == nil || overrides[0] {

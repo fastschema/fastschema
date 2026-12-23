@@ -2,6 +2,7 @@ package fastschema
 
 import (
 	"context"
+	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"strings"
+	"sync"
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
@@ -310,12 +312,16 @@ func (a *App) createSetupPage() error {
 			Email    string `json:"email"`
 			Password string `json:"password"`
 		}
+		var setupMu sync.Mutex // The app must be set up only once.
 		a.api.Add(fs.NewResource("setup", func(c fs.Context, setupData *setupData) (bool, error) {
+			setupMu.Lock()
+			defer setupMu.Unlock()
+
 			if setupToken == "" {
 				return false, errors.BadRequest("Setup token is not available")
 			}
 
-			if setupData == nil || setupData.Token != setupToken {
+			if setupData == nil || subtle.ConstantTimeCompare([]byte(setupData.Token), []byte(setupToken)) != 1 {
 				return false, errors.Forbidden("Invalid setup data or token")
 			}
 

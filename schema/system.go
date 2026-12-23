@@ -67,7 +67,12 @@ type CustomizableSchema interface {
 func CreateSchema(t any) (*Schema, error) {
 	schema, ok := t.(*Schema)
 	if ok {
-		return schema, nil
+		// Every builder changes its schemas, so they must not be shared.
+		clone := schema.Clone()
+		clone.SystemSchema = schema.SystemSchema
+		clone.dbColumns = nil
+
+		return clone, nil
 	}
 
 	tType := utils.GetDereferencedType(t)
