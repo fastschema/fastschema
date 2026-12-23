@@ -98,7 +98,7 @@ func (d *Adapter) Exec(
 		return nil, err
 	}
 
-	result, err := driverExec(d.driver, ctx, query, args)
+	result, err := driverExec(d.driver, ctx, option.Query, option.Args)
 	if err != nil {
 		return nil, err
 	}

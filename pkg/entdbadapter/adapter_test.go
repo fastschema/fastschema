@@ -106,6 +106,34 @@ func TestExec(t *testing.T) {
 	assert.Nil(t, entities)
 }
 
+func TestExecUsesTheChangesOfHooks(t *testing.T) {
+	ctx := context.Background()
+	client, err := NewTestClient(t.TempDir(), createSchemaBuilder(), func() *db.Hooks {
+		return &db.Hooks{PreDBExec: []db.PreDBExec{
+			func(_ context.Context, option *db.QueryOption) error {
+				if option.Query == "original" {
+					option.Query, option.Args = "INSERT INTO changed (value) VALUES (?)", []any{"by a hook"}
+				}
+				return nil
+			},
+		}}
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+	_, err = client.Exec(ctx, "CREATE TABLE changed (value text)")
+	require.NoError(t, err)
+
+	_, err = client.Exec(ctx, "original", 1, 2)
+	require.NoError(t, err)
+	require.NoError(t, db.WithTx(client, ctx, func(tx db.Client) error {
+		_, err := tx.Exec(ctx, "original")
+		return err
+	}))
+	rows, err := client.Query(ctx, "SELECT value FROM changed WHERE value = 'by a hook'")
+	require.NoError(t, err)
+	assert.Len(t, rows, 2)
+}
+
 func TestAdapterRelationOnDeleteOptions(t *testing.T) {
 	sb := createOnDeleteSchemaBuilder(t)
 	migrationDir := utils.Must(os.MkdirTemp("", "migrations"))

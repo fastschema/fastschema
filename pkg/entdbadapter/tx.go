@@ -144,7 +144,7 @@ func (tx *Tx) Exec(ctx context.Context, query string, args ...any) (sql.Result, 
 		return nil, err
 	}
 
-	result, err := driverExec(tx.driver, ctx, query, args)
+	result, err := driverExec(tx.driver, ctx, option.Query, option.Args)
 	if err != nil {
 		return nil, err
 	}
