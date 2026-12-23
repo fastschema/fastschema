@@ -252,18 +252,24 @@ func (op *OTPProvider) VerifyOTP(c fs.Context, req *OTPVerify) (*fs.User, error)
 	}
 
 	// Verify OTP
-	if !VerifyOTP(otp, session.OTPHash) {
-		// Increment attempt counter
-		_, _ = db.Builder[*fs.Session](op.db()).
-			Where(db.EQ("id", session.ID)).
-			Update(c, entity.New().Set("otp_attempts", session.OTPAttempts+1))
+	taken, err := takeOTPAttempt(c, op.db(), session)
+	if err != nil {
+		c.Logger().Errorf("Error counting OTP attempt: %v", err)
+		return nil, errors.InternalServerError("Error verifying OTP")
+	}
+	if !taken || !VerifyOTP(otp, session.OTPHash) {
 		return nil, ERR_OTP_INVALID
 	}
 
 	// OTP is valid - delete the OTP session
-	_, _ = db.Builder[*fs.Session](op.db()).
-		Where(db.EQ("id", session.ID)).
-		Delete(c)
+	used, err := useOTPSession(c, op.db(), session, true)
+	if err != nil {
+		c.Logger().Errorf("Error deleting OTP session: %v", err)
+		return nil, errors.InternalServerError("Error verifying OTP")
+	}
+	if !used {
+		return nil, ERR_OTP_INVALID
+	}
 
 	// Get the user
 	user, err := db.Builder[*fs.User](op.db()).

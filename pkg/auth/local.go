@@ -690,23 +690,23 @@ func (la *LocalProvider) verifyOTPSession(
 	}
 
 	// 5. Verify OTP
-	if !VerifyOTP(otp, session.OTPHash) {
-		// Increment attempts
-		_, _ = db.Builder[*fs.Session](la.db()).
-			Where(db.EQ("id", session.ID)).
-			Update(c, entity.New().Set("otp_attempts", session.OTPAttempts+1))
+	taken, err := takeOTPAttempt(c, la.db(), session)
+	if err != nil {
+		c.Logger().Errorf("Error counting OTP attempt: %v", err)
+		return emptyUUID, errors.InternalServerError("Error verifying OTP")
+	}
+	if !taken || !VerifyOTP(otp, session.OTPHash) {
 		return emptyUUID, ERR_OTP_INVALID
 	}
 
 	// 6. Success - update or delete session
-	if deleteOnSuccess {
-		_, _ = db.Builder[*fs.Session](la.db()).
-			Where(db.EQ("id", session.ID)).
-			Delete(c)
-	} else {
-		_, _ = db.Builder[*fs.Session](la.db()).
-			Where(db.EQ("id", session.ID)).
-			Update(c, entity.New().Set("status", string(fs.SessionStatusVerified)))
+	used, err := useOTPSession(c, la.db(), session, deleteOnSuccess)
+	if err != nil {
+		c.Logger().Errorf("Error updating OTP session: %v", err)
+		return emptyUUID, errors.InternalServerError("Error verifying OTP")
+	}
+	if !used {
+		return emptyUUID, ERR_OTP_INVALID
 	}
 
 	return session.UserID, nil
