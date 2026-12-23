@@ -228,33 +228,28 @@ func TestConfig(t *testing.T) {
 	// Assert updated app port
 	assert.Equal(t, "9000", app.Config().Port)
 
-	type testHooksLength struct {
-		name   string
-		expect int
-		actual int
+	// The plugin adds one hook of each kind to the default ones.
+	counts := func(hooks *fs.Hooks) map[string]int {
+		return map[string]int{
+			"PreResolve":   len(hooks.PreResolve),
+			"PostResolve":  len(hooks.PostResolve),
+			"PreDBQuery":   len(hooks.DBHooks.PreDBQuery),
+			"PostDBQuery":  len(hooks.DBHooks.PostDBQuery),
+			"PreDBExec":    len(hooks.DBHooks.PreDBExec),
+			"PostDBExec":   len(hooks.DBHooks.PostDBExec),
+			"PreDBCreate":  len(hooks.DBHooks.PreDBCreate),
+			"PostDBCreate": len(hooks.DBHooks.PostDBCreate),
+			"PreDBUpdate":  len(hooks.DBHooks.PreDBUpdate),
+			"PostDBUpdate": len(hooks.DBHooks.PostDBUpdate),
+			"PreDBDelete":  len(hooks.DBHooks.PreDBDelete),
+			"PostDBDelete": len(hooks.DBHooks.PostDBDelete),
+		}
 	}
-
-	hooks := app.Hooks()
-	tests := []testHooksLength{
-		{"PreResolve", 2, len(hooks.PreResolve)}, // including the default one: authorize
-		{"PostResolve", 1, len(hooks.PostResolve)},
-		{"PreDBQuery", 1, len(hooks.DBHooks.PreDBQuery)},
-		{"PostDBQuery", 2, len(hooks.DBHooks.PostDBQuery)}, // including the default one: FileListHook
-		{"PreDBExec", 1, len(hooks.DBHooks.PreDBExec)},
-		{"PostDBExec", 1, len(hooks.DBHooks.PostDBExec)},
-		{"PreDBCreate", 1, len(hooks.DBHooks.PreDBCreate)},
-		{"PostDBCreate", 3, len(hooks.DBHooks.PostDBCreate)}, // defaults: realtime.ContentCreateHook + activity.CaptureCreateHook
-		{"PreDBUpdate", 2, len(hooks.DBHooks.PreDBUpdate)}, // default: the auth hook for password changes
-		{"PostDBUpdate", 4, len(hooks.DBHooks.PostDBUpdate)}, // defaults: auth.TokenUpdateHook + realtime.ContentUpdateHook + activity.CaptureUpdateHook
-		{"PreDBDelete", 2, len(hooks.DBHooks.PreDBDelete)},   // including the default one: realtime.ContentPreDeleteHook
-		{"PostDBDelete", 4, len(hooks.DBHooks.PostDBDelete)}, // defaults: auth.TokenDeleteHook + realtime.ContentDeleteHook + activity.CaptureDeleteHook
+	expected := counts(createApp().Hooks())
+	for name := range expected {
+		expected[name]++
 	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			assert.Equal(t, test.expect, test.actual)
-		})
-	}
+	assert.Equal(t, expected, counts(app.Hooks()))
 
 	// Trigger some hooks and assert the events
 	tx := utils.Must(app.DB().Tx(context.Background()))
