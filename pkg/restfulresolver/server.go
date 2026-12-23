@@ -144,7 +144,13 @@ func (s *Server) Shutdown() error {
 	return s.ShutdownWithContext(context.Background())
 }
 
+// Test sends a request to the server without a network. It waits up to 30 seconds
+// for the response, unless there is another timeout.
 func (s *Server) Test(req *http.Request, msTimeout ...int) (resp *http.Response, err error) {
+	if len(msTimeout) == 0 {
+		msTimeout = []int{30_000}
+	}
+
 	return s.App.Test(req, msTimeout...)
 }
 
