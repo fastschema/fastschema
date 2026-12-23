@@ -110,6 +110,31 @@ func TestAccessTokenRevocation(t *testing.T) {
 			assert.Equal(t, 403, status(app.adminToken))
 		})
 
+		t.Run(name("removed roles"), func(t *testing.T) {
+			app, login, status := setup(t)
+			app.config.AuthConfig.TokenCheckCache = 30
+			// The hooks of fastschema.App.
+			app.db.Config().Hooks = func() *db.Hooks {
+				return &db.Hooks{PostDBUpdate: []db.PostDBUpdate{app.authService.TokenUpdateHook}}
+			}
+			tokens := []string{login().Token, app.normalToken}
+			for _, token := range append(tokens, app.adminToken) {
+				assert.Equal(t, 200, status(token))
+			}
+			_, err := db.Builder[*fs.User](app.db).Where(db.EQ("id", app.normalUser.ID)).
+				Update(t.Context(), entity.New().Set("$clear", entity.New().Set("roles", true)))
+			require.NoError(t, err)
+			for _, token := range tokens {
+				assert.Equal(t, 403, status(token))
+			}
+
+			// The same from the side of the role.
+			_, err = db.Builder[*fs.Role](app.db).Where(db.EQ("id", app.adminRoleID)).
+				Update(t.Context(), entity.New().Set("$clear", entity.New().Set("users", true)))
+			require.NoError(t, err)
+			assert.Equal(t, 403, status(app.adminToken))
+		})
+
 		t.Run(name("tokens without a session"), func(t *testing.T) {
 			app, _, status := setup(t)
 			// Issued by an older version or by the application.
