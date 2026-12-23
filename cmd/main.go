@@ -83,6 +83,11 @@ func main() {
 						Aliases: []string{"i"},
 						Usage:   "Admin user id (UUID)",
 					},
+					&cli.StringFlag{
+						Name:    "username",
+						Aliases: []string{"u"},
+						Usage:   "Admin username (optional if there is only one admin)",
+					},
 				},
 				Action: func(c *cli.Context) (err error) {
 					app, err := newApp(c)
@@ -91,14 +96,13 @@ func main() {
 					}
 					defer closeApp(app, &err)
 
-					idStr := c.String("id")
-					if idStr == "" {
-						return fmt.Errorf("admin user id is required")
-					}
-
-					id, err := uuid.Parse(idStr)
-					if err != nil {
-						return fmt.Errorf("invalid admin user id: %w", err)
+					var id uuid.UUID
+					if value := c.String("id"); value != "" {
+						if id, err = uuid.Parse(value); err != nil {
+							return fmt.Errorf("invalid admin user id: %w", err)
+						}
+					} else if id, err = toolservice.FindAdminID(c.Context, app.DB(), c.String("username")); err != nil {
+						return err
 					}
 
 					return toolservice.ResetAdminPassword(

@@ -205,3 +205,31 @@ func TestResetAdminPasswordUserNotAdmin(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "user is not an admin")
 }
+
+func TestFindAdminID(t *testing.T) {
+	ctx := context.Background()
+	sb := utils.Must(schema.NewBuilderFromDir(t.TempDir(), fs.SystemSchemaTypes...))
+	client := utils.Must(entdbadapter.NewTestClient(t.TempDir(), sb))
+
+	_, err := toolservice.FindAdminID(ctx, client, "")
+	assert.ErrorContains(t, err, "Please setup the app first")
+
+	assert.NoError(t, toolservice.Setup(ctx, client, logger.CreateMockLogger(true), "admin", "", "123"))
+	admin := utils.Must(db.Builder[*fs.User](client).Where(db.EQ("username", "admin")).First(ctx))
+	for _, username := range []string{"", "admin"} {
+		id, err := toolservice.FindAdminID(ctx, client, username)
+		assert.NoError(t, err)
+		assert.Equal(t, admin.ID, id)
+	}
+
+	role := utils.Must(db.Builder[*fs.Role](client).Where(db.EQ("root", true)).First(ctx))
+	utils.Must(db.Create[*fs.User](ctx, client, fs.Map{
+		"username": "boss", "password": "123", "provider": "local", "roles": []*entity.Entity{entity.New(role.ID)},
+	}))
+	utils.Must(db.Create[*fs.User](ctx, client, fs.Map{"username": "guest", "password": "123", "provider": "local"}))
+
+	_, err = toolservice.FindAdminID(ctx, client, "")
+	assert.ErrorContains(t, err, "choose one of them: admin, boss")
+	_, err = toolservice.FindAdminID(ctx, client, "guest")
+	assert.ErrorContains(t, err, "not an admin")
+}

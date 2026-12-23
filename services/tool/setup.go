@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"runtime/debug"
+	"slices"
+	"strings"
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
@@ -120,6 +123,44 @@ func CreateRole(ctx context.Context, dbc db.Client, roleData *fs.Role) (*fs.Role
 		Set("description", roleData.Description).
 		Set("root", roleData.Root).
 		Set("system", roleData.System))
+}
+
+// FindAdminID returns the ID of the root user with the username. The username can
+// be empty if there is only one root user.
+func FindAdminID(ctx context.Context, dbClient db.Client, username string) (uuid.UUID, error) {
+	roles, err := db.Builder[*fs.Role](dbClient).
+		Where(db.EQ("root", true)).
+		Select("id", "users.id", "users.username").
+		Get(ctx)
+	if err != nil {
+		return uuid.Nil, err
+	}
+
+	admins := map[string]uuid.UUID{}
+	for _, role := range roles {
+		for _, user := range role.Users {
+			admins[user.Username] = user.ID
+		}
+	}
+
+	names := slices.Sorted(maps.Keys(admins))
+	if len(names) == 0 {
+		return uuid.Nil, errors.New("cannot find admin user. Please setup the app first")
+	}
+
+	if username == "" {
+		if len(names) > 1 {
+			return uuid.Nil, fmt.Errorf("there are several admin users, choose one of them: %s", strings.Join(names, ", "))
+		}
+		username = names[0]
+	}
+
+	id, ok := admins[username]
+	if !ok {
+		return uuid.Nil, fmt.Errorf("user '%s' is not an admin", username)
+	}
+
+	return id, nil
 }
 
 func ResetAdminPassword(ctx context.Context,
