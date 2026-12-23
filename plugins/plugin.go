@@ -5,8 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
+	"os"
 	"path"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
@@ -32,7 +36,7 @@ type Plugin struct {
 	dir              string
 	bytecode         []byte
 	runtime          *qjs.Runtime
-	pool             *qjs.Pool
+	pool             *runtimePool
 	hooks            fs.Hooks
 	exportedNames    []string
 	runtimeSetupFunc func(rt *qjs.Runtime, inPool bool) error
@@ -69,6 +73,11 @@ func (m *Manager) load() (*Manager, error) {
 	}
 
 	for _, pluginDir := range pluginDirs {
+		// The directory can have other files, such as .DS_Store or a README.
+		if info, err := os.Stat(pluginDir); err != nil || !info.IsDir() || strings.HasPrefix(filepath.Base(pluginDir), ".") {
+			continue
+		}
+
 		pluginName := filepath.Base(pluginDir)
 		pluginDir = path.Join("data", "plugins", pluginDir[len(m.pluginsDir):])
 
@@ -85,6 +94,13 @@ func (m *Manager) load() (*Manager, error) {
 	return m, nil
 }
 
+// sorted returns the plugins by name, so that their hooks always run in the same order.
+func (m *Manager) sorted() []*Plugin {
+	return slices.SortedFunc(maps.Values(m.plugins), func(a, b *Plugin) int {
+		return strings.Compare(a.name, b.name)
+	})
+}
+
 // Get returns the plugin by name
 func (m *Manager) Get(name string) (*Plugin, bool) {
 	plugin, ok := m.plugins[name]
@@ -93,7 +109,7 @@ func (m *Manager) Get(name string) (*Plugin, bool) {
 
 // Config allows plugins to update the app configuration before initialization
 func (m *Manager) Config() error {
-	for _, plugin := range m.plugins {
+	for _, plugin := range m.sorted() {
 		if err := plugin.Config(); err != nil {
 			return err
 		}
@@ -104,7 +120,7 @@ func (m *Manager) Config() error {
 
 // Init initializes the plugin after the app and Config have been initialized
 func (m *Manager) Init() error {
-	for _, plugin := range m.plugins {
+	for _, plugin := range m.sorted() {
 		if err := plugin.Init(); err != nil {
 			return err
 		}
@@ -146,8 +162,21 @@ func NewPlugin(
 	}
 
 	// Create pool
-	p.pool = qjs.NewPool(10, qjs.Option{}, func(rt *qjs.Runtime) error {
-		return p.EvalPluginFile(rt, true)
+	p.pool = newRuntimePool(func() (*qjs.Runtime, error) {
+		rt, err := qjs.New(qjs.Option{
+			CWD:              app.Dir(),
+			QuickJSWasmBytes: qjsWasmBytes,
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		if err := p.EvalPluginFile(rt, true); err != nil {
+			rt.Close()
+			return nil, err
+		}
+
+		return rt, nil
 	})
 
 	// Eval to get exported names
@@ -212,15 +241,46 @@ func (p *Plugin) WithJSFuncName(v *qjs.Value, cb func(jsFuncName string)) error 
 	return nil
 }
 
-func (p *Plugin) InvokeJsFunc(jsFuncName string, args ...any) (*qjs.Value, error) {
-	rt, err := p.pool.Get()
+// InvokeJsFunc calls an exported function and returns its result as a Go value.
+// If the function is async, it waits until the promise is settled.
+func (p *Plugin) InvokeJsFunc(jsFuncName string, args ...any) (result any, err error) {
+	rt, err := p.pool.get()
 	if err != nil {
 		return nil, err
 	}
-	defer p.pool.Put(rt)
 
+	defer func() {
+		if r := recover(); r != nil {
+			// The state of the runtime is unknown, so it is not used again.
+			result, err = nil, fmt.Errorf("plugin %s: %s: %v", p.name, jsFuncName, r)
+			return
+		}
+		p.pool.put(rt)
+	}()
+
+	// JS values belong to the runtime, which other goroutines can use after put.
 	defaultExports := rt.Context().Global().GetPropertyStr("defaultExports")
-	return defaultExports.Invoke(jsFuncName, args...)
+	defer defaultExports.Free()
+
+	value, err := defaultExports.Invoke(jsFuncName, args...)
+	if err != nil {
+		return nil, err
+	}
+
+	if value.IsPromise() {
+		// Await frees the promise.
+		if value, err = value.Await(); err != nil {
+			return nil, err
+		}
+	}
+	defer value.Free()
+
+	// Converting undefined would leave an exception for the next call.
+	if value.IsUndefined() || value.IsNull() {
+		return nil, nil
+	}
+
+	return qjs.ToGoValue[any](value)
 }
 
 func (p *Plugin) Config() (err error) {

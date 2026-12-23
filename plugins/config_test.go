@@ -115,7 +115,7 @@ func TestConfigSet(t *testing.T) {
 	assert.Error(t, plugin.Config())
 
 	// Config Set with valid values
-	testLogFile := filepath.Join(os.TempDir(), "fastschema_test.log")
+	testLogFile := filepath.ToSlash(filepath.Join(os.TempDir(), "fastschema_test.log")) // It is part of a JS string.
 	defer os.Remove(testLogFile)
 	app, plugin, _ := createPlugin(t, fmt.Sprintf(`export const Config = config => {
 		config.Set({

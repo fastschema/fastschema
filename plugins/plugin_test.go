@@ -25,7 +25,7 @@ func createApp() *fastschema.App {
 }
 
 func createPlugin(
-	t *testing.T,
+	t testing.TB,
 	content string,
 	runtimeSetup func(rt *qjs.Runtime, inPool bool) error,
 ) (*fastschema.App, *plugins.Plugin, error) {

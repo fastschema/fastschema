@@ -154,20 +154,8 @@ func (r *Resource) Group(name string, metas ...*fs.Meta) *Resource {
 
 func (r *Resource) Add(value *qjs.Value, metas ...*fs.Meta) (*Resource, error) {
 	return r, r.plugin.WithJSFuncName(value, func(jsFuncName string) {
-		r.resource.Add(fs.NewResource(jsFuncName, func(c fs.Context, _ any) (_ any, err error) {
-			result, err := r.plugin.InvokeJsFunc(jsFuncName, c)
-			if err != nil {
-				return nil, err
-			}
-
-			if result.IsPromise() {
-				result, err = result.Await()
-				if err != nil {
-					return nil, err
-				}
-			}
-
-			return qjs.ToGoValue[any](result)
+		r.resource.Add(fs.NewResource(jsFuncName, func(c fs.Context, _ any) (any, error) {
+			return r.plugin.InvokeJsFunc(jsFuncName, c)
 		}, metas...))
 	})
 }

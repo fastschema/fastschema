@@ -1,0 +1,160 @@
+package plugins_test
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"testing"
+
+	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/entity"
+	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/logger"
+	"github.com/fastschema/fastschema/pkg/restfulresolver"
+	"github.com/fastschema/fastschema/plugins"
+	"github.com/fastschema/fastschema/schema"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const poolPlugin = `
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+const echo = async c => {
+	const id = c.Arg('id');
+	await sleep(5);
+	return { id, items: Array.from({ length: 50 }, (_, i) => id + '-' + i) };
+};
+
+const nothing = () => {};
+
+const PreDBCreate = async (c, schema, data) => {
+	await sleep(1);
+	if (data.Get('name') === 'forbidden') {
+		throw new Error('name is not allowed');
+	}
+};
+
+const Config = config => config.OnPreDBCreate(PreDBCreate);
+const Init = plugin => plugin.resources.Find('api').Group('pool').
+	Add(echo, { get: '/echo', public: true }).
+	Add(nothing, { get: '/nothing', public: true });
+
+export default { Config, Init, echo, nothing, PreDBCreate };
+`
+
+func createPoolPlugin(t testing.TB) (db.Client, http.HandlerFunc) {
+	app, plugin, err := createPlugin(t, poolPlugin, nil)
+	require.NoError(t, err)
+	require.NoError(t, plugin.Config())
+	require.NoError(t, plugin.Init())
+	require.NoError(t, app.Resources().Init())
+	handler, err := restfulresolver.NewRestfulResolver(&restfulresolver.ResolverConfig{
+		ResourceManager: app.Resources(),
+		Logger:          logger.CreateMockLogger(true),
+	}).HTTPAdaptor()
+	require.NoError(t, err)
+
+	return app.DB(), handler
+}
+
+func TestPluginConcurrentRequests(t *testing.T) {
+	_, handler := createPoolPlugin(t)
+
+	var wg sync.WaitGroup
+	for worker := range 6 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range 8 {
+				id := fmt.Sprintf("w%d-%d", worker, i)
+				recorder := httptest.NewRecorder()
+				handler(recorder, httptest.NewRequest("GET", "/api/pool/echo?id="+id, nil))
+				body, _ := io.ReadAll(recorder.Body)
+				assert.Equal(t, 200, recorder.Code, string(body))
+				assert.Contains(t, string(body), `"id":"`+id+`"`)
+				assert.Contains(t, string(body), `"`+id+`-49"`)
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func TestPluginAsyncHook(t *testing.T) {
+	client, _ := createPoolPlugin(t)
+
+	_, err := db.Create[*fs.Role](t.Context(), client, entity.New().Set("name", "forbidden"))
+	require.ErrorContains(t, err, "name is not allowed")
+
+	_, err = db.Create[*fs.Role](t.Context(), client, entity.New().Set("name", "allowed"))
+	require.NoError(t, err)
+}
+
+func TestPluginResourceWithoutResult(t *testing.T) {
+	_, handler := createPoolPlugin(t)
+	for range 3 {
+		recorder := httptest.NewRecorder()
+		handler(recorder, httptest.NewRequest("GET", "/api/pool/nothing", nil))
+		assert.Equal(t, 200, recorder.Code, recorder.Body.String())
+	}
+}
+
+// The memory of a plugin must not depend on the number of calls.
+func TestPluginMemory(t *testing.T) {
+	_, handler := createPoolPlugin(t)
+	call := func(times int) uint64 {
+		for range times {
+			recorder := httptest.NewRecorder()
+			handler(recorder, httptest.NewRequest("GET", "/api/pool/nothing", nil))
+			require.Equal(t, 200, recorder.Code)
+		}
+		runtime.GC()
+		runtime.GC()
+		var stats runtime.MemStats
+		runtime.ReadMemStats(&stats)
+
+		return stats.HeapAlloc
+	}
+
+	before := call(200)
+	after := call(400)
+	t.Logf("heap: %d KB, then %d KB", before/1024, after/1024)
+	assert.Less(t, after, before+1<<20)
+}
+
+func BenchmarkPluginResource(b *testing.B) {
+	_, handler := createPoolPlugin(b)
+	b.ReportAllocs()
+	for b.Loop() {
+		handler(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/pool/nothing", nil))
+	}
+}
+
+func TestManagerOrderAndOtherFiles(t *testing.T) {
+	app := createApp()
+	pluginsDir := filepath.Join(app.Dir(), "data", "plugins")
+	names := []string{"a", "b", "c", "d", "e", "f"}
+	for _, name := range names {
+		require.NoError(t, os.MkdirAll(filepath.Join(pluginsDir, name), 0755))
+		require.NoError(t, os.WriteFile(filepath.Join(pluginsDir, name, "plugin.js"), fmt.Appendf(nil,
+			"const Config = config => config.AddSchemas({ name: '%[1]s', namespace: '%[1]s', label_field: 'id', fields: [] });\nexport default { Config };", name,
+		), 0600))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(pluginsDir, "README.md"), []byte("My plugins"), 0600))
+	require.NoError(t, os.MkdirAll(filepath.Join(pluginsDir, ".git"), 0755))
+
+	manager, err := plugins.NewManager(app, pluginsDir, nil)
+	require.NoError(t, err)
+	require.NoError(t, manager.Config())
+
+	order := []string{}
+	for _, s := range app.Config().SystemSchemas {
+		order = append(order, s.(*schema.Schema).Name)
+	}
+	assert.Equal(t, names, order)
+}
