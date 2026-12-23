@@ -201,3 +201,20 @@ func TestParseConfirmationToken(t *testing.T) {
 	_, err = ParseConfirmationToken(token, key)
 	assert.Error(t, err)
 }
+
+func TestRandomStringDoesNotRepeatItself(t *testing.T) {
+	assert.Empty(t, RandomString(0))
+	assert.Len(t, RandomString(1), 1)
+
+	// The end of the string must not be a copy of its beginning.
+	const length = 100
+	for range 20 {
+		value := RandomString(length)
+		assert.Len(t, value, length)
+		assert.NotContains(t, value[:length/2], value[length-5:])
+	}
+}
+
+func TestCheckHashWithoutHash(t *testing.T) {
+	assert.Error(t, CheckHash("any password", "$argon2id$v=19$m=65536,t=3,p=4$c2FsdHNhbHRzYWx0c2FsdA$"))
+}
