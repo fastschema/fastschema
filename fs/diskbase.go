@@ -1,8 +1,8 @@
 package fs
 
 import (
+	"crypto/rand"
 	"fmt"
-	"math/rand/v2"
 	"path"
 	"regexp"
 	"strconv"
@@ -65,10 +65,12 @@ func (r *DiskBase) UploadFilePath(filename string) string {
 	filename = filenameRemoveCharsRegexp.ReplaceAllString(filename, "-")
 	filename = dashRegexp.ReplaceAllString(filename, "-")
 	filename = strings.ReplaceAll(filename, "-.", ".")
+	suffix := make([]byte, 4)
+	_, _ = rand.Read(suffix) // It never returns an error.
 	return path.Join(
 		strconv.Itoa(now.Year()),
 		fmt.Sprintf("%02d", int(now.Month())),
 		// The time alone is not unique, files can be uploaded at the same moment.
-		fmt.Sprintf("%d-%08x_%s", now.UnixMicro(), rand.Uint32(), filename),
+		fmt.Sprintf("%d-%x_%s", now.UnixMicro(), suffix, filename),
 	)
 }

@@ -186,7 +186,7 @@ func (tc *WSContentSerializer) selected(deleted *entity.Entity) *entity.Entity {
 
 	primaryKey := tc.schema.PrimaryKeyName()
 	result := entity.New().Set(primaryKey, deleted.ID())
-	for _, field := range strings.Split(tc.fields, ",") {
+	for field := range strings.SplitSeq(tc.fields, ",") {
 		if value, ok := deleted.Data().Get(field); ok && field != primaryKey {
 			result.Set(field, value)
 		}
@@ -196,7 +196,7 @@ func (tc *WSContentSerializer) selected(deleted *entity.Entity) *entity.Entity {
 }
 
 func (tc *WSContentSerializer) Serialize(data any) (msg []byte, err error) {
-	event := WSContentEventInvalid
+	var event WSContentEvent
 	switch data := data.(type) {
 	case *RealtimeDeleteData:
 		return tc.serializeDelete(data)

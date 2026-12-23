@@ -15,12 +15,13 @@ func CreateErrorFn(status int) func(msgs ...any) *Error {
 		err := &Error{Status: status}
 		if len(msgs) > 0 {
 			format, ok := msgs[0].(string)
-			if ok && len(msgs) == 1 {
+			switch {
+			case ok && len(msgs) == 1:
 				// The message of another error can contain a percent sign.
 				err.Message = format
-			} else if ok {
+			case ok:
 				err.Message = fmt.Sprintf(format, msgs[1:]...)
-			} else {
+			default:
 				err.Message = fmt.Sprint(msgs...)
 			}
 		}
