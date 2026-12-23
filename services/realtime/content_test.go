@@ -123,6 +123,19 @@ func TestRealtimeContent(t *testing.T) {
 	_, _, sessionErr = sessionConn.ReadMessage()
 	assert.ErrorContains(t, sessionErr, "only root users can access sessions")
 
+	// The other schemas are checked like in the content API
+	for _, query := range []string{
+		"schema=file&select=owner.email",
+		"schema=file&filter=%7B%22owner.email%22%3A%22a%22%7D",
+	} {
+		conn, resp, err := dial("ws://localhost:55555/api/realtime/content?"+query+"&deny=1", nil)
+		assert.NoError(t, resp.Body.Close())
+		assert.NoError(t, err)
+		assert.NoError(t, conn.SetReadDeadline(time.Now().Add(2*time.Second)))
+		_, _, err = conn.ReadMessage()
+		assert.ErrorContains(t, err, "api.content.user.list")
+	}
+
 	// Connect with invalid filter
 	conn4, resp4, err4 := dial("ws://localhost:55555/api/realtime/content?schema=blog&filter=invalid", nil)
 	resp4.Body.Close()

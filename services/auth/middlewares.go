@@ -7,6 +7,7 @@ import (
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/auditlog"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/relationaccess"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/golang-jwt/jwt/v4"
 	"github.com/google/uuid"
@@ -94,6 +95,10 @@ func (as *AuthService) Authorize(c fs.Context) error {
 	if user.IsRoot() {
 		return nil
 	}
+
+	relationaccess.SetPermissionCheck(c, func(resourceID string) bool {
+		return as.AuthUserCan(c, user, resourceID)
+	})
 
 	// Allow white listed routes.
 	if resource.IsPublic() {

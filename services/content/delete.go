@@ -5,6 +5,7 @@ import (
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/relationaccess"
 )
 
 // isRootUser checks if the given entity is a root user by checking if any of their roles have Root: true
@@ -92,6 +93,12 @@ func (cs *ContentService) BulkDelete(c fs.Context, _ any) (int, error) {
 	)
 	if err != nil {
 		return 0, errors.BadRequest(err.Error())
+	}
+
+	// The number of changed records tells which ones match.
+	access := relationaccess.New(c, cs.DB().SchemaBuilder())
+	if err := access.Predicates(model.Schema(), predicates...); err != nil {
+		return 0, err
 	}
 
 	query := model.Query(predicates...)

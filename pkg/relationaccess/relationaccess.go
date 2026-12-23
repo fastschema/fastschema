@@ -1,0 +1,150 @@
+// Package relationaccess checks the permissions of requests that read related
+// records. A request is authorized for the schema in its URL only, but selected
+// fields and filters can lead to other schemas.
+package relationaccess
+
+import (
+	"strings"
+
+	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/schema"
+)
+
+const localPermissionCheck = "permission_check"
+
+// SetPermissionCheck stores the function that tells if the user of the request
+// has the permission for a resource. The middleware that authorizes requests
+// calls it. Without it, the application has no permissions to check.
+func SetPermissionCheck(c fs.Context, can func(resourceID string) bool) {
+	c.Local(localPermissionCheck, can)
+}
+
+// Checker checks one request.
+type Checker struct {
+	c       fs.Context
+	builder *schema.Builder
+	allowed map[string]bool // by schema
+}
+
+func New(c fs.Context, builder *schema.Builder) *Checker {
+	return &Checker{c: c, builder: builder, allowed: map[string]bool{}}
+}
+
+// CanRead reports whether the user may read records of the schema through a
+// relation. That takes the permission to list them or to read a single one.
+func (ch *Checker) CanRead(schemaName string) bool {
+	if ch.c.User().IsRoot() {
+		return true
+	}
+
+	// Sessions hold the state of logins, one-time passwords and email tokens.
+	if schemaName == "session" {
+		return false
+	}
+
+	can, ok := ch.c.Local(localPermissionCheck).(func(string) bool)
+	if !ok {
+		return true
+	}
+
+	allowed, checked := ch.allowed[schemaName]
+	if !checked {
+		allowed = can("api.content."+schemaName+".list") || can("api.content."+schemaName+".detail")
+		ch.allowed[schemaName] = allowed
+	}
+
+	return allowed
+}
+
+// Fields checks selected fields such as "title", "author" and "author.email".
+func (ch *Checker) Fields(s *schema.Schema, fields ...string) error {
+	for _, field := range fields {
+		if _, err := ch.follow(s, field); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// Predicates checks the fields of a filter. Comparing the key of a related record
+// reads nothing of it, so only the relations before the last field count.
+func (ch *Checker) Predicates(s *schema.Schema, predicates ...*db.Predicate) error {
+	for _, predicate := range predicates {
+		if end := strings.LastIndex(predicate.Field, "."); end > 0 {
+			if _, err := ch.follow(s, predicate.Field[:end]); err != nil {
+				return err
+			}
+		}
+
+		if err := ch.Predicates(s, predicate.And...); err != nil {
+			return err
+		}
+
+		if err := ch.Predicates(s, predicate.Or...); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// Options checks the options for loading relations.
+func (ch *Checker) Options(s *schema.Schema, options db.RelationOptions) error {
+	for path, option := range options {
+		target, err := ch.follow(s, path)
+		if err != nil {
+			return err
+		}
+
+		if target == nil || option == nil {
+			continue // Loading it fails, or there is nothing to load.
+		}
+
+		if err := ch.Fields(target, option.Select...); err != nil {
+			return err
+		}
+
+		predicates, err := db.CreatePredicatesFromRelationFilter(ch.builder, target, option.Filter)
+		if err != nil {
+			return errors.BadRequest(err.Error())
+		}
+
+		if err := ch.Predicates(target, predicates...); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// follow checks every relation of a path. It returns the schema that the path
+// leads to, or nil if it does not only consist of relations. It reads the path
+// like the query does: the first dot separates the relation from the rest.
+func (ch *Checker) follow(s *schema.Schema, path string) (*schema.Schema, error) {
+	for path != "" {
+		name, rest, _ := strings.Cut(path, ".")
+		field := s.Field(name)
+		if field == nil || !field.Type.IsRelationType() || field.Relation == nil {
+			return nil, nil
+		}
+
+		if target := field.Relation.TargetSchemaName; !ch.CanRead(target) {
+			return nil, errors.Forbidden(
+				"Reading %s.%s needs the permission api.content.%s.list or api.content.%s.detail",
+				s.Name, name, target, target,
+			)
+		}
+
+		target, err := ch.builder.Schema(field.Relation.TargetSchemaName)
+		if err != nil {
+			return nil, errors.BadRequest(err.Error())
+		}
+
+		s, path = target, rest
+	}
+
+	return s, nil
+}

@@ -10,6 +10,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/relationaccess"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 )
@@ -286,6 +287,14 @@ func (rs *RealtimeService) createContentSerializer(c fs.Context) (*WSContentSeri
 		if err != nil {
 			return nil, fmt.Errorf("realtime.content: invalid filter: %w", err)
 		}
+	}
+
+	access := relationaccess.New(c, rs.DB().SchemaBuilder())
+	if err := access.Fields(schema, strings.Split(fields, ",")...); err != nil {
+		return nil, fmt.Errorf("realtime.content: %w", err)
+	}
+	if err := access.Predicates(schema, predicates...); err != nil {
+		return nil, fmt.Errorf("realtime.content: %w", err)
 	}
 
 	return &WSContentSerializer{
