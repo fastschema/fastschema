@@ -134,7 +134,7 @@ func deriveUserName(user *fs.User) string {
 }
 
 func CreateActivationEmail(la *LocalProvider, user *fs.User) (*fs.Mail, error) {
-	activationURL, err := CreateConfirmationURL(la.activationURL, la.appKey(), user)
+	activationURL, err := CreateConfirmationURL(la.activationURL, la.appKey(), user, utils.TokenPurposeActivation)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +175,7 @@ func CreateActivationEmail(la *LocalProvider, user *fs.User) (*fs.Mail, error) {
 }
 
 func CreateRecoveryEmail(la *LocalProvider, user *fs.User) (*fs.Mail, error) {
-	recoveryURL, err := CreateConfirmationURL(la.recoveryURL, la.appKey(), user)
+	recoveryURL, err := CreateConfirmationURL(la.recoveryURL, la.appKey(), user, utils.TokenPurposeRecovery)
 	if err != nil {
 		return nil, err
 	}

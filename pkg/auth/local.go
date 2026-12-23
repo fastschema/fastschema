@@ -215,16 +215,18 @@ func (la *LocalProvider) Register(c fs.Context, payload *Register) (*Activation,
 
 func (la *LocalProvider) Activate(c fs.Context, data *Confirmation) (*Activation, error) {
 	var userID uuid.UUID
+	var token *emailToken
 	var err error
 
 	switch {
 	case data.IsTokenBased():
-		userID, err = ValidateConfirmationToken(data.Token, la.appKey())
+		token, err = la.parseEmailToken(data.Token, utils.TokenPurposeActivation)
 		if err != nil {
 			err = fmt.Errorf(MSG_INVALID_TOKEN+": %w", err)
 			c.Logger().Error(err)
 			return nil, err
 		}
+		userID = token.userID
 	case data.IsOTPBased():
 		userID, err = la.verifyOTPSession(c, data.SessionID, data.OTP, fs.SessionTypeActivation, true)
 		if err != nil {
@@ -246,10 +248,19 @@ func (la *LocalProvider) Activate(c fs.Context, data *Confirmation) (*Activation
 		return nil, ERR_USER_ALREADY_ACTIVE
 	}
 
-	if _, err = db.Builder[*fs.User](la.db()).
-		Where(db.EQ("id", userID)).
-		Where(db.EQ("active", false)).
-		Update(c, entity.New().Set("active", true)); err != nil {
+	activated := entity.New().Set("active", true)
+	if token != nil {
+		err = la.useEmailToken(c, token, fs.SessionTypeActivation, activated)
+	} else {
+		_, err = db.Builder[*fs.User](la.db()).
+			Where(db.EQ("id", userID)).
+			Where(db.EQ("active", false)).
+			Update(c, activated)
+	}
+	if err != nil {
+		if errors.Is(err, errEmailTokenUsed) {
+			return nil, ERR_INVALID_TOKEN
+		}
 		c.Logger().Errorf(MSG_USER_ACTIVATION_ERROR+": %w", err)
 		return nil, errors.BadRequest(MSG_USER_ACTIVATION_ERROR)
 	}
@@ -271,13 +282,17 @@ func (la *LocalProvider) SendActivationLink(c fs.Context, data *SendActivation) 
 	// Only send the new activation link if:
 	// - The confirmation token is valid
 	// - The confirmation token is expired
-	userID, err := ValidateConfirmationToken(data.Token, la.appKey())
-	if err == nil || !errors.Is(err, ERR_TOKEN_EXPIRED) {
+	// - The confirmation token has not been used
+	token, err := la.parseEmailToken(data.Token, utils.TokenPurposeActivation)
+	if token == nil || err == nil {
 		return nil, ERR_INVALID_TOKEN
+	}
+	if err := la.checkEmailTokenUnused(c, token); err != nil {
+		return nil, err
 	}
 
 	user, err := db.Builder[*fs.User](la.db()).
-		Where(db.EQ("id", userID)).
+		Where(db.EQ("id", token.userID)).
 		Where(db.EQ("active", false)).
 		Select("id", "username", "email").
 		First(c)
@@ -481,11 +496,14 @@ func (la *LocalProvider) sendRecoveryOTP(c fs.Context, user *fs.User) (*Activati
 func (la *LocalProvider) RecoverCheck(c fs.Context, data *Confirmation) (*Activation, error) {
 	if data.IsTokenBased() {
 		var emptyUUID uuid.UUID
-		userID, err := ValidateConfirmationToken(data.Token, la.appKey())
+		token, err := la.parseEmailToken(data.Token, utils.TokenPurposeRecovery)
 		if err != nil {
 			return nil, err
 		}
-		return &Activation{Activation: "valid", Verified: userID != emptyUUID}, nil
+		if err := la.checkEmailTokenUnused(c, token); err != nil {
+			return nil, err
+		}
+		return &Activation{Activation: "valid", Verified: token.userID != emptyUUID}, nil
 	}
 
 	if data.IsOTPBased() {
@@ -506,10 +524,11 @@ func (la *LocalProvider) RecoverCheck(c fs.Context, data *Confirmation) (*Activa
 
 func (la *LocalProvider) ResetPassword(c fs.Context, data *ResetPassword) (_ bool, err error) {
 	var userID uuid.UUID
+	var token *emailToken
 
 	switch {
 	case data.Token != "":
-		userID, err = ValidateConfirmationToken(data.Token, la.appKey())
+		token, err = la.parseEmailToken(data.Token, utils.TokenPurposeRecovery)
 		if err != nil {
 			return false, err
 		}
@@ -526,9 +545,16 @@ func (la *LocalProvider) ResetPassword(c fs.Context, data *ResetPassword) (_ boo
 		return false, errors.UnprocessableEntity(MSG_INVALID_PASSWORD)
 	}
 
-	if _, err := db.Builder[*fs.User](la.db()).
-		Where(db.EQ("id", userID)).
-		Update(c, entity.New().Set("password", data.Password)); err != nil {
+	changes := entity.New().Set("password", data.Password)
+	if token != nil {
+		err = la.useEmailToken(c, token, fs.SessionTypeRecovery, changes)
+	} else {
+		_, err = db.Builder[*fs.User](la.db()).Where(db.EQ("id", userID)).Update(c, changes)
+	}
+	if err != nil {
+		if errors.Is(err, errEmailTokenUsed) {
+			return false, ERR_INVALID_TOKEN
+		}
 		c.Logger().Errorf(MSG_USER_SAVE_ERROR+": %w", err)
 		return false, ERR_SAVE_USER
 	}

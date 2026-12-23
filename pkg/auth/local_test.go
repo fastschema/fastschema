@@ -16,6 +16,10 @@ import (
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
+	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 func TestNewLocalAuthProviderMethods(t *testing.T) {
@@ -505,4 +509,93 @@ func TestLocalAuthResetPassword(t *testing.T) {
 		assert.Equal(t, 500, resp.StatusCode)
 		assert.Contains(t, utils.Must(utils.ReadCloserToString(resp.Body)), auth.MSG_USER_SAVE_ERROR)
 	}
+}
+
+func TestLocalAuthEmailTokens(t *testing.T) {
+	config := &testAppConfig{activation: "email", createData: true, mailer: &MockMailer{}}
+	provider := createLocalAuthProvider(config)
+	servers := map[string]*restfulresolver.Server{
+		"activate": createServer(t, fs.Post("/activate", provider.Activate, &fs.Meta{Public: true})),
+		"send":     createServer(t, fs.Post("/send", provider.SendActivationLink, &fs.Meta{Public: true})),
+		"check":    createServer(t, fs.Post("/check", provider.RecoverCheck, &fs.Meta{Public: true})),
+		"reset":    createServer(t, fs.Post("/reset", provider.ResetPassword, &fs.Meta{Public: true})),
+	}
+	call := func(name, token string) int {
+		body := `{"token": "` + token + `", "password": "123", "password_confirmation": "123"}`
+		req := httptest.NewRequest("POST", "/"+name, bytes.NewReader([]byte(body)))
+		resp := utils.Must(servers[name].Test(req, 10000))
+		defer func() { assert.NoError(t, resp.Body.Close()) }()
+		return resp.StatusCode
+	}
+	tokenFrom := func(create func(*auth.LocalProvider, *fs.User) (*fs.Mail, error)) string {
+		mail := utils.Must(create(provider, &fs.User{ID: config.user01ID, Email: "user01@site.local"}))
+		return regexp.MustCompile(`token=([0-9a-f]+)`).FindStringSubmatch(mail.Body)[1]
+	}
+	setActive := func(active bool) {
+		_, err := db.Builder[*fs.User](config.db).
+			Where(db.EQ("id", config.user01ID)).
+			Update(context.Background(), fs.Map{"active": active})
+		assert.NoError(t, err)
+	}
+
+	t.Run("a token only works for its own purpose", func(t *testing.T) {
+		recovery, activation := tokenFrom(auth.CreateRecoveryEmail), tokenFrom(auth.CreateActivationEmail)
+		assert.Equal(t, 400, call("activate", recovery))
+		assert.Equal(t, 400, call("check", activation))
+		assert.Equal(t, 400, call("reset", activation))
+
+		past := time.Now().Add(-time.Hour)
+		expired := utils.Must(utils.CreatePurposeToken(config.user01ID, utils.TokenPurposeRecovery, config.key, past))
+		assert.Equal(t, 400, call("send", expired))
+		expired = utils.Must(utils.CreatePurposeToken(config.user01ID, utils.TokenPurposeActivation, config.key, past))
+		assert.Equal(t, 200, call("send", expired))
+	})
+
+	tokens := map[string]func() string{
+		"with purpose": func() string { return tokenFrom(auth.CreateRecoveryEmail) },
+		// Links that were sent before tokens had a purpose.
+		"without purpose": func() string { return utils.Must(utils.CreateConfirmationToken(config.user01ID, config.key)) },
+	}
+	for name, token := range tokens {
+		t.Run("recovery works once, "+name, func(t *testing.T) {
+			token := token()
+			assert.Equal(t, 200, call("check", token))
+			assert.Equal(t, 200, call("check", token))
+			assert.Equal(t, 200, call("reset", token))
+			// Logging out from all devices removes the sessions of the user.
+			_, err := db.Builder[*fs.Session](config.db).
+				Where(db.EQ("user_id", config.user01ID)).
+				Delete(context.Background())
+			assert.NoError(t, err)
+			assert.Equal(t, 400, call("check", token))
+			assert.Equal(t, 400, call("reset", token))
+			assert.Equal(t, 400, call("reset", strings.ToUpper(token)))
+			assert.Equal(t, 400, call("activate", token))
+		})
+	}
+
+	t.Run("activation works once", func(t *testing.T) {
+		setActive(false)
+		token := tokenFrom(auth.CreateActivationEmail)
+		assert.Equal(t, 200, call("activate", token))
+		setActive(false)
+		assert.Equal(t, 400, call("activate", token))
+	})
+
+	t.Run("concurrent resets", func(t *testing.T) {
+		token := tokenFrom(auth.CreateRecoveryEmail)
+		var succeeded atomic.Int32
+		var wg sync.WaitGroup
+		for range 5 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if call("reset", token) == 200 {
+					succeeded.Add(1)
+				}
+			}()
+		}
+		wg.Wait()
+		assert.LessOrEqual(t, succeeded.Load(), int32(1))
+	})
 }

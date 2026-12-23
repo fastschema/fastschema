@@ -172,13 +172,36 @@ func Decrypt(encryptedString string, key string) (string, error) {
 	return string(plaintext), nil
 }
 
+// TokenPurpose is the action a confirmation token was created for.
+type TokenPurpose string
+
+const (
+	TokenPurposeActivation TokenPurpose = "activation"
+	TokenPurposeRecovery   TokenPurpose = "recovery"
+)
+
 type ConfirmationData struct {
 	UserID uuid.UUID `json:"user_id"`
 	Exp    int64     `json:"exp"`
+	// Purpose is empty for tokens created by CreateConfirmationToken.
+	Purpose TokenPurpose `json:"purpose,omitempty"`
 }
 
+// CreateConfirmationToken creates a token that is not bound to a purpose.
+// Prefer CreatePurposeToken, whose tokens are accepted for one action only.
 func CreateConfirmationToken(
 	userID uuid.UUID,
+	key string,
+	expiresAt ...time.Time,
+) (string, error) {
+	return CreatePurposeToken(userID, "", key, expiresAt...)
+}
+
+// CreatePurposeToken creates a confirmation token for the given purpose.
+// It expires after 24 hours unless expiresAt is given.
+func CreatePurposeToken(
+	userID uuid.UUID,
+	purpose TokenPurpose,
 	key string,
 	expiresAt ...time.Time,
 ) (string, error) {
@@ -189,15 +212,12 @@ func CreateConfirmationToken(
 		exp = expiresAt[0]
 	}
 
-	activationToken, err := Encrypt(
-		fmt.Sprintf("%s_%d", userID.String(), exp.UnixMicro()),
-		key,
-	)
-	if err != nil {
-		return "", err
+	data := fmt.Sprintf("%s_%d", userID.String(), exp.UnixMicro())
+	if purpose != "" {
+		data += "_" + string(purpose)
 	}
 
-	return activationToken, nil
+	return Encrypt(data, key)
 }
 
 func ParseConfirmationToken(token, key string) (*ConfirmationData, error) {
@@ -206,9 +226,18 @@ func ParseConfirmationToken(token, key string) (*ConfirmationData, error) {
 		return nil, errors.New("invalid token")
 	}
 
+	// userID_exp or userID_exp_purpose
 	parts := strings.Split(decryptedData, "_")
-	if len(parts) != 2 {
+	if len(parts) != 2 && len(parts) != 3 {
 		return nil, errors.New("invalid token")
+	}
+
+	var purpose TokenPurpose
+	if len(parts) == 3 {
+		if parts[2] == "" {
+			return nil, errors.New("invalid token")
+		}
+		purpose = TokenPurpose(parts[2])
 	}
 
 	userID, err := uuid.Parse(parts[0])
@@ -222,7 +251,8 @@ func ParseConfirmationToken(token, key string) (*ConfirmationData, error) {
 	}
 
 	return &ConfirmationData{
-		UserID: userID,
-		Exp:    expTime,
+		UserID:  userID,
+		Exp:     expTime,
+		Purpose: purpose,
 	}, nil
 }

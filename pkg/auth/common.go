@@ -29,8 +29,9 @@ func SendConfirmationEmail(la *LocalProvider, logger logger.Logger, mail *fs.Mai
 	}
 }
 
-func CreateConfirmationURL(baseURL, appKey string, user *fs.User) (string, error) {
-	if token, err := utils.CreateConfirmationToken(user.ID, appKey); err != nil {
+func CreateConfirmationURL(baseURL, appKey string, user *fs.User, purposes ...utils.TokenPurpose) (string, error) {
+	purpose := append(purposes, "")[0]
+	if token, err := utils.CreatePurposeToken(user.ID, purpose, appKey); err != nil {
 		return "", err
 	} else {
 		url, err := url.Parse(baseURL)
