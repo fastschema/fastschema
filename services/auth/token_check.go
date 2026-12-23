@@ -2,6 +2,7 @@ package authservice
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -98,6 +99,10 @@ func (tc *tokenChecks) set(key tokenCheckKey, check tokenCheck, ttl time.Duratio
 
 // remove forgets the checks of a user or a session.
 func (tc *tokenChecks) remove(ids ...uuid.UUID) {
+	if len(ids) == 0 {
+		return
+	}
+
 	tc.mu.Lock()
 	defer tc.mu.Unlock()
 	tc.version++
@@ -217,30 +222,92 @@ func (as *AuthService) loadTokenState(c context.Context, key tokenCheckKey) (tok
 // TokenUpdateHook makes changes of users and sessions effective at once on this
 // instance. Other instances follow when their cached checks expire.
 func (as *AuthService) TokenUpdateHook(
-	_ context.Context,
+	ctx context.Context,
 	s *schema.Schema,
 	_ *[]*db.Predicate,
-	_ *entity.Entity,
+	updateData *entity.Entity,
 	originalEntities []*entity.Entity,
 	_ int,
 ) error {
-	as.forgetTokenChecks(s, originalEntities)
+	if s.Name == "user" && changesPassword(updateData) {
+		if err := as.endSessions(ctx, originalEntities); err != nil {
+			return err
+		}
+	}
+
+	as.forgetTokenChecks(ctx, s, originalEntities)
+	return nil
+}
+
+// PasswordChangeHook revokes the access tokens of a user whose password changes.
+// TokenUpdateHook ends the sessions.
+func (as *AuthService) PasswordChangeHook(
+	_ context.Context,
+	s *schema.Schema,
+	_ *[]*db.Predicate,
+	updateData *entity.Entity,
+) error {
+	if s.Name == "user" && changesPassword(updateData) {
+		// The time of issue of a token has a precision of one second.
+		updateData.Set("tokens_valid_after", time.Now().Truncate(time.Second))
+	}
+
+	return nil
+}
+
+func changesPassword(updateData *entity.Entity) bool {
+	if updateData == nil {
+		return false
+	}
+
+	for _, data := range []any{updateData, updateData.Get("$set"), updateData.Get("$expr")} {
+		if e, ok := data.(*entity.Entity); ok && e != nil && e.Get("password") != nil {
+			return true
+		}
+	}
+
+	return false
+}
+
+// endSessions also removes the codes that were requested before.
+func (as *AuthService) endSessions(ctx context.Context, users []*entity.Entity) error {
+	if len(users) == 0 {
+		return nil
+	}
+
+	client := db.TxFromContext(ctx)
+	if client == nil {
+		client = as.DB()
+	}
+
+	_, err := db.Builder[*fs.Session](client).
+		Where(db.In("user_id", utils.Map(users, func(user *entity.Entity) any { return user.ID() }))).
+		Delete(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to end the sessions of a user: %w", err)
+	}
+
 	return nil
 }
 
 // TokenDeleteHook is TokenUpdateHook for deleted users and sessions.
 func (as *AuthService) TokenDeleteHook(
-	_ context.Context,
+	ctx context.Context,
 	s *schema.Schema,
 	_ *[]*db.Predicate,
 	originalEntities []*entity.Entity,
 	_ int,
 ) error {
-	as.forgetTokenChecks(s, originalEntities)
+	as.forgetTokenChecks(ctx, s, originalEntities)
 	return nil
 }
 
-func (as *AuthService) forgetTokenChecks(s *schema.Schema, entities []*entity.Entity) {
+func (as *AuthService) forgetTokenChecks(ctx context.Context, s *schema.Schema, entities []*entity.Entity) {
+	// Until a transaction is committed, other requests still read the old data.
+	db.AfterCommit(ctx, func() { as.removeTokenChecks(s, entities) })
+}
+
+func (as *AuthService) removeTokenChecks(s *schema.Schema, entities []*entity.Entity) {
 	// The users who lose a role with this change are not known.
 	if s.Name == "role" || s.IsJunctionSchema {
 		as.tokenChecks.clear()

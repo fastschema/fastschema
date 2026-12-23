@@ -32,6 +32,14 @@ func newOTCStore() *otcStore {
 // code. The code is ~190 bits of entropy (RandomString(32) over a 52-char
 // alphabet), far above the 128-bit floor. Entries live for otcTTL.
 func (s *otcStore) mint(tokens *fs.JWTTokens, codeChallenge string, now time.Time) string {
+	// Remove the codes that nobody has redeemed.
+	s.m.Range(func(key, value any) bool {
+		if entry, ok := value.(*otcEntry); !ok || now.After(entry.expiresAt) {
+			s.m.Delete(key)
+		}
+		return true
+	})
+
 	code := utils.RandomString(32)
 	s.m.Store(code, &otcEntry{
 		tokens:        tokens,

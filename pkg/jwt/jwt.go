@@ -37,6 +37,19 @@ type RefreshTokenClaims struct {
 
 	UserID    uuid.UUID `json:"uid"`
 	SessionID uuid.UUID `json:"sid"` // Session ID from database
+
+	// FamilyID is the first session of the login. It is not set in tokens of older
+	// versions, see Family.
+	FamilyID *uuid.UUID `json:"fam,omitempty"`
+}
+
+// Family returns the first session of the login the token belongs to.
+func (c *RefreshTokenClaims) Family() uuid.UUID {
+	if c.FamilyID != nil {
+		return *c.FamilyID
+	}
+
+	return c.SessionID
 }
 
 // CustomClaimsFunc is a function that allows customization of JWT claims
@@ -114,12 +127,14 @@ func GenerateAccessToken(
 	return signedString, exp, err
 }
 
-// GenerateRefreshToken generates a new refresh token JWT with the given session ID
+// GenerateRefreshToken generates a new refresh token JWT with the given session ID.
+// The family is the first session of the login, if it is not this one.
 func GenerateRefreshToken(
 	userID uuid.UUID,
 	sessionID uuid.UUID,
 	key string,
 	expiresAt time.Time,
+	familyIDs ...uuid.UUID,
 ) (string, error) {
 	if key == "" {
 		return "", errors.InternalServerError("jwt: missing secret key")
@@ -133,6 +148,9 @@ func GenerateRefreshToken(
 			ExpiresAt: &jwt.NumericDate{Time: expiresAt},
 			IssuedAt:  &jwt.NumericDate{Time: time.Now()},
 		},
+	}
+	if len(familyIDs) > 0 {
+		claims.FamilyID = &familyIDs[0]
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)

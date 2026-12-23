@@ -38,6 +38,10 @@ func (a *App) createServices() {
 		a.config.Hooks.DBHooks.PostDBCreate,
 		realTimeService.ContentCreateHook,
 	)
+	a.config.Hooks.DBHooks.PreDBUpdate = append(
+		a.config.Hooks.DBHooks.PreDBUpdate,
+		a.services.Auth().PasswordChangeHook,
+	)
 	a.config.Hooks.DBHooks.PostDBUpdate = append(
 		a.config.Hooks.DBHooks.PostDBUpdate,
 		a.services.Auth().TokenUpdateHook,

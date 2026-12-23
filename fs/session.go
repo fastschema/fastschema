@@ -44,6 +44,10 @@ type Session struct {
 	CreatedAt      *time.Time `json:"created_at,omitempty"`
 	DeletedAt      *time.Time `json:"deleted_at,omitempty"`
 
+	// FamilyID is the first session of a login. Every refresh replaces the session
+	// with a new one of the same family.
+	FamilyID *uuid.UUID `json:"family_id,omitempty" fs:"type=uuid;optional"`
+
 	// OTP-specific fields for passwordless login (and future 2FA)
 	Type        string `json:"type,omitempty" fs:"size=20;optional"`      // Session type: refresh_token, otp_login, otp_2fa
 	OTPHash     string `json:"otp_hash,omitempty" fs:"size=255;optional"` // Hashed OTP code for security

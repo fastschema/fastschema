@@ -37,6 +37,28 @@ func (as *AuthService) LocalLoginWrapper(
 // If refresh token is enabled, it generates both access and refresh tokens.
 // Otherwise, it generates only an access token.
 func (as *AuthService) GenerateJWTTokens(c fs.Context, user *fs.User) (*fs.JWTTokens, error) {
+	session, err := as.createSession(c, as.DB(), user, uuid.Nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return as.generateSessionTokens(c, user, session)
+}
+
+// newSession is a session that was just created.
+type newSession struct {
+	id, familyID                      uuid.UUID
+	accessExpiresAt, refreshExpiresAt time.Time
+}
+
+// createSession continues the login with the given first session, or starts a new
+// login if there is none.
+func (as *AuthService) createSession(
+	c fs.Context,
+	client db.Client,
+	user *fs.User,
+	familyID uuid.UUID,
+) (*newSession, error) {
 	now := time.Now()
 	accessExpiration := as.GetAccessTokenExpiration()
 	accessExpiresAt := now.Add(accessExpiration)
@@ -63,16 +85,20 @@ func (as *AuthService) GenerateJWTTokens(c fs.Context, user *fs.User) (*fs.JWTTo
 		c.Logger().Errorf("failed to generate session ID: %v", err)
 		return nil, errors.InternalServerError("failed to create session")
 	}
+	if familyID == uuid.Nil {
+		familyID = sessionID
+	}
 
 	// Every login adds a session, so remove the ones that are of no use anymore.
-	if _, err := db.Builder[*fs.Session](as.DB()).
-		Where(db.EQ("user_id", user.ID)).
+	// The sessions without a user are the email tokens that were used.
+	if _, err := db.Builder[*fs.Session](client).
+		Where(db.In("user_id", []any{user.ID, uuid.Nil})).
 		Where(db.LT("expires_at", now)).
 		Delete(c); err != nil {
 		c.Logger().Errorf("failed to delete expired sessions: %v", err)
 	}
 
-	session, err := db.Builder[*fs.Session](as.DB()).Create(c, entity.New().
+	_, err = db.Builder[*fs.Session](client).Create(c, entity.New().
 		Set("id", sessionID).
 		Set("user_id", user.ID).
 		Set("device_info", deviceInfo).
@@ -80,6 +106,7 @@ func (as *AuthService) GenerateJWTTokens(c fs.Context, user *fs.User) (*fs.JWTTo
 		Set("last_activity_at", now).
 		Set("type", string(sessionType)).
 		Set("status", string(fs.SessionStatusActive)).
+		Set("family_id", familyID).
 		Set("expires_at", sessionExpiresAt),
 	)
 	if err != nil {
@@ -87,28 +114,26 @@ func (as *AuthService) GenerateJWTTokens(c fs.Context, user *fs.User) (*fs.JWTTo
 		return nil, errors.InternalServerError("failed to create session")
 	}
 
-	tokens, err := as.generateSessionTokens(c, user, session.ID, accessExpiresAt, refreshExpiresAt)
-	if err != nil {
-		// Clean up the session if token generation fails
-		as.deleteSession(c, session.ID)
-		return nil, err
-	}
-
-	return tokens, nil
+	return &newSession{sessionID, familyID, accessExpiresAt, refreshExpiresAt}, nil
 }
 
 func (as *AuthService) generateSessionTokens(
 	c fs.Context,
 	user *fs.User,
-	sessionID uuid.UUID,
-	accessExpiresAt, refreshExpiresAt time.Time,
-) (*fs.JWTTokens, error) {
+	session *newSession,
+) (_ *fs.JWTTokens, err error) {
+	defer func() {
+		if err != nil {
+			as.deleteSession(c, session.id)
+		}
+	}()
+
 	accessToken, _, err := jwt.GenerateAccessToken(
 		jwt.UserToJwtClaims(user),
 		as.AppKey(),
-		accessExpiresAt,
+		session.accessExpiresAt,
 		jwt.WrapCustomClaimsFunc(c, as.JwtCustomClaimsFunc),
-		sessionID,
+		session.id,
 	)
 	if err != nil {
 		return nil, err
@@ -118,20 +143,22 @@ func (as *AuthService) generateSessionTokens(
 	if !as.IsRefreshTokenEnabled() {
 		return &fs.JWTTokens{
 			AccessToken:          accessToken,
-			AccessTokenExpiresAt: accessExpiresAt,
+			AccessTokenExpiresAt: session.accessExpiresAt,
 		}, nil
 	}
 
-	refreshToken, err := jwt.GenerateRefreshToken(user.ID, sessionID, as.AppKey(), refreshExpiresAt)
+	refreshToken, err := jwt.GenerateRefreshToken(
+		user.ID, session.id, as.AppKey(), session.refreshExpiresAt, session.familyID,
+	)
 	if err != nil {
 		return nil, err
 	}
 
 	return &fs.JWTTokens{
 		AccessToken:           accessToken,
-		AccessTokenExpiresAt:  accessExpiresAt,
+		AccessTokenExpiresAt:  session.accessExpiresAt,
 		RefreshToken:          refreshToken,
-		RefreshTokenExpiresAt: &refreshExpiresAt,
+		RefreshTokenExpiresAt: &session.refreshExpiresAt,
 	}, nil
 }
 
@@ -144,6 +171,63 @@ func (as *AuthService) deleteSession(c fs.Context, sessionID uuid.UUID, predicat
 		c.Logger().Errorf("failed to delete session: %v", err)
 	}
 	as.tokenChecks.remove(sessionID)
+}
+
+// replaceSession ends a session and continues the login with a new one. Both or
+// neither happen, so that a client can try again after an error.
+func (as *AuthService) replaceSession(
+	c fs.Context,
+	user *fs.User,
+	sessionID, familyID uuid.UUID,
+) (session *newSession, err error) {
+	err = db.WithTx(as.DB(), c, func(tx db.Client) error {
+		model, err := tx.Model("session")
+		if err != nil {
+			return err
+		}
+
+		// Only one of the requests with the same refresh token finds it active.
+		used, err := model.Mutation().
+			Where(db.EQ("id", sessionID), db.EQ("status", string(fs.SessionStatusActive))).
+			Update(c, entity.New().Set("status", string(fs.SessionStatusInactive)))
+		if err != nil {
+			return err
+		}
+		if used == 0 {
+			return errors.Unauthorized("invalid refresh token")
+		}
+
+		if _, err := db.Builder[*fs.Session](tx).Where(db.EQ("id", sessionID)).Delete(c); err != nil {
+			return err
+		}
+
+		session, err = as.createSession(c, tx, user, familyID)
+		return err
+	})
+
+	return session, err
+}
+
+// refreshReuseLeeway is the time in which a refresh token can be used again
+// without ending the login. A client repeats a request if it did not get the
+// answer, or sends more than one at the same time. It gets no new tokens.
+const refreshReuseLeeway = 10 * time.Second
+
+// refreshTokenReused ends the login of a refresh token that was used before. The
+// token was probably stolen, and it is not known who has the new one.
+func (as *AuthService) refreshTokenReused(c fs.Context, claims *jwt.RefreshTokenClaims) {
+	ended, err := db.Builder[*fs.Session](as.DB()).
+		Where(db.EQ("family_id", claims.Family())).
+		Where(db.EQ("user_id", claims.UserID)).
+		Where(db.LT("last_activity_at", time.Now().Add(-refreshReuseLeeway))).
+		Delete(c)
+	if err != nil {
+		c.Logger().Errorf("failed to end the login of a reused refresh token: %v", err)
+		return
+	}
+	if ended > 0 {
+		c.Logger().Warn("a refresh token was used again, the login has been ended", map[string]any{"user_id": claims.UserID})
+	}
 }
 
 // RefreshToken handles the token refresh endpoint
@@ -169,6 +253,7 @@ func (as *AuthService) RefreshToken(c fs.Context, req *RefreshTokenRequest) (*fs
 		First(c)
 	if err != nil {
 		if db.IsNotFound(err) {
+			as.refreshTokenReused(c, claims)
 			return nil, errors.Unauthorized("invalid refresh token")
 		}
 		c.Logger().Errorf("failed to lookup session: %v", err)
@@ -211,12 +296,19 @@ func (as *AuthService) RefreshToken(c fs.Context, req *RefreshTokenRequest) (*fs
 		return nil, errors.Unauthorized("user is inactive")
 	}
 
-	// Delete the old session (token rotation for security)
+	// Replace the old session (token rotation for security)
 	previousTokens := as.tokenChecks.ofSession(storedSession.ID)
-	as.deleteSession(c, storedSession.ID)
+	session, err := as.replaceSession(c, user, storedSession.ID, claims.Family())
+	if err != nil {
+		if errors.Is(err, errors.Unauthorized()) {
+			return nil, err
+		}
+		c.Logger().Errorf("failed to replace session: %v", err)
+		return nil, errors.InternalServerError("failed to validate token")
+	}
 
 	// Generate new token pair
-	tokens, err := as.GenerateJWTTokens(c, user)
+	tokens, err := as.generateSessionTokens(c, user, session)
 	if err != nil {
 		return nil, err
 	}
