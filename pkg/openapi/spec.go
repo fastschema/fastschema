@@ -185,8 +185,7 @@ func (oas *OpenAPISpec) ResolveSchemaReferences() {
 
 		structSchema := ogen.NewSchema()
 
-		for i := range sType.NumField() {
-			field := sType.Field(i)
+		for field := range sType.Fields() {
 			fieldName := strings.Split(field.Tag.Get("json"), ",")[0]
 			fieldName = utils.If(fieldName == "", field.Name, fieldName)
 

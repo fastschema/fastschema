@@ -1,6 +1,7 @@
 package zaplogger
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -34,7 +35,10 @@ func openLogFile(config *logger.Config) (*logFile, error) {
 
 	// Devices and pipes, such as /dev/stderr, must not be renamed.
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || config.MaxSize < 0 {
+	if err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	if !info.Mode().IsRegular() || config.MaxSize < 0 {
 		return &logFile{writer: file}, nil
 	}
 

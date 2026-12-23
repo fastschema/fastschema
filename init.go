@@ -582,7 +582,8 @@ func splitCSVEnv(name string) []string {
 	return out
 }
 
-func (a *App) createAuthProviders() (err error) {
+// createAuthConfig completes the auth config with the environment variables.
+func (a *App) createAuthConfig() error {
 	if a.config.AuthConfig == nil {
 		if err := a.readJSONEnv("AUTH", &a.config.AuthConfig); err != nil {
 			return err
@@ -639,9 +640,6 @@ func (a *App) createAuthProviders() (err error) {
 	}
 
 	a.applyRateLimitConfig()
-	rateLimiter := auth.NewRateLimiter(func() *fs.RateLimitConfig {
-		return a.config.AuthConfig.RateLimit
-	})
 
 	// Registration policy (opt-in). Presence of any AUTH_REG_* var activates the
 	// built-in policy; programmatic AuthConfig.Registration is honored as-is.
@@ -684,6 +682,17 @@ func (a *App) createAuthProviders() (err error) {
 		)
 	}
 
+	return nil
+}
+
+func (a *App) createAuthProviders() (err error) {
+	if err = a.createAuthConfig(); err != nil {
+		return err
+	}
+
+	rateLimiter := auth.NewRateLimiter(func() *fs.RateLimitConfig {
+		return a.config.AuthConfig.RateLimit
+	})
 	availableProviders := fs.AuthProviders()
 	for _, name := range a.config.AuthConfig.EnabledProviders {
 		if _, ok := a.authProviders[name]; ok {

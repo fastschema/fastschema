@@ -100,7 +100,7 @@ func (ch *Checker) Predicates(s *schema.Schema, predicates ...*db.Predicate) err
 
 // Order checks the fields that records are sorted by, such as "-created_at".
 func (ch *Checker) Order(s *schema.Schema, order string) error {
-	for _, field := range strings.Split(order, ",") {
+	for field := range strings.SplitSeq(order, ",") {
 		if err := checkComparable(s, strings.TrimPrefix(strings.TrimSpace(field), "-")); err != nil {
 			return err
 		}

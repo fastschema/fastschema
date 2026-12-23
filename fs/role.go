@@ -33,8 +33,8 @@ var RoleGuest = &Role{
 
 // Role is a struct that contains the role data
 type Role struct {
-	_           any           `json:"-" fs:"label_field=name"`
-	ID          uuid.UUID     `json:"id,omitempty" fs:"type=uuid"`
+	_  any       `json:"-" fs:"label_field=name"`
+	ID uuid.UUID `json:"id,omitempty" fs:"type=uuid"`
 	// role name is the stable identifier across deployments; ids are random per-deployment
 	Name        string        `json:"name,omitempty" fs:"unique"`
 	Description string        `json:"description,omitempty" fs:"optional"`

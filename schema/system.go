@@ -214,8 +214,7 @@ func (s *Schema) Customize() (_ *Schema, err error) {
 func (s *Schema) CreateFields() error {
 	stringFields := []string{}
 
-	for i := range s.RType.NumField() {
-		sf := s.RType.Field(i)
+	for sf := range s.RType.Fields() {
 		field, err := s.CreateField(sf)
 		if err != nil {
 			return err
