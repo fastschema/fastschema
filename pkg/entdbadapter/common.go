@@ -394,6 +394,11 @@ func driverQuery(
 		entities = append(entities, e)
 	}
 
+	// The connection may be lost between two rows.
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
 	return entities, nil
 }
 

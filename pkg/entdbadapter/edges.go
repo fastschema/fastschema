@@ -542,6 +542,10 @@ func (e *edgeLoader) executeM2MWindowQueryRaw(
 		entities = append(entities, ent)
 	}
 
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+
 	return entities, junctionValues, nil
 }
 
