@@ -34,6 +34,7 @@ const defaultShutdownTimeout = 10
 
 type App struct {
 	mu            sync.Mutex
+	clientMu      sync.RWMutex // protects config.DB and schemaBuilder, which Reload replaces
 	config        *fs.Config
 	wd            string
 	dir           string
@@ -231,10 +232,16 @@ func (a *App) Dir() string {
 }
 
 func (a *App) SchemaBuilder() *schema.Builder {
+	a.clientMu.RLock()
+	defer a.clientMu.RUnlock()
+
 	return a.schemaBuilder
 }
 
 func (a *App) DB() db.Client {
+	a.clientMu.RLock()
+	defer a.clientMu.RUnlock()
+
 	return a.config.DB
 }
 
@@ -309,20 +316,19 @@ func (a *App) Reload(ctx context.Context, dbChanges *db.Changes) (err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	if err = a.createSchemaBuilder(); err != nil {
-		return err
-	}
-
-	newDB, err := a.DB().Reload(ctx, a.schemaBuilder, dbChanges, a.config.DBConfig.DisableForeignKeys)
+	newSchemaBuilder, err := a.newSchemaBuilder()
 	if err != nil {
 		return err
 	}
 
-	if a.DB() != nil && a.DB().Close() != nil {
+	newDB, err := a.DB().Reload(ctx, newSchemaBuilder, dbChanges, a.config.DBConfig.DisableForeignKeys)
+	if err != nil {
 		return err
 	}
 
-	a.config.DB = newDB
+	a.clientMu.Lock()
+	a.config.DB, a.schemaBuilder = newDB, newSchemaBuilder
+	a.clientMu.Unlock()
 
 	if _, err := a.CreateOpenAPISpec(true); err != nil {
 		return err
@@ -418,7 +424,7 @@ func (a *App) CreateOpenAPISpec(overrides ...bool) ([]byte, error) {
 		s, err := openapi.NewSpec(&openapi.OpenAPISpecConfig{
 			BaseURL:       a.config.BaseURL,
 			Resources:     a.Resources(),
-			SchemaBuilder: a.schemaBuilder,
+			SchemaBuilder: a.SchemaBuilder(),
 		})
 
 		if err != nil {

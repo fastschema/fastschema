@@ -1,0 +1,130 @@
+package entdbadapter
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	atlasMigrate "ariga.io/atlas/sql/migrate"
+	atlasSchema "ariga.io/atlas/sql/schema"
+	"entgo.io/ent/dialect"
+	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/pkg/utils"
+)
+
+// planRenames returns the plan that renames columns and then tables, or nil if
+// there is nothing to rename. A column that already has the new name is skipped.
+func planRenames(
+	ctx context.Context,
+	migrateDriver atlasMigrate.Driver,
+	changes *db.Changes,
+) (*atlasMigrate.Plan, error) {
+	names := []string{}
+	for _, c := range changes.RenameFields {
+		names = append(names, c.SchemaNamespace)
+	}
+	for _, c := range changes.RenameTables {
+		names = append(names, c.From)
+	}
+	if len(names) == 0 {
+		return nil, nil
+	}
+
+	current, err := migrateDriver.InspectSchema(ctx, "", &atlasSchema.InspectOptions{Tables: utils.Unique(names)})
+	if err != nil {
+		return nil, err
+	}
+
+	plan := []atlasSchema.Change{}
+	for _, c := range changes.RenameFields {
+		table, ok := current.Table(c.SchemaNamespace)
+		if !ok {
+			return nil, fmt.Errorf("rename_column: table %s not found", c.SchemaNamespace)
+		}
+
+		if _, ok := table.Column(c.To); ok {
+			continue
+		}
+
+		from, ok := table.Column(c.From)
+		if !ok {
+			return nil, fmt.Errorf("rename_column: column %s.%s not found", c.SchemaNamespace, c.From)
+		}
+
+		to := *from
+		to.Name = c.To
+		plan = append(plan, &atlasSchema.ModifyTable{
+			T:       table,
+			Changes: []atlasSchema.Change{&atlasSchema.RenameColumn{From: from, To: &to}},
+		})
+	}
+
+	for _, c := range changes.RenameTables {
+		table, ok := current.Table(c.From)
+		if !ok {
+			return nil, fmt.Errorf("table %s not found", c.From)
+		}
+
+		plan = append(plan, &atlasSchema.RenameTable{
+			From: table,
+			To:   cloneMigrateTableWithNewName(table, c.To),
+		})
+	}
+
+	if len(plan) == 0 {
+		return nil, nil
+	}
+
+	// The schema has the name of the database, which must not be part of the
+	// migration files.
+	return migrateDriver.PlanChanges(ctx, "renames", plan, func(options *atlasMigrate.PlanOptions) {
+		options.SchemaQualifier = new(string)
+	})
+}
+
+// applyPlan executes the plan in a transaction.
+func applyPlan(ctx context.Context, driver dialect.Driver, plan *atlasMigrate.Plan) error {
+	statements := []string{}
+	for _, c := range plan.Changes {
+		statements = append(statements, c.Cmd)
+	}
+
+	done, err := execInTx(ctx, driver, statements)
+	if err != nil && done > 0 && driver.Dialect() == dialect.MySQL {
+		// MySQL commits every change of a table at once.
+		return errors.Join(err, revertPlan(ctx, driver, &atlasMigrate.Plan{Changes: plan.Changes[:done]}))
+	}
+
+	return err
+}
+
+// revertPlan undoes a plan that was applied.
+func revertPlan(ctx context.Context, driver dialect.Driver, plan *atlasMigrate.Plan) error {
+	statements := []string{}
+	for i := len(plan.Changes) - 1; i >= 0; i-- {
+		reverse, err := plan.Changes[i].ReverseStmts()
+		if err != nil {
+			return err
+		}
+		statements = append(statements, reverse...)
+	}
+
+	_, err := execInTx(context.WithoutCancel(ctx), driver, statements)
+	return err
+}
+
+// execInTx also returns how many statements succeeded.
+func execInTx(ctx context.Context, driver dialect.Driver, statements []string) (int, error) {
+	tx, err := driver.Tx(ctx)
+	if err != nil {
+		return 0, err
+	}
+
+	for i, statement := range statements {
+		if err := tx.Exec(ctx, statement, []any{}, nil); err != nil {
+			return i, errors.Join(fmt.Errorf("%s: %w", statement, err), tx.Rollback())
+		}
+	}
+
+	return len(statements), tx.Commit()
+}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"sync/atomic"
 
 	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/entsql"
@@ -34,6 +35,8 @@ type Adapter struct {
 	tables        []*entSchema.Table
 	edgeSpec      map[string]sqlgraph.EdgeSpec
 	typesModels   map[reflect.Type]*Model
+	schemaVersion *atomic.Int64 // counts the reloads that used the connections, see openPgx
+	replaced      atomic.Bool   // the connections belong to a newer client, see Reload
 }
 
 func (d *Adapter) SetSQLDB(db *sql.DB) {
@@ -120,6 +123,10 @@ func (d *Adapter) Query(
 
 // Close closes the underlying driver.
 func (d *Adapter) Close() error {
+	if d.replaced.Load() {
+		return nil
+	}
+
 	return d.driver.Close()
 }
 

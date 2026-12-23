@@ -740,14 +740,12 @@ func (a *App) createAuthProviders() (err error) {
 }
 
 func (a *App) createSchemaBuilder() (err error) {
-	if a.schemaBuilder, err = schema.NewBuilderFromDir(
-		a.schemasDir,
-		a.SystemSchemas()...,
-	); err != nil {
-		return err
-	}
+	a.schemaBuilder, err = a.newSchemaBuilder()
+	return err
+}
 
-	return nil
+func (a *App) newSchemaBuilder() (*schema.Builder, error) {
+	return schema.NewBuilderFromDir(a.schemasDir, a.SystemSchemas()...)
 }
 
 func (a *App) createDBClient() (err error) {

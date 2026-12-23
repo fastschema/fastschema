@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"sync/atomic"
 	"time"
 
 	"entgo.io/ent/dialect"
@@ -67,9 +68,21 @@ func NewEntClient(
 		driverName = config.Driver
 	}
 
-	if db, err = sql.Open(driverName, CreateDBDSN(config)); err != nil {
+	schemaVersion := &atomic.Int64{}
+	if driverName == "pgx" {
+		db, err = openPgx(CreateDBDSN(config), schemaVersion)
+	} else {
+		db, err = sql.Open(driverName, CreateDBDSN(config))
+	}
+	if err != nil {
 		return nil, err
 	}
+
+	defer func() {
+		if err != nil {
+			_ = db.Close()
+		}
+	}()
 
 	configurePool(db, config, driverName)
 
@@ -90,10 +103,11 @@ func NewEntClient(
 		return nil, err
 	}
 
-	entAdapter, ok := adapter.(EntAdapter)
+	entAdapter, ok := adapter.(*Adapter)
 	if !ok {
 		return nil, errors.New("invalid adapter")
 	}
+	entAdapter.schemaVersion = schemaVersion
 
 	if config.LogQueries {
 		dialectDriver = dialect.DebugWithContext(sqlDriver, CreateDebugFN(config))
@@ -157,103 +171,45 @@ func configurePool(sqldb *sql.DB, config *db.Config, driverName string) {
 	}
 }
 
+// Reload returns a client for the new schemas and migrates the database to them.
+//
+// Both clients use the same connections, so requests that still have the old one
+// are not interrupted. The new client owns the connections: closing the old one
+// does nothing. If Reload fails, the old client stays as it is.
+//
+// The database is always migrated once, with the changes. enableMigrations has
+// no effect.
 func (d *Adapter) Reload(
 	ctx context.Context,
 	newSchemaBuilder *schema.Builder,
 	changes *db.Changes,
 	disableForeignKeys bool,
-	enableMigrations ...bool,
+	_ ...bool,
 ) (_ db.Client, err error) {
-	enableMigrations = append(enableMigrations, true)
-	renamedEntTables := make([]*entSchema.Table, 0)
-	newConfig := d.config.Clone()
-
-	if !enableMigrations[0] {
-		newConfig.MigrationMode = "manual"
-	} else {
-		newConfig.MigrationMode = "auto"
+	if d.driver == nil {
+		return nil, errors.New("the client is not connected")
 	}
 
-	newAdapter, err := NewClient(newConfig, newSchemaBuilder)
+	newClient, err := NewDBAdapter(d.config.Clone(), newSchemaBuilder)
 	if err != nil {
 		return nil, err
 	}
 
-	// The application may have changed the limit with sql.DB.SetMaxOpenConns.
-	if d.sqldb != nil && newAdapter.DB() != nil {
-		newAdapter.DB().SetMaxOpenConns(d.sqldb.Stats().MaxOpenConnections)
-	}
-
-	// When a table is renamed, the table with old name will not exist in the schema builder.
-	// Ent won't know about the old table, so any operations on it will fail.
-	// Append the old ent table to the tables list to help ent know about it.
-
-	// When rename a m2m field, there are 2 updates that need to be done:
-	// 1. Rename the m2m field in the junction table
-	// 2. Rename junction table
-	// (1) Can be done via Ent DiffHook.
-	// (2) Can be done via Ent ApplyHook.
-	// The order is (1) then (2): rename the m2m field first, then rename the junction table.
-
-	// (1) To help Ent know about the junction table field was renamed,
-	// we will create a new junction ent table with the new field name.
-	// At that time, the new junction table will has it's new name.
-	// So we need to rename the new junction table to the old name
-	// and add the old junction table to the tables list to help Ent know about it
-	// Ent will then know about the old junction table and be able to rename it's columns.
-
-	if changes != nil && len(changes.RenameTables) > 0 {
-		for _, renameTable := range changes.RenameTables {
-			if !renameTable.IsJunctionTable {
-				continue
-			}
-
-			oldJunctionModel, err := d.Model(renameTable.From)
-			if err != nil {
-				return nil, err
-			}
-
-			newJunctionModel, err := newAdapter.Model(renameTable.To)
-			if err != nil {
-				return nil, err
-			}
-
-			oldEntJunctionModel, ok := oldJunctionModel.(*Model)
-			if !ok {
-				return nil, errors.New("model is not an ent model")
-			}
-
-			newEntJunctionModel, ok := newJunctionModel.(*Model)
-			if !ok {
-				return nil, errors.New("model is not an ent model")
-			}
-
-			newJunctionTable := newEntJunctionModel.GetEntTable()
-			renamedEntTables = append(renamedEntTables, &entSchema.Table{
-				// Override the new junction table name with the old name
-				// to help Ent know about the old junction table columns changes
-				Name:        oldEntJunctionModel.GetEntTable().Name,
-				Columns:     newJunctionTable.Columns,
-				PrimaryKey:  newJunctionTable.PrimaryKey,
-				ForeignKeys: newJunctionTable.ForeignKeys,
-				Indexes:     newJunctionTable.Indexes,
-				Annotation:  newJunctionTable.Annotation,
-			})
-		}
-	}
-
-	if err := d.Close(); err != nil {
-		return nil, err
-	}
-
-	newEntAdapter, ok := newAdapter.(EntAdapter)
+	newAdapter, ok := newClient.(*Adapter)
 	if !ok {
-		return nil, fmt.Errorf("invalid adapter, want EntAdapter, got %T", newAdapter)
+		return nil, fmt.Errorf("invalid adapter, want *Adapter, got %T", newClient)
 	}
 
-	if err = newEntAdapter.Migrate(ctx, changes, disableForeignKeys, renamedEntTables...); err != nil {
+	newAdapter.SetSQLDB(d.sqldb)
+	newAdapter.SetDriver(d.driver)
+	newAdapter.schemaVersion = d.schemaVersion
+
+	if err = newAdapter.Migrate(ctx, changes, disableForeignKeys); err != nil {
 		return nil, err
 	}
+
+	d.schemaVersion.Add(1)
+	d.replaced.Store(true)
 
 	return newAdapter, nil
 }
@@ -268,6 +224,7 @@ func NewDBAdapter(
 		config:        config,
 		migrationDir:  config.MigrationDir,
 		schemaBuilder: schemaBuilder,
+		schemaVersion: &atomic.Int64{},
 		models:        make([]*Model, 0),
 		tables:        make([]*entSchema.Table, 0),
 		edgeSpec:      make(map[string]sqlgraph.EdgeSpec),

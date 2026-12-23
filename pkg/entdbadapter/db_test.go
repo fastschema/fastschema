@@ -148,16 +148,21 @@ func TestAdapterReloadSuccess(t *testing.T) {
 	require.Error(t, err)
 
 	// Success
-	_, err = dbClient.Reload(context.Background(), sb, &db.Changes{
-		RenameTables: []*db.RenameItem{{From: "users", To: "members"}},
+	renamed := createRenamedSchemaBuilder(t, "vehicles")
+	newClient, err := dbClient.Reload(context.Background(), renamed, &db.Changes{
+		RenameTables: []*db.RenameItem{{From: "cars", To: "vehicles"}},
 	}, false, true)
 	require.NoError(t, err)
+	_, err = newClient.Exec(context.Background(), "SELECT id FROM vehicles")
+	require.NoError(t, err)
+
+	// The clients share their connections, only the new one closes them.
+	require.NoError(t, dbClient.Close())
+	require.NoError(t, newClient.DB().Ping())
+	require.NoError(t, newClient.Close())
+	require.Error(t, newClient.DB().Ping())
 
 	// Error database connection
-	adapter := dbClient.(*Adapter)
-	adapter.config = &db.Config{}
-	_, err = dbClient.Reload(context.Background(), sb, &db.Changes{
-		RenameTables: []*db.RenameItem{{From: "users", To: "members"}},
-	}, false, true)
+	_, err = newClient.Reload(context.Background(), renamed, nil, false, true)
 	require.Error(t, err)
 }

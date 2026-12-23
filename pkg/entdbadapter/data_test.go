@@ -1,10 +1,12 @@
 package entdbadapter
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"entgo.io/ent/dialect"
@@ -117,6 +119,17 @@ func createSchemaBuilderFromDir(schemaDir string) *schema.Builder {
 
 func createSchemaBuilder() *schema.Builder {
 	return createSchemaBuilderFromDir("../../tests/integration/db/data/schemas")
+}
+
+// createRenamedSchemaBuilder is createSchemaBuilder with the table cars renamed.
+func createRenamedSchemaBuilder(t *testing.T, name string) *schema.Builder {
+	dir := t.TempDir()
+	require.NoError(t, os.CopyFS(dir, os.DirFS("../../tests/integration/db/data/schemas")))
+	car, err := os.ReadFile(filepath.Join(dir, "car.json"))
+	require.NoError(t, err)
+	car = bytes.Replace(car, []byte(`"namespace": "cars"`), []byte(`"namespace": "`+name+`"`), 1)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "car.json"), car, 0o600))
+	return createSchemaBuilderFromDir(dir)
 }
 
 func createMockAdapter(t *testing.T, configs ...*db.Config) EntAdapter {

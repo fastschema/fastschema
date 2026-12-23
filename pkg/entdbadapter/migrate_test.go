@@ -27,8 +27,8 @@ func TestAdapterMigrate(t *testing.T) {
 		sb,
 	)
 	assert.NoError(t, err)
-	_, err = dbClient.Reload(context.Background(), sb, &db.Changes{
-		RenameTables: []*db.RenameItem{{From: "users", To: "members"}},
+	_, err = dbClient.Reload(context.Background(), createRenamedSchemaBuilder(t, "vehicles"), &db.Changes{
+		RenameTables: []*db.RenameItem{{From: "cars", To: "vehicles"}},
 	}, false, true)
 	require.NoError(t, err)
 }

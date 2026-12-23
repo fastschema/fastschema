@@ -2,6 +2,7 @@ package entdbadapter
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -13,97 +14,97 @@ import (
 	"github.com/fastschema/fastschema/pkg/utils"
 )
 
+// Migrate changes the database to the schemas of the adapter. Tables and columns
+// are renamed first, so that they are compared with the schemas by their new
+// name. If the other changes fail, they get the old name back.
 func (d *Adapter) Migrate(
 	ctx context.Context,
 	changes *db.Changes,
 	disableForeignKeys bool,
 	appendEntTables ...*entSchema.Table,
 ) (err error) {
-	tables := d.tables
 	changes = utils.If(changes == nil, &db.Changes{}, changes)
-	renameTables := changes.RenameTables
-	renameFields := changes.RenameFields
 	migrationDir, err := atlasMigrate.NewLocalDir(d.migrationDir)
 	if err != nil {
 		return err
 	}
 
-	migrateDriver, err := getAtlasMigrateDriver(d.driver.Dialect(), d.sqldb)
+	driver, conn, err := d.migrationDriver(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+
+	atlasDriver, err := getAtlasMigrateDriver(driver.Dialect(), conn)
 	if err != nil {
 		return err
 	}
 
-	// When a table is renamed, it will not exist in the schema builder.
-	// Ent won't know about the old table, so any operations on it will fail.
-	// Append the ent table of the old table to the tables list to help ent know about it.
-	// Ent will then be able to perform the following operations on the old table:
-	// - Rename the old table columns if needed:
-	// 		when a m2m relation is renamed, both junction table name and columns are renamed.
-	// - Rename the old table name.
-
-	tables = append(tables, appendEntTables...)
-	renameTablesPlan, err := getPlanForRenameTables(ctx, migrateDriver, renameTables)
+	renames, err := planRenames(ctx, atlasDriver, changes)
 	if err != nil {
 		return err
 	}
 
-	// if err := atlasMigrate.Validate(migrationDir); err != nil {
-	// 	return fmt.Errorf("validating migration directory: %w", err)
-	// }
-
-	applyHook := entSchema.WithApplyHook(func(next entSchema.Applier) entSchema.Applier {
-		return entSchema.ApplyFunc(func(ctx context.Context, conn entDialect.ExecQuerier, plan *atlasMigrate.Plan) error {
-			defer func() {
-				if len(plan.Changes) > 0 {
-					if err := atlasMigrate.NewPlanner(nil, migrationDir, []atlasMigrate.PlannerOption{
-						atlasMigrate.WithFormatter(sqltool.GolangMigrateFormatter),
-						atlasMigrate.PlanWithChecksum(false),
-					}...).WritePlan(plan); err != nil {
-						panic(fmt.Errorf("writing migration plan: %w", err))
-					}
-				}
-			}()
-
-			if renameTablesPlan != nil {
-				plan.Changes = append(plan.Changes, renameTablesPlan.Changes...)
-			}
-
-			return next.Apply(ctx, conn, plan)
-		})
-	})
+	applied := &atlasMigrate.Plan{Name: "changes"}
+	if renames != nil {
+		if err := applyPlan(ctx, driver, renames); err != nil {
+			return err
+		}
+		applied.Changes = append(applied.Changes, renames.Changes...)
+	}
 
 	migrate, err := d.newEntMigrate(
+		driver,
 		migrationDir,
 		entSchema.WithForeignKeys(!disableForeignKeys),
-		applyHook,
-		entSchema.WithDiffHook(
-			createRenameColumnsHook(renameTables, renameFields),
-		),
+		entSchema.WithApplyHook(func(next entSchema.Applier) entSchema.Applier {
+			return entSchema.ApplyFunc(func(ctx context.Context, conn entDialect.ExecQuerier, plan *atlasMigrate.Plan) error {
+				applied.Changes = append(applied.Changes, plan.Changes...)
+				return next.Apply(ctx, conn, plan)
+			})
+		}),
 	)
+	if err == nil {
+		err = migrate.Create(ctx, append(d.tables, appendEntTables...)...)
+	}
 	if err != nil {
+		if renames != nil {
+			err = errors.Join(err, revertPlan(ctx, driver, renames))
+		}
 		return err
 	}
 
-	if err = migrate.Create(ctx, tables...); err != nil {
-		return err
+	if len(applied.Changes) == 0 {
+		return nil
+	}
+
+	if err := atlasMigrate.NewPlanner(nil, migrationDir,
+		atlasMigrate.WithFormatter(sqltool.GolangMigrateFormatter),
+		atlasMigrate.PlanWithChecksum(false),
+	).WritePlan(applied); err != nil {
+		return fmt.Errorf("writing migration plan: %w", err)
 	}
 
 	return nil
 }
 
 // newEntMigrate creates a new ent migrate instance with common options
-func (d *Adapter) newEntMigrate(dir atlasMigrate.Dir, opts ...entSchema.MigrateOption) (*entSchema.Atlas, error) {
+func (d *Adapter) newEntMigrate(
+	driver entDialect.Driver,
+	dir atlasMigrate.Dir,
+	opts ...entSchema.MigrateOption,
+) (*entSchema.Atlas, error) {
 	migrateOptions := []entSchema.MigrateOption{
 		entSchema.WithDir(dir),
 		entSchema.WithMigrationMode(entSchema.ModeInspect),
-		entSchema.WithDialect(d.driver.Dialect()),
+		entSchema.WithDialect(driver.Dialect()),
 		entSchema.WithFormatter(sqltool.GolangMigrateFormatter),
 		entSchema.WithDropIndex(true),
 		entSchema.WithForeignKeys(true),
 	}
 	migrateOptions = append(migrateOptions, opts...)
 
-	return entSchema.NewMigrate(d.driver, migrateOptions...)
+	return entSchema.NewMigrate(driver, migrateOptions...)
 }
 
 // GenerateMigrationFiles compares current database state with schema and generates migration SQL.
@@ -119,7 +120,7 @@ func (d *Adapter) GenerateMigrationFiles(ctx context.Context, name string) error
 		return fmt.Errorf("failed to create migration dir: %w", err)
 	}
 
-	migrate, err := d.newEntMigrate(migrationDir)
+	migrate, err := d.newEntMigrate(d.driver, migrationDir)
 	if err != nil {
 		return fmt.Errorf("failed to create migrate: %w", err)
 	}
