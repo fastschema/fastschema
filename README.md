@@ -84,9 +84,8 @@ docker run \
 > Visit the following URL to setup the app: http://localhost:8000/dash/setup/?token=lUDRgoTUUNDsjCcitgGFTqwMZQPmYvlU
 ```
 
-Now you can access to the FastSchema setup page by
-visiting [http://localhost:8000/setup?token=\{token\}](http://localhost:8000?token={token}) (The setup token is
-displayed in the terminal).
+Open the setup URL from the terminal to create the admin account. If you lose the password of the only admin later,
+`fastschema reset-admin-password` sets a new one (use `--username` if there is more than one admin).
 
 > **Note:** FastSchema is currently in beta and under active development. We welcome feedback, contributions, and
 > suggestions from the community to help improve the platform and make it more robust and feature-rich.
@@ -187,6 +186,12 @@ The `AUTH` environment variable (or `AuthConfig` in Go) configures how long a lo
 - A new password ends all sessions of the user on all devices, also the one that changed it.
 - The access tokens of a session that has ended are refused at once. If more than one instance of the app is running, the
   others follow after `token_check_cache` seconds. A negative value checks every request against the database.
+
+## Logs
+
+Logs are written to the console and to `data/logs/app.log`. Set `LOG_LEVEL` to `debug` (default), `info`, `warn` or
+`error`. A new file is started after `LOG_MAX_SIZE` MB (default 100), and the last `LOG_MAX_BACKUPS` files (default 10)
+are kept. `-1` turns a limit off.
 
 ## Names of the environment variables
 

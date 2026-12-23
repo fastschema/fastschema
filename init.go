@@ -450,6 +450,9 @@ func (a *App) createLogger() (err error) {
 		a.config.LoggerConfig = &logger.Config{
 			Development: utils.Env("APP_ENV", "development") == "development",
 			LogFile:     path.Join(a.logDir, "app.log"),
+			Level:       utils.Env("LOG_LEVEL"),
+			MaxSize:     utils.EnvInt("LOG_MAX_SIZE"),
+			MaxBackups:  utils.EnvInt("LOG_MAX_BACKUPS"),
 		}
 	}
 

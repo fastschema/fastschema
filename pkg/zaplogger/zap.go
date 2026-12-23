@@ -3,7 +3,6 @@ package zaplogger
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/fastschema/fastschema/logger"
@@ -16,7 +15,7 @@ type ZapLogger struct {
 	logger.LogContext
 
 	config *logger.Config
-	file   *os.File
+	file   *logFile
 }
 
 // Close closes the log file. Messages that are logged later are only written to
@@ -36,18 +35,19 @@ func NewZapLogger(config *logger.Config) (_ *ZapLogger, err error) {
 	defaultLogLevel := zapcore.DebugLevel
 	core := zapcore.NewNopCore()
 
-	var logFile *os.File
+	if config.Level != "" {
+		if defaultLogLevel, err = zapcore.ParseLevel(config.Level); err != nil {
+			return nil, err
+		}
+	}
+
+	var file *logFile
 	if config.LogFile != "" {
-		if err := os.MkdirAll(filepath.Dir(config.LogFile), 0755); err != nil {
+		if file, err = openLogFile(config); err != nil {
 			return nil, err
 		}
 
-		logFile, err = os.OpenFile(config.LogFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-		if err != nil {
-			return nil, err
-		}
-
-		core = zapcore.NewCore(zapcore.NewJSONEncoder(zapConfig), zapcore.AddSync(logFile), defaultLogLevel)
+		core = zapcore.NewCore(zapcore.NewJSONEncoder(zapConfig), zapcore.AddSync(file), defaultLogLevel)
 	}
 
 	if !config.DisableConsole {
@@ -74,7 +74,7 @@ func NewZapLogger(config *logger.Config) (_ *ZapLogger, err error) {
 		Logger:     zapLogger,
 		LogContext: logger.LogContext{},
 		config:     config,
-		file:       logFile,
+		file:       file,
 	}, nil
 }
 

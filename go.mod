@@ -42,6 +42,7 @@ require (
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/text v0.45.0
 	golang.org/x/xerrors v0.0.0-20240903120638-7835f813f4da
+	gopkg.in/natefinch/lumberjack.v2 v2.2.1
 )
 
 require (

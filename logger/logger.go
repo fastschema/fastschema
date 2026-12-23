@@ -13,6 +13,9 @@ type Config struct {
 	LogFile        string `json:"log_file"`
 	CallerSkip     int    `json:"caller_skip"`
 	DisableConsole bool   `json:"disable_console"`
+	Level          string `json:"level"`       // debug (default), info, warn or error
+	MaxSize        int    `json:"max_size"`    // MB after which a new file is started (default 100), -1: no limit
+	MaxBackups     int    `json:"max_backups"` // old files to keep (default 10), -1: all
 }
 
 func (c *Config) Clone() *Config {
@@ -21,6 +24,9 @@ func (c *Config) Clone() *Config {
 		LogFile:        c.LogFile,
 		CallerSkip:     c.CallerSkip,
 		DisableConsole: c.DisableConsole,
+		Level:          c.Level,
+		MaxSize:        c.MaxSize,
+		MaxBackups:     c.MaxBackups,
 	}
 }
 
