@@ -65,6 +65,11 @@ func (cs *ContentService) List(c fs.Context, _ any) (*Pagination, error) {
 		return nil, err
 	}
 
+	order := c.Arg("sort", "-"+model.Schema().PrimaryKeyName())
+	if err := access.Order(model.Schema(), order); err != nil {
+		return nil, err
+	}
+
 	total, err := model.Query(predicates...).Count(c, &db.QueryOption{})
 	if err != nil {
 		return nil, errors.BadRequest(err.Error())
@@ -74,9 +79,9 @@ func (cs *ContentService) List(c fs.Context, _ any) (*Pagination, error) {
 	limit := uint(c.ArgInt("limit", 10))
 	query := model.Query(predicates...).
 		Select(columns...).
-		Limit(uint(c.ArgInt("limit", 10))).
+		Limit(limit).
 		Offset((page - 1) * limit).
-		Order(c.Arg("sort", "-"+model.Schema().PrimaryKeyName()))
+		Order(order)
 
 	// Apply relation options if provided
 	if relationOptions != nil {

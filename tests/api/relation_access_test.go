@@ -106,3 +106,27 @@ func TestRelationAccess(t *testing.T) {
 		assert.Equal(t, 403, resp.Code)
 	})
 }
+
+// Password hashes are never returned, so filters and orders must not tell anything
+// about them either.
+func TestPasswordsCannotBeCompared(t *testing.T) {
+	app := CreateTestApp(t)
+	filter := url.QueryEscape(`{"$or":[{"username":"x"},{"password":{"$like":"$%"}}]}`)
+	for name, request := range map[string]string{
+		"filter":            "/api/content/user?filter=" + filter,
+		"related filter":    "/api/content/role?filter=" + url.QueryEscape(`{"users.password":{"$like":"$%"}}`),
+		"filter in options": "/api/content/role?select=users&select_options=" + url.QueryEscape(`{"users":{"filter":{"password":{"$like":"$%"}}}}`),
+		"order":             "/api/content/user?sort=password",
+		"order in options":  "/api/content/role?select=users&select_options=" + url.QueryEscape(`{"users":{"sort":"-password"}}`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			resp, body := app.Get(request, app.adminToken)
+			assert.Equal(t, 400, resp.Code, body)
+		})
+	}
+
+	resp, _ := app.Put("/api/content/user/update?filter="+filter, map[string]any{"active": true}, app.adminToken)
+	assert.Equal(t, 400, resp.Code)
+	resp, _ = app.Delete("/api/content/user/delete?filter="+filter, app.adminToken)
+	assert.Equal(t, 400, resp.Code)
+}
