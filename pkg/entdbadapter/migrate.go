@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	atlasMigrate "ariga.io/atlas/sql/migrate"
-	"ariga.io/atlas/sql/sqltool"
 	entDialect "entgo.io/ent/dialect"
 	entSchema "entgo.io/ent/dialect/sql/schema"
 	"github.com/fastschema/fastschema/db"
@@ -46,7 +45,7 @@ func (d *Adapter) Migrate(
 		return err
 	}
 
-	applied := &atlasMigrate.Plan{Name: "changes"}
+	applied := &atlasMigrate.Plan{Name: AutoMigrationName}
 	if renames != nil {
 		if err := applyPlan(ctx, driver, renames); err != nil {
 			return err
@@ -82,11 +81,16 @@ func (d *Adapter) Migrate(
 		return nil
 	}
 
+	formatter := &migrationFormatter{dir: d.migrationDir}
 	if err := atlasMigrate.NewPlanner(nil, migrationDir,
-		atlasMigrate.WithFormatter(sqltool.GolangMigrateFormatter),
+		atlasMigrate.PlanFormat(formatter),
 		atlasMigrate.PlanWithChecksum(false),
 	).WritePlan(applied); err != nil {
 		return fmt.Errorf("writing migration plan: %w", err)
+	}
+
+	if err := d.recordMigration(ctx, driver, formatter.version); err != nil {
+		managed.warnf("cannot mark %s_%s as applied: %v", formatter.version, AutoMigrationName, err)
 	}
 
 	return nil
@@ -102,7 +106,7 @@ func (d *Adapter) newEntMigrate(
 		entSchema.WithDir(dir),
 		entSchema.WithMigrationMode(entSchema.ModeInspect),
 		entSchema.WithDialect(driver.Dialect()),
-		entSchema.WithFormatter(sqltool.GolangMigrateFormatter),
+		entSchema.WithFormatter(&migrationFormatter{dir: d.migrationDir}),
 		entSchema.WithDropIndex(true),
 		entSchema.WithForeignKeys(true),
 	}
@@ -115,7 +119,7 @@ func (d *Adapter) newEntMigrate(
 // This method uses ent's Atlas integration to generate migration files in the migration directory.
 func (d *Adapter) GenerateMigrationFiles(ctx context.Context, name string) error {
 	if name == "" {
-		name = "changes"
+		name = AutoMigrationName
 	}
 
 	// Create a local migration directory
@@ -139,6 +143,16 @@ func (d *Adapter) GenerateMigrationFiles(ctx context.Context, name string) error
 	migrate, err := d.newEntMigrate(driver, migrationDir, entSchema.WithDiffHook(managed.diff(ctx)))
 	if err != nil {
 		return fmt.Errorf("failed to create migrate: %w", err)
+	}
+
+	// NamedDiff refuses files that are not in the checksum file, like those of
+	// automatic migrations and those written by hand.
+	checksum, err := migrationDir.Checksum()
+	if err != nil {
+		return fmt.Errorf("failed to read migration dir: %w", err)
+	}
+	if err := atlasMigrate.WriteSumFile(migrationDir, checksum); err != nil {
+		return fmt.Errorf("failed to write checksum: %w", err)
 	}
 
 	// Use NamedDiff to generate migration files without applying them

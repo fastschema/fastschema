@@ -6,16 +6,24 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	atlasMigrate "ariga.io/atlas/sql/migrate"
+	"ariga.io/atlas/sql/mysql"
+	"ariga.io/atlas/sql/postgres"
+	"ariga.io/atlas/sql/sqlite"
+	"entgo.io/ent/dialect"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/entdbadapter"
+	"github.com/fastschema/fastschema/pkg/utils"
 )
 
 func MigrationNew(c context.Context, client db.Client, name string) (*fs.MigrationFile, error) {
-	version := GenerateVersion()
+	version := entdbadapter.NextMigrationVersion(client.Config().MigrationDir)
 	mf := &fs.MigrationFile{
 		Version: version,
 		Name:    SanitizeMigrationName(name),
@@ -34,6 +42,11 @@ func MigrationNew(c context.Context, client db.Client, name string) (*fs.Migrati
 }
 
 func MigrationGenerate(c context.Context, client db.Client, name string) error {
+	before, err := LoadMigrationFiles(client.Config().MigrationDir)
+	if err != nil {
+		return fmt.Errorf("failed to load migration files: %w", err)
+	}
+
 	if err := client.GenerateMigrationFiles(c, name); err != nil {
 		return err
 	}
@@ -44,8 +57,9 @@ func MigrationGenerate(c context.Context, client db.Client, name string) error {
 		return fmt.Errorf("failed to reload migration files: %w", err)
 	}
 
-	if len(files) == 0 {
-		return fmt.Errorf("migration reported success but no files found")
+	if len(files) == len(before) {
+		fmt.Println("The database already matches the schemas, no migration was generated")
+		return nil
 	}
 
 	mf := files[len(files)-1]
@@ -55,7 +69,12 @@ func MigrationGenerate(c context.Context, client db.Client, name string) error {
 	return nil
 }
 
-func MigrationUp(c context.Context, client db.Client, count int) ([]*fs.MigrationFile, error) {
+// MigrationUp applies the pending migrations, or the first count of them.
+//
+// If fake is true, they are only recorded as applied. This is for a database that
+// already has their changes. The files of automatic migrations are always only
+// recorded if the app migrates automatically: it did so when it was started.
+func MigrationUp(c context.Context, client db.Client, count int, fake ...bool) ([]*fs.MigrationFile, error) {
 	_, pending, err := MigrationStatus(c, client)
 	if err != nil {
 		return nil, err
@@ -70,48 +89,78 @@ func MigrationUp(c context.Context, client db.Client, count int) ([]*fs.Migratio
 	}
 
 	// Read all migration SQL files before starting transaction
-	for _, mf := range pending {
+	statements := make([][]string, len(pending))
+	for i, mf := range pending {
 		if err := ReadMigrationSQL(mf); err != nil {
+			return nil, fmt.Errorf("failed to read migration %s: %w", mf.Version, err)
+		}
+
+		if len(fake) > 0 && fake[0] || isAutoMigration(client, mf) {
+			continue
+		}
+
+		if statements[i], err = splitStatements(client.Dialect(), mf.UpSQL); err != nil {
 			return nil, fmt.Errorf("failed to read migration %s: %w", mf.Version, err)
 		}
 	}
 
-	applied := make([]*fs.MigrationFile, 0, len(pending))
-
 	// Execute all migrations within a single transaction
-	err = db.WithTx(client, c, func(tx db.Client) error {
-		for _, mf := range pending {
-			if err := executeMigration(c, mf.UpSQL, tx); err != nil {
+	err = withMigrationTx(c, client, statements, func(tx db.Client) error {
+		for i, mf := range pending {
+			if err := checkCopies(c, tx, mf, statements[i]); err != nil {
+				return fmt.Errorf("failed to apply migration %s: %w", mf.Version, err)
+			}
+
+			if err := executeMigration(c, statements[i], tx); err != nil {
 				return fmt.Errorf("failed to apply migration %s: %w", mf.Version, err)
 			}
 
 			if err := RecordAppliedMigration(c, tx, mf); err != nil {
 				return fmt.Errorf("failed to record migration %s: %w", mf.Version, err)
 			}
-
-			now := time.Now()
-			mf.AppliedAt = &now
-			applied = append(applied, mf)
 		}
 		return nil
 	})
-
 	if err != nil {
 		return nil, err
 	}
 
-	if len(applied) == 0 {
-		fmt.Println("No pending migrations to apply")
-		return nil, nil
+	now := time.Now()
+	fmt.Printf("Applied %d migration(s):\n", len(pending))
+	for i, mf := range pending {
+		mf.AppliedAt = &now
+		note := utils.If(statements[i] == nil, " (only recorded)", "")
+		fmt.Printf("  - %s_%s%s\n", mf.Version, mf.Name, note)
 	}
 
-	fmt.Printf("Applied %d migration(s):\n", len(applied))
-	for _, mf := range applied {
-		fmt.Printf("  - %s_%s\n", mf.Version, mf.Name)
-	}
-
-	return applied, nil
+	return pending, nil
 }
+
+// isAutoMigration reports if the app applied the changes of the file itself.
+func isAutoMigration(client db.Client, mf *fs.MigrationFile) bool {
+	return client.Config().MigrationMode != "manual" && mf.Name == entdbadapter.AutoMigrationName
+}
+
+func withMigrationTx(
+	c context.Context,
+	client db.Client,
+	migrations [][]string,
+	fn func(tx db.Client) error,
+) error {
+	adapter, ok := client.(*entdbadapter.Adapter)
+	if !ok {
+		return db.WithTx(client, c, fn)
+	}
+
+	disableForeignKeys := false
+	for _, statements := range migrations {
+		disableForeignKeys = disableForeignKeys || slices.ContainsFunc(statements, foreignKeysOff.MatchString)
+	}
+
+	return adapter.WithMigrationTx(c, disableForeignKeys, fn)
+}
+
+var foreignKeysOff = regexp.MustCompile(`(?i)^PRAGMA\s+foreign_keys\s*=\s*(off|0|false|no)\b`)
 
 func MigrationDown(c context.Context, client db.Client, count int) ([]*fs.MigrationFile, error) {
 	appliedMigs, _, err := MigrationStatus(c, client)
@@ -138,7 +187,15 @@ func MigrationDown(c context.Context, client db.Client, count int) ([]*fs.Migrat
 	}
 
 	// Read all migration SQL files and validate before starting transaction
-	for _, mf := range toRollback {
+	statements := make([][]string, len(toRollback))
+	for i, mf := range toRollback {
+		if isAutoMigration(client, mf) {
+			return nil, fmt.Errorf(
+				"migration %s was applied by the app, which would do it again: change the schemas or use the manual migration mode",
+				mf.Version,
+			)
+		}
+
 		if err := ReadMigrationSQL(mf); err != nil {
 			return nil, fmt.Errorf("failed to read migration %s: %w", mf.Version, err)
 		}
@@ -146,14 +203,18 @@ func MigrationDown(c context.Context, client db.Client, count int) ([]*fs.Migrat
 		if strings.TrimSpace(mf.DownSQL) == "" {
 			return nil, fmt.Errorf("migration %s has no down script", mf.Version)
 		}
+
+		if statements[i], err = splitStatements(client.Dialect(), mf.DownSQL); err != nil {
+			return nil, fmt.Errorf("failed to read migration %s: %w", mf.Version, err)
+		}
 	}
 
 	rolledBack := make([]*fs.MigrationFile, 0, count)
 
 	// Execute all rollbacks within a single transaction
-	err = db.WithTx(client, c, func(tx db.Client) error {
-		for _, mf := range toRollback {
-			if err := executeMigration(c, mf.DownSQL, tx); err != nil {
+	err = withMigrationTx(c, client, statements, func(tx db.Client) error {
+		for i, mf := range toRollback {
+			if err := executeMigration(c, statements[i], tx); err != nil {
 				return fmt.Errorf("failed to rollback migration %s: %w", mf.Version, err)
 			}
 
@@ -233,9 +294,10 @@ func MigrationStatus(c context.Context, client db.Client) (applied, pending []*f
 	return applied, pending, nil
 }
 
-// GenerateVersion creates a timestamp-based version string
+// GenerateVersion creates a timestamp-based version string. It is in UTC like the
+// versions of generated files.
 func GenerateVersion() string {
-	return time.Now().Format("20060102150405")
+	return time.Now().UTC().Format("20060102150405")
 }
 
 // ParseMigrationFilename extracts version and name from filename
@@ -402,19 +464,9 @@ func RemoveAppliedMigration(ctx context.Context, client db.Client, version strin
 	return nil
 }
 
-// executeMigration runs the SQL in the migration
-func executeMigration(ctx context.Context, sqlContent string, client db.Client) error {
-	if strings.TrimSpace(sqlContent) == "" {
-		return nil
-	}
-
-	// Split by semicolons and execute each statement
-	statements := SplitSQLStatements(sqlContent)
+// executeMigration runs the statements of the migration
+func executeMigration(ctx context.Context, statements []string, client db.Client) error {
 	for _, stmt := range statements {
-		stmt = strings.TrimSpace(stmt)
-		if stmt == "" || strings.HasPrefix(stmt, "--") {
-			continue
-		}
 		if _, err := client.Exec(ctx, stmt); err != nil {
 			return fmt.Errorf("failed to execute SQL: %w\nStatement: %s", err, stmt)
 		}
@@ -423,21 +475,76 @@ func executeMigration(ctx context.Context, sqlContent string, client db.Client) 
 	return nil
 }
 
-// SplitSQLStatements splits SQL content by semicolons, handling edge cases
-func SplitSQLStatements(content string) []string {
-	// Simple split - handles most cases
-	// For complex cases with stored procedures, users should use transactions
-	statements := strings.Split(content, ";")
-	result := make([]string, 0, len(statements))
+var copyRows = regexp.MustCompile("^INSERT INTO `new_([^`]+)` \\(([^)]*)\\) SELECT ")
+
+// checkCopies finds automatic migrations that a SQLite database already has. The
+// statements for other databases fail then, but SQLite would copy the table again
+// without its latest columns.
+func checkCopies(ctx context.Context, tx db.Client, mf *fs.MigrationFile, statements []string) error {
+	if tx.Dialect() != dialect.SQLite || mf.Name != entdbadapter.AutoMigrationName {
+		return nil
+	}
 
 	for _, stmt := range statements {
-		stmt = strings.TrimSpace(stmt)
-		if stmt != "" {
-			result = append(result, stmt)
+		matches := copyRows.FindStringSubmatch(stmt)
+		if matches == nil {
+			continue
+		}
+
+		columns, err := tx.Query(ctx, "SELECT name FROM pragma_table_info(?)", matches[1])
+		if err != nil {
+			return err
+		}
+		for _, column := range columns {
+			if name := column.GetString("name"); !strings.Contains(matches[2], "`"+name+"`") {
+				return fmt.Errorf(
+					"the values of the column %s.%s would be lost, use --fake if the database already has the changes",
+					matches[1], name,
+				)
+			}
 		}
 	}
 
-	return result
+	return nil
+}
+
+// splitStatements returns the statements without the comments before them. It
+// knows the strings, comments and blocks of the dialect.
+func splitStatements(dialectName, content string) ([]string, error) {
+	scan := atlasMigrate.Stmts
+	switch dialectName {
+	case dialect.MySQL:
+		scan = (&mysql.Driver{}).ScanStmts
+	case dialect.Postgres:
+		scan = (&postgres.Driver{}).ScanStmts
+	case dialect.SQLite:
+		scan = (&sqlite.Driver{}).ScanStmts
+	}
+
+	scanned, err := scan(content)
+	if err != nil {
+		return nil, err
+	}
+
+	statements := make([]string, 0, len(scanned))
+	for _, stmt := range scanned {
+		if text := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(stmt.Text), ";")); text != "" {
+			statements = append(statements, text)
+		}
+	}
+
+	return statements, nil
+}
+
+// SplitSQLStatements splits SQL content by semicolons. Content that cannot be
+// split is returned as one statement.
+func SplitSQLStatements(content string) []string {
+	statements, err := splitStatements("", content)
+	if err != nil {
+		return []string{content}
+	}
+
+	return statements
 }
 
 // SanitizeMigrationName converts a name to a valid migration filename component

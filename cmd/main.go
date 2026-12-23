@@ -165,6 +165,10 @@ func main() {
 								Usage:   "Number of migrations to apply (0 = all)",
 								Value:   0,
 							},
+							&cli.BoolFlag{
+								Name:  "fake",
+								Usage: "Only record the migrations as applied, for a database that already has their changes",
+							},
 						},
 						Action: func(c *cli.Context) error {
 							app := utils.Must(fastschema.New(&fs.Config{
@@ -175,6 +179,7 @@ func main() {
 								c.Context,
 								app.DB(),
 								c.Int("count"),
+								c.Bool("fake"),
 							)
 							return err
 						},
