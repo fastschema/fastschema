@@ -44,7 +44,7 @@ func TestRoleServiceUpdate(t *testing.T) {
 	}`)))
 	resp = utils.Must(testApp.server.Test(req))
 	defer func() { assert.NoError(t, resp.Body.Close()) }()
-	assert.Equal(t, 500, resp.StatusCode)
+	assert.Equal(t, 400, resp.StatusCode)
 
 	// Case 5: Permission compile error (name unchanged — same as existing "User")
 	req = httptest.NewRequest("PUT", fmt.Sprintf("/api/role/%v", userRoleID), bytes.NewReader([]byte(`{
@@ -58,7 +58,7 @@ func TestRoleServiceUpdate(t *testing.T) {
 	}`)))
 	resp = utils.Must(testApp.server.Test(req))
 	defer func() { assert.NoError(t, resp.Body.Close()) }()
-	assert.Equal(t, 500, resp.StatusCode)
+	assert.Equal(t, 400, resp.StatusCode)
 
 	// Case 6: Valid Payload, update role and permissions (name unchanged)
 	// Current permissions: content.blog.list=allow, content.blog.detail=deny, content.blog.meta=notset

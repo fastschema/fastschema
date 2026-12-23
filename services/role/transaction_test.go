@@ -27,7 +27,7 @@ func TestFailedRoleChangesAreNotStored(t *testing.T) {
 	// An invalid rule would keep the app from starting.
 	assert.Equal(t, 400, send("POST", "/api/role", `{"name":"bad rule","rule":"this is not valid {{{"}`))
 	assert.Equal(t, 0, count(db.EQ("name", "bad rule")))
-	assert.NotEqual(t, 200, send("POST", "/api/role",
+	assert.Equal(t, 400, send("POST", "/api/role",
 		`{"name":"bad permission","permissions":[{"resource":"a","value":"not valid {{{"}]}`))
 	assert.Equal(t, 0, count(db.EQ("name", "bad permission")))
 
@@ -38,6 +38,6 @@ func TestFailedRoleChangesAreNotStored(t *testing.T) {
 	assert.Equal(t, "$context.User().Active", good.Rule)
 	assert.Len(t, good.Permissions, 1)
 
-	assert.NotEqual(t, 200, send("PUT", "/api/role/"+good.ID.String(), `{"$set":{"rule":"not valid {{{"}}`))
+	assert.Equal(t, 400, send("PUT", "/api/role/"+good.ID.String(), `{"$set":{"rule":"not valid {{{"}}`))
 	assert.Equal(t, 1, count(db.EQ("rule", "$context.User().Active")))
 }

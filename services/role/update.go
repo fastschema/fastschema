@@ -95,7 +95,7 @@ func (rs *RoleService) UpdateRole(
 	}
 
 	if err := checkRule(updateRoleData); err != nil {
-		return nil, errors.InternalServerError(err.Error())
+		return nil, err
 	}
 
 	if _, err := db.Update[*fs.Role](c, tx, updateRoleData, []*db.Predicate{db.EQ("id", id)}); err != nil {
