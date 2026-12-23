@@ -18,14 +18,14 @@ type SchemasExport struct {
 }
 
 func (ss *SchemaService) Export(c fs.Context, schemasExport *SchemasExport) (any, error) {
-	if len(*schemasExport.Schemas) == 0 {
+	if schemasExport.Schemas == nil || len(*schemasExport.Schemas) == 0 {
 		return nil, errors.BadRequest("schemas is required")
 	}
 
 	schemasIsNotExist := make([]string, 0)
 	for _, sc := range *schemasExport.Schemas {
 		currentSchemaFile := fmt.Sprintf("%s/%s.json", ss.app.SchemaBuilder().Dir(), sc)
-		if !utils.IsFileExists(currentSchemaFile) {
+		if checkSchemaName(sc) != nil || !utils.IsFileExists(currentSchemaFile) {
 			schemasIsNotExist = append(schemasIsNotExist, sc)
 		}
 	}

@@ -1,8 +1,9 @@
 package schemaservice
 
 import (
+	"encoding/json"
 	"fmt"
-	"os"
+	"io"
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
@@ -10,65 +11,96 @@ import (
 	"github.com/fastschema/fastschema/schema"
 )
 
+const maxImportSize = 5 * 1024 * 1024
+
 func (ss *SchemaService) Import(c fs.Context, _ any) (fs.Map, error) {
-	// upload to tmp dir
 	files, err := c.Files()
 	if err != nil {
 		return nil, err
 	}
 
 	// check if total files size > 5MB
-	totalSize := 0
+	totalSize := uint64(0)
 	for _, file := range files {
-		totalSize += int(file.Size)
+		totalSize += file.Size
 	}
-	if totalSize > 5*1024*1024 {
+	if totalSize > maxImportSize {
 		return nil, errors.BadRequest("total files size should be less than 5MB")
 	}
 
-	// upload files to tmp dir
-	randomTpmSchemaDir := utils.RandomString(16)
-	tmpDir := fmt.Sprintf("%s/%s", ss.app.Disk().Root(), randomTpmSchemaDir)
-	defer os.RemoveAll(tmpDir)
+	newSchemas := map[string]*schema.Schema{}
 	for _, file := range files {
-		filePath := fmt.Sprintf("%s/%s", randomTpmSchemaDir, file.Name)
-		file.Path = filePath
-		if _, err := ss.app.Disk().Put(c, file); err != nil {
-			c.Logger().Errorf("Error uploading file: %s", err)
+		s := &schema.Schema{}
+		data, err := io.ReadAll(file.Reader)
+		if err != nil {
 			return nil, err
 		}
+		if err := json.Unmarshal(data, s); err != nil {
+			return nil, errors.BadRequest("could not read file '%s': %s", file.Name, err.Error())
+		}
+		if err := checkSchemaName(s.Name); err != nil {
+			return nil, err
+		}
+		if _, ok := newSchemas[s.Name]; ok {
+			return nil, errors.BadRequest("schema '%s' is defined in two files", s.Name)
+		}
+		newSchemas[s.Name] = s
 	}
 
-	// get all schemas from directory
-	schemas, err := schema.GetSchemasFromDir(tmpDir + "/")
-	if err != nil {
-		return nil, err
-	}
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
 
-	// validate one by one schema with the following rules
-	for _, sc := range schemas {
-		currentSchemaFile := fmt.Sprintf("%s/%s.json", ss.app.SchemaBuilder().Dir(), sc.Name)
-		if utils.IsFileExists(currentSchemaFile) {
+	for name := range newSchemas {
+		if utils.IsFileExists(ss.app.SchemaBuilder().SchemaFile(name)) {
 			return nil, errors.BadRequest("schema already exists in current system")
 		}
 	}
 
-	_, err = schema.NewBuilderFromDir(tmpDir)
-	if err != nil {
+	if err := ss.change(c, func(dir string) error {
+		if err := saveSchemas(dir, newSchemas); err != nil {
+			return err
+		}
+
+		// Report mistakes of the files, such as unknown target schemas.
+		if err := ss.checkImport(newSchemas); err != nil {
+			return err
+		}
+
+		// Existing schemas get the fields for the relations of the new ones.
+		changed := map[string]*schema.Schema{}
+		for _, s := range newSchemas {
+			if err := ss.addBackReferences(s, newSchemas, changed); err != nil {
+				return err
+			}
+		}
+
+		return saveSchemas(dir, changed)
+	}); err != nil {
 		return nil, err
 	}
 
-	for _, sc := range schemas {
-		schemaFile := fmt.Sprintf("%s/%s.json", ss.app.SchemaBuilder().Dir(), sc.Name)
-		if err := sc.SaveToFile(schemaFile); err != nil {
-			return nil, errors.InternalServerError("could not save schema")
+	return fs.Map{"message": "Schema imported"}, nil
+}
+
+// checkImport validates the new schemas and that the targets of their relations
+// are known.
+func (ss *SchemaService) checkImport(newSchemas map[string]*schema.Schema) error {
+	for _, s := range newSchemas {
+		if err := s.Clone().Init(false); err != nil {
+			return fmt.Errorf("schema '%s': %w", s.Name, err)
+		}
+
+		for _, field := range s.Fields {
+			if !field.Type.IsRelationType() || field.Type.IsFileType() {
+				continue
+			}
+
+			_, isNew := newSchemas[field.Relation.TargetSchemaName]
+			if _, err := ss.app.SchemaBuilder().Schema(field.Relation.TargetSchemaName); err != nil && !isNew {
+				return schema.NewRelationNodeError(s, field)
+			}
 		}
 	}
 
-	if err := ss.app.Reload(c, nil); err != nil {
-		c.Logger().Errorf("could not reload app: %s", err.Error())
-		return nil, errors.InternalServerError("could not reload app: %s", err.Error())
-	}
-
-	return fs.Map{"message": "Schema imported"}, nil
+	return nil
 }

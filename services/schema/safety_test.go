@@ -1,0 +1,189 @@
+package schemaservice_test
+
+import (
+	"bytes"
+	"errors"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/pkg/restfulresolver"
+	"github.com/fastschema/fastschema/pkg/utils"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func send(t *testing.T, server *restfulresolver.Server, method, url, body string) (int, string) {
+	t.Helper()
+	resp, err := server.Test(httptest.NewRequest(method, url, strings.NewReader(body)), -1)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+
+	return resp.StatusCode, utils.Must(utils.ReadCloserToString(resp.Body))
+}
+
+// readDir returns the content of the files of a directory.
+func readDir(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	for _, entry := range utils.Must(os.ReadDir(dir)) {
+		if !entry.IsDir() {
+			files[entry.Name()] = string(utils.Must(os.ReadFile(filepath.Join(dir, entry.Name()))))
+		}
+	}
+
+	return files
+}
+
+func relationField(name, target, targetField string) string {
+	return `{"type":"relation","name":"` + name + `","label":"` + name + `","relation":{"schema":"` + target +
+		`","field":"` + targetField + `","type":"o2m","owner":false,"optional":true}}`
+}
+
+func blogWith(fields ...string) string {
+	return strings.Replace(testBlogJSON, `"fields": [`, `"fields": [`+strings.Join(fields, ",")+",", 1)
+}
+
+func TestSchemaNamesMustNotLeaveTheDirectory(t *testing.T) {
+	app, _, server := createSchemaService(t, nil)
+	outside := filepath.Join(filepath.Dir(app.schemaDir), "outside.json")
+	require.NoError(t, os.WriteFile(outside, []byte(`{"secret":true}`), 0600))
+	t.Cleanup(func() { _ = os.Remove(outside) })
+
+	status, body := send(t, server, "POST", "/schema/export", `{"schemas":["../outside"]}`)
+	assert.Equal(t, 404, status, body)
+	assert.NotContains(t, body, "secret")
+
+	for _, name := range []string{"../escaped", `..\\escaped`, "a/b", "a.b", ".hidden", ""} {
+		status, body = send(t, server, "POST", "/schema", strings.Replace(testBlogJSON, `"name": "blog"`, `"name": "`+name+`"`, 1))
+		assert.Contains(t, []int{400, 422}, status, name+body)
+
+		status, body = send(t, server, "PUT", "/schema/category", `{"schema":`+strings.Replace(testCategoryJSON, `"name": "category"`, `"name": "`+name+`"`, 1)+`}`)
+		assert.Contains(t, []int{400, 422}, status, name+body)
+	}
+	assert.NoFileExists(t, filepath.Join(filepath.Dir(app.schemaDir), "escaped.json"))
+	assert.Len(t, readDir(t, app.schemaDir), 1)
+
+	status, body = send(t, server, "POST", "/schema/export", `{}`)
+	assert.Equal(t, 400, status, body)
+}
+
+func TestFailedSchemaChangesAreUndone(t *testing.T) {
+	fail := false
+	app, _, server := createSchemaService(t, &testSchemaSeviceConfig{
+		extraSchemas: map[string]string{"tag": testTagJSON},
+		reloadFn: func(*db.Changes) error {
+			if fail {
+				fail = false
+				return errors.New("migration failed")
+			}
+			return nil
+		},
+	})
+	status, body := send(t, server, "POST", "/schema", blogWith(relationField("tags", "tag", "blogs")))
+	require.Equal(t, 200, status, body)
+	before := readDir(t, app.schemaDir)
+	post := strings.NewReplacer(`"blog"`, `"post"`, `"blogs"`, `"posts"`).Replace(testBlogJSON)
+
+	for name, change := range map[string]func() (int, string){
+		"create": func() (int, string) {
+			return send(t, server, "POST", "/schema", strings.Replace(post, `"fields": [`, `"fields": [`+relationField("tag", "tag", "posts")+",", 1))
+		},
+		"delete": func() (int, string) { return send(t, server, "DELETE", "/schema/blog", "") },
+		"import": func() (int, string) {
+			writer, content := createFileBody(t, "post", post)
+			require.NoError(t, writer.Close())
+			req := httptest.NewRequest("POST", "/schema/import", content)
+			req.Header.Set("Content-Type", writer.FormDataContentType())
+			resp := utils.Must(server.Test(req, -1))
+			defer resp.Body.Close()
+			return resp.StatusCode, utils.Must(utils.ReadCloserToString(resp.Body))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fail = true
+			status, body := change()
+			assert.Equal(t, 500, status)
+			assert.Contains(t, body, "migration failed")
+			assert.Equal(t, before, readDir(t, app.schemaDir))
+			assert.Nil(t, app.Schema("tag").Field("posts"))
+			assert.NotNil(t, app.Schema("tag").Field("blogs"))
+		})
+	}
+}
+
+func TestRejectedSchemaDoesNotChangeOthers(t *testing.T) {
+	app, _, server := createSchemaService(t, nil)
+	before := readDir(t, app.schemaDir)
+
+	// The label field does not exist.
+	invalid := strings.Replace(blogWith(relationField("category", "category", "blogs")), `"label_field": "name"`, `"label_field": "nope"`, 1)
+	status, body := send(t, server, "POST", "/schema", invalid)
+	assert.Equal(t, 422, status, body)
+	assert.Nil(t, app.Schema("category").Field("blogs"))
+	assert.Equal(t, before, readDir(t, app.schemaDir))
+}
+
+func TestDeleteSchemaWithRelationToSystemSchema(t *testing.T) {
+	app, _, server := createSchemaService(t, nil)
+	status, body := send(t, server, "POST", "/schema", blogWith(
+		relationField("author", "user", "blogs"),
+		`{"type":"file","name":"image","label":"Image","optional":true}`,
+	))
+	require.Equal(t, 200, status, body)
+	require.NotNil(t, app.Schema("user").Field("blogs"))
+
+	status, body = send(t, server, "DELETE", "/schema/blog", "")
+	assert.Equal(t, 200, status, body)
+	assert.Nil(t, app.Schema("user").Field("blogs"))
+	assert.NoFileExists(t, filepath.Join(app.schemaDir, "blog.json"))
+
+	status, body = send(t, server, "DELETE", "/schema/user", "")
+	assert.Equal(t, 400, status, body)
+	assert.NotNil(t, app.Schema("role").Field("users"))
+}
+
+func TestImportSchemaWithRelationToExistingSchema(t *testing.T) {
+	app, _, server := createSchemaService(t, nil)
+	writer, content := createFileBody(t, "blog", blogWith(
+		relationField("category", "category", "blogs"),
+		`{"type":"file","name":"image","label":"Image","optional":true}`,
+	))
+	require.NoError(t, writer.Close())
+	req := httptest.NewRequest("POST", "/schema/import", bytes.NewReader(content.Bytes()))
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	resp := utils.Must(server.Test(req, -1))
+	defer resp.Body.Close()
+	body := utils.Must(utils.ReadCloserToString(resp.Body))
+	require.Equal(t, 200, resp.StatusCode, body)
+	assert.NotNil(t, app.Schema("category").Field("blogs"))
+	assert.NotNil(t, app.Schema("blog").Field("image"))
+	assert.Empty(t, utils.Must(os.ReadDir(app.disks[0].Root())), "temporary files must not be on a disk")
+}
+
+func TestRenameSchemaToExistingSchema(t *testing.T) {
+	app, _, server := createSchemaService(t, &testSchemaSeviceConfig{extraSchemas: map[string]string{"tag": testTagJSON}})
+	before := readDir(t, app.schemaDir)
+
+	for _, name := range []string{"category", "user"} {
+		status, body := send(t, server, "PUT", "/schema/tag", `{"schema":`+strings.Replace(testTagJSON, `"name": "tag"`, `"name": "`+name+`"`, 1)+`}`)
+		assert.Equal(t, 400, status, body)
+	}
+	status, body := send(t, server, "PUT", "/schema/user", `{"schema":`+testBlogJSON+`}`)
+	assert.Equal(t, 400, status, body)
+	assert.Equal(t, before, readDir(t, app.schemaDir))
+	assert.NoDirExists(t, "backup", "the backup must be next to the schemas")
+}
+
+func TestRejectedUpdateLeavesNoBackup(t *testing.T) {
+	app, _, server := createSchemaService(t, nil)
+	status, body := send(t, server, "PUT", "/schema/category", `{"schema":`+strings.Replace(testCategoryJSON, `"label_field": "name"`, `"label_field": "nope"`, 1)+`}`)
+	assert.NotEqual(t, 200, status, body)
+	entries, err := os.ReadDir(filepath.Join(filepath.Dir(app.schemaDir), "backup"))
+	if err == nil {
+		assert.Empty(t, entries)
+	}
+}

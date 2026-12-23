@@ -32,6 +32,7 @@ func createFileBody(t *testing.T, schemaName string, schemaContent string) (*mul
 	mw := multipart.NewWriter(body)
 	file, err := os.Open(filePath)
 	assert.NoError(t, err)
+	defer file.Close()
 
 	w, err := mw.CreateFormFile("field", filePath)
 	assert.NoError(t, err)
@@ -120,8 +121,10 @@ func TestSchemaServiceImport(t *testing.T) {
 	mw = multipart.NewWriter(body)
 	categoryFile, err := os.Open(categoryPath)
 	assert.NoError(t, err)
+	defer categoryFile.Close()
 	blogFile, err := os.Open(blogPath)
 	assert.NoError(t, err)
+	defer blogFile.Close()
 
 	w, err := mw.CreateFormFile("field", categoryPath)
 
@@ -185,8 +188,10 @@ func TestSchemaServiceImport(t *testing.T) {
 	mw = multipart.NewWriter(body)
 	categoryFile, err = os.Open(categoryPath)
 	assert.NoError(t, err)
+	defer categoryFile.Close()
 	blogFile, err = os.Open(blogPath)
 	assert.NoError(t, err)
+	defer blogFile.Close()
 
 	w, err = mw.CreateFormFile("field", categoryPath)
 
