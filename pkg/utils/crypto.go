@@ -37,15 +37,14 @@ func SecureRandomBytes(length int) ([]byte, error) {
 }
 
 func RandomString(length int) string {
-	result := make([]byte, length)
-	bufferSize := int(float64(length) * 1.3)
-	for i, j, randomBytes := 0, 0, []byte{}; i < length; j++ {
-		if j%bufferSize == 0 {
-			randomBytes, _ = SecureRandomBytes(bufferSize)
-		}
-		if idx := int(randomBytes[j%length] & letterIdxMask); idx < len(letterBytes) {
-			result[i] = letterBytes[idx]
-			i++
+	result := make([]byte, 0, max(length, 0))
+	for len(result) < length {
+		// About one of five bytes is not a letter. crypto/rand never returns an error.
+		randomBytes, _ := SecureRandomBytes((length-len(result))*4/3 + 1)
+		for _, b := range randomBytes {
+			if idx := int(b & letterIdxMask); idx < len(letterBytes) && len(result) < length {
+				result = append(result, letterBytes[idx])
+			}
 		}
 	}
 
@@ -106,6 +105,11 @@ func CheckHash(input, hash string) error {
 
 	if decodedHash, err = base64.RawStdEncoding.DecodeString(parts[5]); err != nil {
 		return err
+	}
+
+	// An empty hash is equal to the empty key of any input.
+	if len(decodedHash) == 0 {
+		return errors.New("invalid hash")
 	}
 
 	cfg.KeyLen = uint32(len(decodedHash))
