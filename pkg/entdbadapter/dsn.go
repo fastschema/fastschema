@@ -65,14 +65,19 @@ func CreateDBDSN(config *db.Config) string {
 
 	case "sqlite":
 		if name, ok := strings.CutPrefix(config.Name, ":memory:"); ok {
-			return fmt.Sprintf("file:/fastschema_%s.db?vfs=memdb&_fk=1&_pragma=foreign_keys(1)", sqlitePath.Replace(name))
+			return fmt.Sprintf("file:/fastschema_%s.db?vfs=memdb&_fk=1&%s", sqlitePath.Replace(name), sqliteOptions)
 		}
 
-		return fmt.Sprintf("file:%s?cache=shared&_fk=1&_pragma=foreign_keys(1)", sqlitePath.Replace(config.Name))
+		return fmt.Sprintf("file:%s?cache=shared&_fk=1&%s", sqlitePath.Replace(config.Name), sqliteOptions)
 	}
 
 	return ""
 }
+
+// sqliteOptions makes queries wait while another connection writes, instead of failing
+// with "database is locked". SQLite does not wait if a transaction that has read
+// something starts to write, so transactions are locked for writing from the start.
+const sqliteOptions = "_txlock=immediate&_pragma=busy_timeout(10000)&_pragma=foreign_keys(1)"
 
 // sqlitePath escapes the characters that end the path of a URI.
 var sqlitePath = strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23")

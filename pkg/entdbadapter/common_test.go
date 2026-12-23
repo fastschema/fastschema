@@ -141,10 +141,10 @@ func TestCreateDBDSN(t *testing.T) {
 	assert.Equal(t, expectedPGXDSN, CreateDBDSN(config))
 
 	config.Driver = "sqlite"
-	expectedSQLiteDSN := "file:database?cache=shared&_fk=1&_pragma=foreign_keys(1)"
+	expectedSQLiteDSN := "file:database?cache=shared&_fk=1&_txlock=immediate&_pragma=busy_timeout(10000)&_pragma=foreign_keys(1)"
 	assert.Equal(t, expectedSQLiteDSN, CreateDBDSN(config))
 	config.Name = ":memory:"
-	expectedSQLiteMemoryDSN := "file:/fastschema_.db?vfs=memdb&_fk=1&_pragma=foreign_keys(1)"
+	expectedSQLiteMemoryDSN := "file:/fastschema_.db?vfs=memdb&_fk=1&_txlock=immediate&_pragma=busy_timeout(10000)&_pragma=foreign_keys(1)"
 	assert.Equal(t, expectedSQLiteMemoryDSN, CreateDBDSN(config))
 }
 
