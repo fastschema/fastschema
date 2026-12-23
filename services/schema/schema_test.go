@@ -159,7 +159,7 @@ func (s testApp) Disk(names ...string) fs.Disk {
 }
 
 func (s *testApp) Reload(ctx context.Context, changes *db.Changes) error {
-	s.sb = utils.Must(schema.NewBuilderFromDir(s.schemaDir))
+	s.sb = utils.Must(schema.NewBuilderFromDir(s.schemaDir, fs.SystemSchemaTypes...))
 	s.db = utils.Must(entdbadapter.NewTestClient(utils.Must(os.MkdirTemp("", "migrations")), s.sb))
 
 	if s.reloadFn != nil {

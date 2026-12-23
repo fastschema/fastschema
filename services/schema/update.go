@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -31,12 +32,16 @@ type SchemaUpdate struct {
 	newSchemaBuilder     *schema.Builder           // the new schema builder used to store the new schema files
 	updateSchemas        map[string]*schema.Schema // schemas that need to be updated, includes: current schema, related schemas
 	systemSchemas        []any                     // inherited system schemas, like User, Role, etc.
+	applied              bool                      // the new schema files are in the current directory
 }
 
 func (ss *SchemaService) Update(
 	c fs.Context,
 	updateData *SchemaUpdateData,
 ) (_ *schema.Schema, err error) {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+
 	currentSchemaBuilderDir := ss.app.SchemaBuilder().Dir()
 	su := &SchemaUpdate{
 		updateData:           updateData,
@@ -53,7 +58,23 @@ func (ss *SchemaService) Update(
 		return nil, errors.BadRequest("schema update data is required")
 	}
 
+	if su.updateData.Data.Name != su.currentSchema.Name {
+		if err := checkSchemaName(su.updateData.Data.Name); err != nil {
+			return nil, err
+		}
+		if su.currentSchema.IsSystemSchema {
+			return nil, errors.BadRequest("system schema '%s' cannot be renamed", su.currentSchema.Name)
+		}
+		if _, err := su.currentSchemaBuilder.Schema(su.updateData.Data.Name); err == nil {
+			return nil, errors.BadRequest("schema '%s' already exists", su.updateData.Data.Name)
+		}
+	}
+
 	if err := su.update(); err != nil {
+		// Nothing was changed, so the copy of the schemas is not needed as a backup.
+		if su.newSchemaBuilderDir != "" && !su.applied {
+			_ = os.RemoveAll(su.newSchemaBuilderDir)
+		}
 		return nil, err
 	}
 
@@ -474,8 +495,13 @@ func (su *SchemaUpdate) renameDir() error {
 	}
 
 	if err := os.Rename(su.newSchemaBuilderDir, currentSchemaDir); err != nil {
+		if e := os.Rename(backupDir, currentSchemaDir); e != nil {
+			su.applied = true
+			return fmt.Errorf("%w; the current schemas are in %s: %w", err, backupDir, e)
+		}
 		return err
 	}
+	su.applied = true
 
 	if err := os.Rename(backupDir, su.newSchemaBuilderDir); err != nil {
 		return err
@@ -485,13 +511,13 @@ func (su *SchemaUpdate) renameDir() error {
 }
 
 func (su *SchemaUpdate) createNewSchemaDir() error {
-	schemasDir := su.currentSchemaBuilder.Dir()
-	parentDir := path.Join(path.Dir(schemasDir), "backup")
+	schemasDir := filepath.Clean(su.currentSchemaBuilder.Dir())
+	parentDir := filepath.Join(filepath.Dir(schemasDir), "backup")
 	now := time.Now()
-	schemaDirName := path.Base(schemasDir)
+	schemaDirName := filepath.Base(schemasDir)
 	backupDirName := fmt.Sprintf("%s_%s", schemaDirName, now.Format("2006_01_02_150405_.000000"))
 	backupDirName = strings.ReplaceAll(backupDirName, ".", "")
-	su.newSchemaBuilderDir = path.Join(parentDir, backupDirName)
+	su.newSchemaBuilderDir = filepath.Join(parentDir, backupDirName)
 
 	if err := os.MkdirAll(su.newSchemaBuilderDir, 0755); err != nil {
 		return err

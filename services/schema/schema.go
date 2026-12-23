@@ -2,6 +2,7 @@ package schemaservice
 
 import (
 	"context"
+	"sync"
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
@@ -18,10 +19,11 @@ type AppLike interface {
 
 type SchemaService struct {
 	app AppLike
+	mu  sync.Mutex // held while the schema files are changed
 }
 
 func New(app AppLike) *SchemaService {
-	ss := &SchemaService{app}
+	ss := &SchemaService{app: app}
 
 	return ss
 }
