@@ -755,19 +755,20 @@ func (a *App) createDBClient() (err error) {
 
 	if a.config.DBConfig == nil {
 		a.config.DBConfig = &db.Config{
-			Driver:             utils.Env("DB_DRIVER", "sqlite"),
-			Name:               utils.Env("DB_NAME"),
-			User:               utils.Env("DB_USER"),
-			Pass:               utils.Env("DB_PASS"),
-			Host:               utils.Env("DB_HOST", "localhost"),
-			Port:               utils.Env("DB_PORT"),
-			LogQueries:         utils.Env("DB_LOGGING", "false") == "true",
-			DisableForeignKeys: utils.Env("DB_DISABLE_FOREIGN_KEYS", "false") == "true",
-			UseSoftDeletes:     utils.Env("DB_USE_SOFT_DELETES", "false") == "true",
-			MaxOpenConns:       utils.EnvInt("DB_MAX_OPEN_CONNS"),
-			MaxIdleConns:       utils.EnvInt("DB_MAX_IDLE_CONNS"),
-			ConnMaxIdleTime:    utils.EnvInt("DB_CONN_MAX_IDLE_TIME"),
-			ConnMaxLifetime:    utils.EnvInt("DB_CONN_MAX_LIFETIME"),
+			Driver:                 utils.Env("DB_DRIVER", "sqlite"),
+			Name:                   utils.Env("DB_NAME"),
+			User:                   utils.Env("DB_USER"),
+			Pass:                   utils.Env("DB_PASS"),
+			Host:                   utils.Env("DB_HOST", "localhost"),
+			Port:                   utils.Env("DB_PORT"),
+			LogQueries:             utils.Env("DB_LOGGING", "false") == "true",
+			DisableForeignKeys:     utils.Env("DB_DISABLE_FOREIGN_KEYS", "false") == "true",
+			UseSoftDeletes:         utils.Env("DB_USE_SOFT_DELETES", "false") == "true",
+			MigrationDropUnmanaged: utils.Env("DB_MIGRATION_DROP_UNMANAGED", "false") == "true",
+			MaxOpenConns:           utils.EnvInt("DB_MAX_OPEN_CONNS"),
+			MaxIdleConns:           utils.EnvInt("DB_MAX_IDLE_CONNS"),
+			ConnMaxIdleTime:        utils.EnvInt("DB_CONN_MAX_IDLE_TIME"),
+			ConnMaxLifetime:        utils.EnvInt("DB_CONN_MAX_LIFETIME"),
 		}
 	}
 

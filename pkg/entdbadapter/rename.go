@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	atlasMigrate "ariga.io/atlas/sql/migrate"
 	atlasSchema "ariga.io/atlas/sql/schema"
@@ -101,8 +102,8 @@ func applyPlan(ctx context.Context, driver dialect.Driver, plan *atlasMigrate.Pl
 // revertPlan undoes a plan that was applied.
 func revertPlan(ctx context.Context, driver dialect.Driver, plan *atlasMigrate.Plan) error {
 	statements := []string{}
-	for i := len(plan.Changes) - 1; i >= 0; i-- {
-		reverse, err := plan.Changes[i].ReverseStmts()
+	for _, change := range slices.Backward(plan.Changes) {
+		reverse, err := change.ReverseStmts()
 		if err != nil {
 			return err
 		}

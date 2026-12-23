@@ -149,6 +149,12 @@ type Config struct {
 	UseSoftDeletes     bool          `json:"use_soft_deletes"`
 	Hooks              func() *Hooks `json:"-"`
 
+	// MigrationDropUnmanaged makes the tables of the schemas exactly like the
+	// schemas: indexes, foreign keys and checks that are not declared are dropped,
+	// and other column types are changed back. By default, a migration only does
+	// so for what an earlier migration created, and logs what it leaves.
+	MigrationDropUnmanaged bool `json:"migration_drop_unmanaged"`
+
 	// MaxOpenConns limits the connections of this instance. Further queries wait
 	// for a free one. 0 means 25 for MySQL and PostgreSQL and no limit for SQLite,
 	// a negative value means no limit.
@@ -172,23 +178,24 @@ type Config struct {
 
 func (c *Config) Clone() *Config {
 	return &Config{
-		Driver:             c.Driver,
-		Name:               c.Name,
-		Host:               c.Host,
-		Port:               c.Port,
-		User:               c.User,
-		Pass:               c.Pass,
-		Logger:             c.Logger,
-		LogQueries:         c.LogQueries,
-		MigrationDir:       c.MigrationDir,
-		MigrationMode:      c.MigrationMode,
-		DisableForeignKeys: c.DisableForeignKeys,
-		UseSoftDeletes:     c.UseSoftDeletes,
-		Hooks:              c.Hooks,
-		MaxOpenConns:       c.MaxOpenConns,
-		MaxIdleConns:       c.MaxIdleConns,
-		ConnMaxIdleTime:    c.ConnMaxIdleTime,
-		ConnMaxLifetime:    c.ConnMaxLifetime,
+		Driver:                 c.Driver,
+		Name:                   c.Name,
+		Host:                   c.Host,
+		Port:                   c.Port,
+		User:                   c.User,
+		Pass:                   c.Pass,
+		Logger:                 c.Logger,
+		LogQueries:             c.LogQueries,
+		MigrationDir:           c.MigrationDir,
+		MigrationMode:          c.MigrationMode,
+		DisableForeignKeys:     c.DisableForeignKeys,
+		UseSoftDeletes:         c.UseSoftDeletes,
+		Hooks:                  c.Hooks,
+		MigrationDropUnmanaged: c.MigrationDropUnmanaged,
+		MaxOpenConns:           c.MaxOpenConns,
+		MaxIdleConns:           c.MaxIdleConns,
+		ConnMaxIdleTime:        c.ConnMaxIdleTime,
+		ConnMaxLifetime:        c.ConnMaxLifetime,
 	}
 }
 

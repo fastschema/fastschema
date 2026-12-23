@@ -40,6 +40,7 @@ func (d *Adapter) Migrate(
 		return err
 	}
 
+	managed := loadManagedObjects(ctx, d.config, driver, atlasDriver, disableForeignKeys)
 	renames, err := planRenames(ctx, atlasDriver, changes)
 	if err != nil {
 		return err
@@ -52,11 +53,13 @@ func (d *Adapter) Migrate(
 		}
 		applied.Changes = append(applied.Changes, renames.Changes...)
 	}
+	managed.rename(changes)
 
 	migrate, err := d.newEntMigrate(
 		driver,
 		migrationDir,
 		entSchema.WithForeignKeys(!disableForeignKeys),
+		entSchema.WithDiffHook(managed.diff(ctx)),
 		entSchema.WithApplyHook(func(next entSchema.Applier) entSchema.Applier {
 			return entSchema.ApplyFunc(func(ctx context.Context, conn entDialect.ExecQuerier, plan *atlasMigrate.Plan) error {
 				applied.Changes = append(applied.Changes, plan.Changes...)
@@ -73,6 +76,7 @@ func (d *Adapter) Migrate(
 		}
 		return err
 	}
+	managed.save(ctx, true)
 
 	if len(applied.Changes) == 0 {
 		return nil
@@ -120,19 +124,29 @@ func (d *Adapter) GenerateMigrationFiles(ctx context.Context, name string) error
 		return fmt.Errorf("failed to create migration dir: %w", err)
 	}
 
-	migrate, err := d.newEntMigrate(d.driver, migrationDir)
+	driver, conn, err := d.migrationDriver(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+
+	atlasDriver, err := getAtlasMigrateDriver(driver.Dialect(), conn)
+	if err != nil {
+		return err
+	}
+
+	managed := loadManagedObjects(ctx, d.config, driver, atlasDriver, false)
+	migrate, err := d.newEntMigrate(driver, migrationDir, entSchema.WithDiffHook(managed.diff(ctx)))
 	if err != nil {
 		return fmt.Errorf("failed to create migrate: %w", err)
 	}
 
 	// Use NamedDiff to generate migration files without applying them
-	if err = migrate.NamedDiff(ctx, name, d.tables...); err != nil {
-		// ErrNoPlan means no changes detected
-		if strings.Contains(err.Error(), "no plan") {
-			return nil
-		}
+	// ErrNoPlan means no changes detected
+	if err = migrate.NamedDiff(ctx, name, d.tables...); err != nil && !strings.Contains(err.Error(), "no plan") {
 		return fmt.Errorf("failed to generate diff: %w", err)
 	}
+	managed.save(ctx, false)
 
 	return nil
 }
