@@ -33,15 +33,15 @@ func (t *emailToken) sessionID() uuid.UUID {
 // returned together with ERR_TOKEN_EXPIRED. It does not check if the token has
 // been used: see checkEmailTokenUnused and useEmailToken.
 //
-// Tokens without a purpose are accepted for every purpose: links that were sent
-// before tokens had one, and tokens made with utils.CreateConfirmationToken.
+// Tokens without a purpose are rejected. That includes links that were sent
+// before tokens had one and tokens made with utils.CreateConfirmationToken.
 func (la *LocalProvider) parseEmailToken(token string, purpose utils.TokenPurpose) (*emailToken, error) {
 	if token == "" {
 		return nil, ERR_INVALID_TOKEN
 	}
 
 	data, err := utils.ParseConfirmationToken(token, la.appKey())
-	if err != nil || (data.Purpose != "" && data.Purpose != purpose) {
+	if err != nil || data.Purpose != purpose {
 		return nil, ERR_INVALID_TOKEN
 	}
 

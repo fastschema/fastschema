@@ -131,21 +131,21 @@ func TestCreateConfirmationUrl(t *testing.T) {
 
 	// Invalid key size
 	{
-		url, err := auth.CreateConfirmationURL("http://localhost:8080/confirm", "", user)
+		url, err := auth.CreateConfirmationURL("http://localhost:8080/confirm", "", user, utils.TokenPurposeRecovery)
 		assert.Error(t, err)
 		assert.Empty(t, url)
 	}
 
 	// Invalid base URL
 	{
-		url, err := auth.CreateConfirmationURL(":", testKey, user)
+		url, err := auth.CreateConfirmationURL(":", testKey, user, utils.TokenPurposeRecovery)
 		assert.Error(t, err)
 		assert.Empty(t, url)
 	}
 
 	// Success
 	{
-		url, err := auth.CreateConfirmationURL("http://localhost:8080/confirm", testKey, user)
+		url, err := auth.CreateConfirmationURL("http://localhost:8080/confirm", testKey, user, utils.TokenPurposeRecovery)
 		assert.NoError(t, err)
 		assert.Contains(t, url, "http://localhost:8080/confirm?token=")
 	}

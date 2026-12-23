@@ -246,7 +246,7 @@ func TestLocalAuthActivation(t *testing.T) {
 	}
 
 	// Case 2: Success
-	token := utils.Must(utils.CreateConfirmationToken(config.user01ID, config.key))
+	token := utils.Must(utils.CreatePurposeToken(config.user01ID, utils.TokenPurposeActivation, config.key))
 	{
 		req := httptest.NewRequest("POST", "/user/activate?token="+token, bytes.NewReader([]byte(`{"token": "`+token+`"}`)))
 		resp, _ := server.Test(req)
@@ -317,7 +317,7 @@ func TestLocalAuthSendActivationLink(t *testing.T) {
 	{
 		expiredTime := time.Now().Add(-time.Hour * 48)
 		nonExistentUserID := uuid.MustParse("00000000-0000-0000-0000-000000999999")
-		token := utils.Must(utils.CreateConfirmationToken(nonExistentUserID, config.key, expiredTime))
+		token := utils.Must(utils.CreatePurposeToken(nonExistentUserID, utils.TokenPurposeActivation, config.key, expiredTime))
 		req := httptest.NewRequest(
 			"POST", "/user/activate/send",
 			bytes.NewReader([]byte(`{"token": "`+token+`"}`)),
@@ -331,7 +331,7 @@ func TestLocalAuthSendActivationLink(t *testing.T) {
 	// Case 4: Success
 	{
 		expiredTime := time.Now().Add(-time.Hour * 48)
-		token := utils.Must(utils.CreateConfirmationToken(config.user01ID, config.key, expiredTime))
+		token := utils.Must(utils.CreatePurposeToken(config.user01ID, utils.TokenPurposeActivation, config.key, expiredTime))
 		req := httptest.NewRequest(
 			"POST", "/user/activate/send",
 			bytes.NewReader([]byte(`{"token": "`+token+`"}`)),
@@ -439,7 +439,7 @@ func TestLocalAuthRecoverCheck(t *testing.T) {
 
 	// Case 2: Success
 	{
-		token := utils.Must(utils.CreateConfirmationToken(config.user01ID, config.key))
+		token := utils.Must(utils.CreatePurposeToken(config.user01ID, utils.TokenPurposeRecovery, config.key))
 		req := httptest.NewRequest(
 			"POST", "/user/recover/check",
 			bytes.NewReader([]byte(`{"token": "`+token+`"}`)),
@@ -473,7 +473,7 @@ func TestLocalAuthResetPassword(t *testing.T) {
 
 	// Case 2: Invalid password (not match)
 	{
-		token := utils.Must(utils.CreateConfirmationToken(config.user01ID, config.key))
+		token := utils.Must(utils.CreatePurposeToken(config.user01ID, utils.TokenPurposeRecovery, config.key))
 		req := httptest.NewRequest(
 			"POST", "/user/recover/reset",
 			bytes.NewReader([]byte(`{"token": "`+token+`", "password": "123", "password_confirmation": "1234"}`)),
@@ -486,7 +486,7 @@ func TestLocalAuthResetPassword(t *testing.T) {
 
 	// Case 3: Success
 	{
-		token := utils.Must(utils.CreateConfirmationToken(config.user01ID, config.key))
+		token := utils.Must(utils.CreatePurposeToken(config.user01ID, utils.TokenPurposeRecovery, config.key))
 		req := httptest.NewRequest(
 			"POST", "/user/recover/reset",
 			bytes.NewReader([]byte(`{"token": "`+token+`", "password": "123", "password_confirmation": "123"}`)),
@@ -498,7 +498,7 @@ func TestLocalAuthResetPassword(t *testing.T) {
 
 	// Case 4: Update password failed
 	{
-		token := utils.Must(utils.CreateConfirmationToken(config.user01ID, config.key))
+		token := utils.Must(utils.CreatePurposeToken(config.user01ID, utils.TokenPurposeRecovery, config.key))
 		assert.NoError(t, config.db.Close())
 		req := httptest.NewRequest(
 			"POST", "/user/recover/reset",
@@ -551,28 +551,29 @@ func TestLocalAuthEmailTokens(t *testing.T) {
 		assert.Equal(t, 200, call("send", expired))
 	})
 
-	tokens := map[string]func() string{
-		"with purpose": func() string { return tokenFrom(auth.CreateRecoveryEmail) },
-		// Links that were sent before tokens had a purpose.
-		"without purpose": func() string { return utils.Must(utils.CreateConfirmationToken(config.user01ID, config.key)) },
-	}
-	for name, token := range tokens {
-		t.Run("recovery works once, "+name, func(t *testing.T) {
-			token := token()
-			assert.Equal(t, 200, call("check", token))
-			assert.Equal(t, 200, call("check", token))
-			assert.Equal(t, 200, call("reset", token))
-			// Logging out from all devices removes the sessions of the user.
-			_, err := db.Builder[*fs.Session](config.db).
-				Where(db.EQ("user_id", config.user01ID)).
-				Delete(context.Background())
-			assert.NoError(t, err)
-			assert.Equal(t, 400, call("check", token))
-			assert.Equal(t, 400, call("reset", token))
-			assert.Equal(t, 400, call("reset", strings.ToUpper(token)))
-			assert.Equal(t, 400, call("activate", token))
-		})
-	}
+	t.Run("a token without a purpose is rejected", func(t *testing.T) {
+		token := utils.Must(utils.CreateConfirmationToken(config.user01ID, config.key))
+		for _, name := range []string{"activate", "check", "reset"} {
+			assert.Equal(t, 400, call(name, token))
+		}
+		expired := utils.Must(utils.CreateConfirmationToken(config.user01ID, config.key, time.Now().Add(-time.Hour)))
+		assert.Equal(t, 400, call("send", expired))
+	})
+
+	t.Run("recovery works once", func(t *testing.T) {
+		token := tokenFrom(auth.CreateRecoveryEmail)
+		assert.Equal(t, 200, call("check", token))
+		assert.Equal(t, 200, call("check", token))
+		assert.Equal(t, 200, call("reset", token))
+		// Logging out from all devices removes the sessions of the user.
+		_, err := db.Builder[*fs.Session](config.db).
+			Where(db.EQ("user_id", config.user01ID)).
+			Delete(context.Background())
+		assert.NoError(t, err)
+		assert.Equal(t, 400, call("check", token))
+		assert.Equal(t, 400, call("reset", token))
+		assert.Equal(t, 400, call("reset", strings.ToUpper(token)))
+	})
 
 	t.Run("activation works once", func(t *testing.T) {
 		setActive(false)

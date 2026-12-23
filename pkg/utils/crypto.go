@@ -188,7 +188,7 @@ type ConfirmationData struct {
 }
 
 // CreateConfirmationToken creates a token that is not bound to a purpose.
-// Prefer CreatePurposeToken, whose tokens are accepted for one action only.
+// The activation and recovery endpoints do not accept it: use CreatePurposeToken.
 func CreateConfirmationToken(
 	userID uuid.UUID,
 	key string,

@@ -29,8 +29,9 @@ func SendConfirmationEmail(la *LocalProvider, logger logger.Logger, mail *fs.Mai
 	}
 }
 
-func CreateConfirmationURL(baseURL, appKey string, user *fs.User, purposes ...utils.TokenPurpose) (string, error) {
-	purpose := append(purposes, "")[0]
+// CreateConfirmationURL creates a link with a token for the given purpose. The
+// token only works for the endpoints of that purpose.
+func CreateConfirmationURL(baseURL, appKey string, user *fs.User, purpose utils.TokenPurpose) (string, error) {
 	if token, err := utils.CreatePurposeToken(user.ID, purpose, appKey); err != nil {
 		return "", err
 	} else {
