@@ -8,6 +8,7 @@ import (
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var modelSchemaJSON = `{
@@ -673,4 +674,61 @@ func TestCreateRelationFieldPredicates(t *testing.T) {
 		assert.Equal(t, "cars", result[0].Field)
 		assert.Equal(t, OpIN, result[0].Operator)
 	})
+}
+
+func carFilterSchema(t *testing.T) (*schema.Builder, *schema.Schema) {
+	schemas := map[string]*schema.Schema{}
+	for _, definition := range []string{modelSchemaJSON, carSchemaJSON, userSchemaJSON} {
+		s, err := schema.NewSchemaFromJSON(definition)
+		require.NoError(t, err)
+		schemas[s.Name] = s
+	}
+	sb, err := schema.NewBuilderFromSchemas(t.TempDir(), schemas)
+	require.NoError(t, err)
+	return sb, schemas["car"]
+}
+
+func TestFilterSpecialValues(t *testing.T) {
+	sb, car := carFilterSchema(t)
+	filter := func(object string) ([]*Predicate, error) {
+		return CreatePredicatesFromFilterObject(sb, car, object)
+	}
+
+	for object, expected := range map[string]*Predicate{
+		`{"name":null}`:           Null("name", true),
+		`{"name":{"$eq":null}}`:   Null("name", true),
+		`{"name":{"$neq":null}}`:  Null("name", false),
+		`{"name":{"$in":[]}}`:     In("name", []any{}),
+		`{"name":{"$nin":[]}}`:    NotIn("name", []any{}),
+		`{"name":{"$in":["a"]}}`:  In("name", []any{"a"}),
+		`{"name":{"$null":true}}`: Null("name", true),
+	} {
+		predicates, err := filter(object)
+		require.NoError(t, err, object)
+		assert.Equal(t, []*Predicate{expected}, predicates, object)
+	}
+
+	for _, object := range []string{
+		`{"$or":[]}`, `{"$or":[{}]}`, `{"$and":[{},{}]}`, `{"$or":[{"$and":[{}]}]}`, `{"name":{"$eq":nope}}`,
+	} {
+		assert.NotPanics(t, func() {
+			_, err := filter(object)
+			require.Error(t, err, object)
+		})
+	}
+}
+
+func TestRelationFilterWithOperators(t *testing.T) {
+	sb, car := carFilterSchema(t)
+	object := `{"$or":[{"name":"a"},{"$and":[{"name":"b"},{"name":{"$like":"c%"}}]}]}`
+	expected := utils.Must(CreatePredicatesFromFilterObject(sb, car, object))
+
+	options, err := ParseRelationOptions(`{"users":{"filter":` + object + `}}`)
+	require.NoError(t, err)
+	predicates, err := CreatePredicatesFromRelationFilter(sb, car, options["users"].Filter)
+	require.NoError(t, err)
+	assert.Equal(t, expected, predicates)
+
+	_, err = CreatePredicatesFromRelationFilter(sb, car, map[string]any{"$or": []any{"a"}})
+	require.Error(t, err)
 }

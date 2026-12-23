@@ -172,7 +172,7 @@ func createObjectPredicates(
 
 	for pair := filterObject.First(); pair != nil; pair = pair.Next() {
 		if pair.Key == "$or" || pair.Key == "$and" {
-			opEntities, ok := pair.Value.([]*entity.Entity)
+			opEntities, ok := filterEntities(pair.Value)
 			if !ok {
 				return nil, errors.New("invalid $or/$and value")
 			}
@@ -194,6 +194,10 @@ func createObjectPredicates(
 					opPredicates = append(opPredicates, objectPredicates...)
 				}
 				// opPredicates = append(opPredicates, objectPredicates...)
+			}
+
+			if len(opPredicates) == 0 {
+				return nil, filterError(fmt.Errorf("%s has no conditions", pair.Key))
 			}
 
 			op := utils.If(pair.Key == "$or", Or, And)
@@ -309,6 +313,41 @@ func createObjectPredicates(
 	return predicates, nil
 }
 
+// filterEntities returns the objects of an $or/$and value. The filters of relation
+// options are created from maps, which do not have entities in their arrays.
+func filterEntities(value any) ([]*entity.Entity, bool) {
+	if entities, ok := value.([]*entity.Entity); ok {
+		return entities, true
+	}
+
+	values, ok := value.([]any)
+	if !ok {
+		return nil, false
+	}
+
+	entities := make([]*entity.Entity, 0, len(values))
+	for _, value := range values {
+		object, ok := value.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		entities = append(entities, entity.NewEntityFromMap(object))
+	}
+
+	return entities, true
+}
+
+// filterValues returns the values of an $in/$nin array. An empty array in JSON is
+// an empty slice of entities.
+func filterValues(value any) ([]any, bool) {
+	if entities, ok := value.([]*entity.Entity); ok && len(entities) == 0 {
+		return []any{}, true
+	}
+
+	values, ok := value.([]any)
+	return values, ok
+}
+
 // createRelationFieldPredicates creates predicates for a relation field without dot notation.
 // This handles implicit PK filtering like {"country": 1} or {"country": {"$in": [1, 2, 3]}}.
 // Unlike createFieldPredicate, this doesn't validate the value type since the actual
@@ -349,8 +388,19 @@ func createPredicatesFromValue(fieldName string, value any, field *schema.Field)
 				return nil, filterError(fmt.Errorf("invalid operator %s for field %s", p.Key, fieldName))
 			}
 
+			opValue := p.Value
+			if values, ok := filterValues(opValue); ok {
+				opValue = values
+			}
+
+			// A comparison with NULL is never true.
+			if field != nil && opValue == nil && (op == OpEQ || op == OpNEQ) {
+				predicates = append(predicates, Null(fieldName, op == OpEQ))
+				continue
+			}
+
 			// Validate value type if field is provided (skip for relation fields)
-			if field != nil && op != OpNULL && !field.IsValidValue(p.Value) {
+			if field != nil && op != OpNULL && !field.IsValidValue(opValue) {
 				return nil, filterError(fmt.Errorf(
 					"invalid value for field %s.%s (%s) = %v (%T)",
 					fieldName,
@@ -361,7 +411,7 @@ func createPredicatesFromValue(fieldName string, value any, field *schema.Field)
 				))
 			}
 
-			predicate, err := createOperatorPredicate(fieldName, op, p.Value)
+			predicate, err := createOperatorPredicate(fieldName, op, opValue)
 			if err != nil {
 				return nil, err
 			}
@@ -371,6 +421,11 @@ func createPredicatesFromValue(fieldName string, value any, field *schema.Field)
 	// If the value is primitive
 	// --> create a simple EQ predicate (string, int, uint, bool, etc.)
 	default:
+		// A comparison with NULL is never true.
+		if field != nil && fieldValue == nil {
+			return []*Predicate{Null(fieldName, true)}, nil
+		}
+
 		// Validate value type if field is provided (skip for relation fields)
 		if field != nil && !field.IsValidValue(fieldValue) {
 			return nil, filterError(fmt.Errorf(
