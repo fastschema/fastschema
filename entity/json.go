@@ -18,7 +18,86 @@ var errJSONTooDeep = fmt.Errorf("the JSON value has more than %d nested levels",
 
 // MarshalJSON implements the json.Marshaler interface.
 func (e *Entity) MarshalJSON() ([]byte, error) {
-	return e.data.MarshalJSON()
+	return e.appendJSON(nil)
+}
+
+// appendJSON writes nested entities to the same buffer. With MarshalJSON, the
+// encoder would copy and check them again for every level above them.
+func (e *Entity) appendJSON(data []byte) ([]byte, error) {
+	if e == nil || e.data == nil {
+		return append(data, "null"...), nil
+	}
+
+	data = append(data, '{')
+	for pair := e.First(); pair != nil; pair = pair.Next() {
+		if data[len(data)-1] != '{' {
+			data = append(data, ',')
+		}
+
+		var err error
+		if data, err = appendJSONValue(data, pair.Key); err != nil {
+			return nil, err
+		}
+		data = append(data, ':')
+		if data, err = appendJSONValue(data, pair.Value); err != nil {
+			return nil, err
+		}
+	}
+
+	return append(data, '}'), nil
+}
+
+func appendJSONValue(data []byte, value any) ([]byte, error) {
+	switch v := value.(type) {
+	case nil:
+		return append(data, "null"...), nil
+	case bool:
+		return strconv.AppendBool(data, v), nil
+	case int:
+		return strconv.AppendInt(data, int64(v), 10), nil
+	case int64:
+		return strconv.AppendInt(data, v, 10), nil
+	case uint64:
+		return strconv.AppendUint(data, v, 10), nil
+	case string:
+		if isPlainText(v) {
+			data = append(data, '"')
+			data = append(data, v...)
+			return append(data, '"'), nil
+		}
+	case *Entity:
+		return v.appendJSON(data)
+	case []*Entity:
+		if v == nil {
+			return append(data, "null"...), nil
+		}
+
+		data = append(data, '[')
+		for i, e := range v {
+			if i > 0 {
+				data = append(data, ',')
+			}
+			var err error
+			if data, err = e.appendJSON(data); err != nil {
+				return nil, err
+			}
+		}
+		return append(data, ']'), nil
+	}
+
+	encoded, err := json.Marshal(value)
+	return append(data, encoded...), err
+}
+
+// isPlainText reports if the encoder would not escape anything in the text.
+func isPlainText(text string) bool {
+	for i := range len(text) {
+		switch c := text[i]; {
+		case c < ' ', c > '~', c == '"', c == '\\', c == '<', c == '>', c == '&':
+			return false
+		}
+	}
+	return true
 }
 
 // UnmarshalJSON implements the json.Unmarshaler interface.

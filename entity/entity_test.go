@@ -1,12 +1,16 @@
 package entity
 
 import (
+	"encoding/json"
+	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/buger/jsonparser"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestEntity(t *testing.T) {
@@ -992,4 +996,56 @@ func TestUnmarshalMalformedJSON(t *testing.T) {
 			assert.Error(t, err, data)
 		}, data)
 	}
+}
+
+func TestMarshalJSONValues(t *testing.T) {
+	type named struct {
+		Name string `json:"name"`
+	}
+	text := "<a href=\"x\">&\u2028\x00\n\xff</a> tiếng Việt"
+	values := map[string]any{
+		"null":            nil,
+		"bool":            true,
+		"int":             -1,
+		"int64":           int64(math.MinInt64),
+		"uint64":          uint64(math.MaxUint64),
+		"float":           1.5e300,
+		"text":            text,
+		"key " + text:     1,
+		"bytes":           []byte("bytes"),
+		"raw":             json.RawMessage(`{"a": [1, 2]}`),
+		"time":            time.Date(2024, 1, 2, 3, 4, 5, 6, time.UTC),
+		"struct":          &named{Name: text},
+		"map":             map[string]any{"b": []any{New(1)}, "a": nil},
+		"entity":          New(1).Set("nested", New(2).Set("text", text)),
+		"empty entity":    New(),
+		"nil entity":      (*Entity)(nil),
+		"entities":        []*Entity{New(1), nil, New(2)},
+		"empty entities":  []*Entity{},
+		"nil entities":    []*Entity(nil),
+		"without content": &Entity{},
+	}
+	for name, value := range values {
+		// The keys of a map are encoded like those of an entity.
+		expected, err := json.Marshal(map[string]any{name: value})
+		require.NoError(t, err)
+		actual, err := json.Marshal(New().Set(name, value))
+		require.NoError(t, err)
+		assert.Equal(t, string(expected), string(actual), name)
+	}
+
+	for c := range 256 {
+		text := string([]byte{'a', byte(c), 'b'})
+		expected, err := json.Marshal(map[string]any{text: text})
+		require.NoError(t, err)
+		actual, err := New().Set(text, text).MarshalJSON()
+		require.NoError(t, err)
+		assert.Equal(t, string(expected), string(actual), "character %d", c)
+	}
+
+	_, err := json.Marshal(New().Set("a", New().Set("b", math.NaN())))
+	assert.Error(t, err)
+	data, err := New().Set("b", 1).Set("a", 2).MarshalJSON()
+	require.NoError(t, err)
+	assert.Equal(t, `{"b":1,"a":2}`, string(data))
 }
