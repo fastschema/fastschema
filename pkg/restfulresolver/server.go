@@ -14,6 +14,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/compress"
 	"github.com/gofiber/fiber/v2/utils"
+	"github.com/valyala/fasthttp"
 )
 
 type Server struct {
@@ -91,6 +92,11 @@ func New(config Config) *Server {
 	// Clients must not send another request on a connection that is about to be
 	// closed.
 	app.Server().CloseOnShutdown = true
+	app.Server().ConnState = func(conn net.Conn, state fasthttp.ConnState) {
+		if tracked, ok := conn.(*trackedConn); ok && state == fasthttp.StateHijacked {
+			tracked.hijacked.Store(true)
+		}
+	}
 
 	canceled := make(chan struct{})
 	app.Use(func(c *fiber.Ctx) error {
@@ -124,7 +130,13 @@ func (s *Server) ShutdownWithContext(ctx context.Context) error {
 
 	defer s.cancelOnce.Do(func() { close(s.canceled) })
 
-	return s.App.ShutdownWithContext(ctx)
+	s.unused.shuttingDown.Store(true)
+	if err := s.App.ShutdownWithContext(ctx); err != nil {
+		return err
+	}
+	s.unused.closeKept()
+
+	return nil
 }
 
 // Shutdown is ShutdownWithContext without a limit.

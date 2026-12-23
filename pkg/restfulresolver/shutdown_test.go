@@ -1,9 +1,14 @@
 package restfulresolver_test
 
 import (
+	"bufio"
 	"context"
 	"io"
 	"net"
+	"net/http"
+	"os"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -88,4 +93,58 @@ func TestShutdownConnections(t *testing.T) {
 	assert.Empty(t, canceled)
 	assert.ErrorIs(t, receive(t, shutdown), context.DeadlineExceeded)
 	assert.ErrorIs(t, receive(t, canceled), context.Canceled)
+}
+
+// A request that reached a handler must get its response, also if the server
+// shuts down at the moment the request arrives.
+func TestShutdownAnswersHandledRequests(t *testing.T) {
+	for range 40 {
+		var handled, answered atomic.Int64
+		resources := fs.NewResourcesManager()
+		resources.Add(fs.Get("count", func(c fs.Context, _ any) (any, error) {
+			handled.Add(1)
+			return "ok", nil
+		}, &fs.Meta{Public: true}))
+		require.NoError(t, resources.Init())
+		resolver := restfulresolver.NewRestfulResolver(&restfulresolver.ResolverConfig{
+			ResourceManager: resources,
+			Logger:          logger.CreateMockLogger(true),
+		})
+		address, stopped := listen(t, resolver.Server())
+
+		var clients sync.WaitGroup
+		for range 20 {
+			conn, err := net.Dial("tcp", address)
+			require.NoError(t, err)
+			clients.Add(1)
+			go func() {
+				defer clients.Done()
+				defer conn.Close()
+				_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+				reader := bufio.NewReader(conn)
+				for {
+					if _, err := conn.Write([]byte("GET /count HTTP/1.1\r\nHost: localhost\r\n\r\n")); err != nil {
+						return
+					}
+					resp, err := http.ReadResponse(reader, nil)
+					if err != nil {
+						assert.NotErrorIs(t, err, os.ErrDeadlineExceeded, "the connection stays open")
+						return
+					}
+					if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+						return
+					}
+					answered.Add(1)
+				}
+			}()
+		}
+
+		time.Sleep(20 * time.Millisecond)
+		started := time.Now()
+		require.NoError(t, resolver.Shutdown())
+		assert.Less(t, time.Since(started), 2*time.Second)
+		require.NoError(t, <-stopped)
+		clients.Wait()
+		assert.Equal(t, handled.Load(), answered.Load())
+	}
 }
