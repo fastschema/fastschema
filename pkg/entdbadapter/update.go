@@ -171,6 +171,10 @@ func (m *Mutation) ProcessFieldExpr(entAdapter EntAdapter, k string, v any) erro
 func (m *Mutation) ProcessUpdateBlockAdd(entAdapter EntAdapter, fieldValue any) error {
 	if expr, ok := fieldValue.(*entity.Entity); ok {
 		for pair := expr.First(); pair != nil; pair = pair.Next() {
+			if isEmptyEntities(pair.Value) {
+				continue
+			}
+
 			if err := m.ProcessFieldAdd(entAdapter, pair.Key, pair.Value); err != nil {
 				return err
 			}
@@ -226,6 +230,10 @@ func (m *Mutation) ProcessFieldAdd(entAdapter EntAdapter, k string, v any) error
 func (m *Mutation) ProcessUpdateBlockClear(entAdapter EntAdapter, fieldValue any) error {
 	if expr, ok := fieldValue.(*entity.Entity); ok {
 		for pair := expr.First(); pair != nil; pair = pair.Next() {
+			if isEmptyEntities(pair.Value) {
+				continue
+			}
+
 			if err := m.ProcessFieldClear(entAdapter, pair.Key, pair.Value); err != nil {
 				return err
 			}

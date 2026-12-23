@@ -311,6 +311,7 @@ func testUpdateRelations(t *testing.T, d *database) {
 
 	// An empty list changes nothing.
 	d.update("post", d.post1, `{"tags": {"$clear": [], "$add": []}}`)
+	d.update("post", d.post1, `{"$clear": {"tags": []}, "$add": {"tags": []}}`)
 	assert.Equal(t, []any{"tag1", "tag2"}, tags())
 	d.update("post", d.post1, `{"tags": {"$clear": [{"id": "%v"}], "$add": []}}`, d.tag1)
 	assert.Equal(t, []any{"tag2"}, tags())
