@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"mime/multipart"
-	"net/http"
 	"strings"
 	"time"
 
@@ -93,9 +92,9 @@ func (r *BaseRcloneDisk) PutMultipart(
 	}
 
 	dst := ""
-	fileType := http.DetectContentType(fileHeader)
+	fileType := fs.DetectContentType(fileHeader)
 
-	if !r.IsAllowedMime(strings.ToLower(fileType)) {
+	if fs.IsPage(m.Filename, fileType) || !r.IsAllowedMime(strings.ToLower(fileType)) {
 		return nil, errors.New("file type is not allowed")
 	}
 

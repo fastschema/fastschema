@@ -19,6 +19,10 @@ type StaticConfig struct {
 	Index         string        `json:"index"`
 	CacheDuration time.Duration `json:"cache_duration"` // Default value 10 * time.Second.
 	MaxAge        int           `json:"max_age"`        // Default value 0
+
+	// Untrusted is for files that come from users. Files that can run scripts,
+	// such as HTML and SVG, are downloaded instead of being displayed.
+	Untrusted bool `json:"untrusted"`
 }
 
 type StaticFs struct {

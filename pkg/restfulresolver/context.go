@@ -3,7 +3,6 @@ package restfulresolver
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -332,7 +331,7 @@ func (c *Context) Files() ([]*fs.File, error) {
 			files = append(files, &fs.File{
 				Name:   fileHeader.Filename,
 				Size:   uint64(fileHeader.Size),
-				Type:   http.DetectContentType(m),
+				Type:   fs.DetectContentType(m),
 				Reader: f,
 			})
 		}

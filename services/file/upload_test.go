@@ -95,3 +95,44 @@ func TestFileServiceUpload(t *testing.T) {
 	assert.NoError(t, json.Unmarshal([]byte(response), &fileUploadResponse))
 	assert.Len(t, fileUploadResponse.Data["success"], 1)
 }
+
+// Browsers run the scripts of these files on the origin of the dashboard.
+func TestFileServiceUploadActiveContent(t *testing.T) {
+	ms, server := createFileService(t)
+	utils.Must(utils.Must(ms.DB().Model("user")).CreateFromJSON(t.Context(),
+		`{"id": "00000000-0000-0000-0000-000000000001", "username": "test", "password": "test", "provider": "local"}`,
+	))
+	svg := `<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>`
+	for _, tt := range []struct {
+		name, content string
+		allowed       bool
+	}{
+		{"page.html", "<html><script>1</script></html>", false},
+		{"page.HTM", "text", false},
+		{"page.xhtml", "text", false},
+		{"page.mhtml", "text", false},
+		{"image.svg", svg, false},
+		{"image.svgz", "text", false},
+		{"page.txt", "<!DOCTYPE html><script>1</script>", false},
+		{"page", "<script>1</script>", false},
+		{"image.png", svg, false},
+		{"image", `<?xml version="1.0"?><!-- c --><!DOCTYPE svg>` + "\n" + svg, false},
+		{"notes.txt", "A note about <svg> and <html>", true},
+		{"feed.xml", `<?xml version="1.0"?><feed></feed>`, true},
+		{"data.zip", "PK\x03\x04", true},
+	} {
+		body := new(bytes.Buffer)
+		mw := multipart.NewWriter(body)
+		_, err := io.WriteString(utils.Must(mw.CreateFormFile("file", tt.name)), tt.content)
+		assert.NoError(t, err)
+		assert.NoError(t, mw.Close())
+		req := httptest.NewRequest("POST", "/file/upload", body)
+		req.Header.Add("Content-Type", mw.FormDataContentType())
+		resp := utils.Must(server.Test(req))
+		var result uploadResponse
+		assert.NoError(t, json.NewDecoder(resp.Body).Decode(&result))
+		assert.NoError(t, resp.Body.Close())
+		assert.Len(t, result.Data["success"], utils.If(tt.allowed, 1, 0), tt.name)
+		assert.Len(t, result.Data["error"], utils.If(tt.allowed, 0, 1), tt.name)
+	}
+}
