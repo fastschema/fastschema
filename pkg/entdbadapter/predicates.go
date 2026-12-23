@@ -1,7 +1,9 @@
 package entdbadapter
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"entgo.io/ent/dialect/sql"
@@ -43,6 +45,13 @@ func parseFieldPath(field string) (relationFieldNames []string, fieldName string
 	}
 
 	return filteredParts[:len(filteredParts)-1], filteredParts[len(filteredParts)-1]
+}
+
+// hasConditions reports if there is a predicate that is not empty.
+func hasConditions(predicates []*db.Predicate) bool {
+	return slices.ContainsFunc(predicates, func(p *db.Predicate) bool {
+		return p != nil && (p.Field != "" || p.And != nil || p.Or != nil)
+	})
 }
 
 // createEntPredicates creates ent sql predicates from the given predicates
@@ -110,6 +119,10 @@ func createEntPredicates(
 		}
 
 		if p.And != nil {
+			if !hasConditions(p.And) {
+				return nil, errors.New("the predicate has no conditions")
+			}
+
 			andPredicatesFn, err := createEntPredicates(entAdapter, model, p.And)
 			if err != nil {
 				return nil, err
@@ -122,6 +135,10 @@ func createEntPredicates(
 		}
 
 		if p.Or != nil {
+			if !hasConditions(p.Or) {
+				return nil, errors.New("the predicate has no conditions")
+			}
+
 			orPredicatesFn, err := createEntPredicates(entAdapter, model, p.Or)
 			if err != nil {
 				return nil, err
@@ -161,6 +178,9 @@ func createRelationsPredicate(
 	}
 
 	relation := relationField.Relation
+	if relation == nil {
+		return nil, fmt.Errorf("field %s.%s is not a relation", model.name, relationFieldName)
+	}
 
 	targetModel, err := model.client.Model(relation.TargetSchemaName)
 	if err != nil {
@@ -222,7 +242,7 @@ func createRelationsPredicate(
 			}
 		}
 
-		predFn, err := createEntPredicates(entAdapter, model, []*db.Predicate{targetPredicate})
+		predFn, err := createEntPredicates(entAdapter, entTargetModel, []*db.Predicate{targetPredicate})
 		if err != nil {
 			return nil, err
 		}
