@@ -2,10 +2,10 @@
 // per successful create/update/delete on an in-scope schema, attributed to the
 // request actor and carrying a redacted before/after diff.
 //
-// Capture runs in the PostDB* hooks (after the mutation), so the audit write is
-// NOT atomic with the mutation. The hook therefore follows a log-and-continue
-// policy: a failed audit write is logged and swallowed, never failing the
-// underlying mutation. A recursion guard skips the activity schema itself (and
+// Capture runs in the PostDB* hooks (after the mutation) and uses the transaction
+// of the mutation, if there is one, so the activity is rolled back with it. The
+// hook follows a log-and-continue policy: a failed audit write is logged and
+// swallowed, never failing the underlying mutation. A recursion guard skips the activity schema itself (and
 // other infrastructure schemas) so writing a row cannot trigger another row.
 package activityservice
 
@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"time"
 
+	"entgo.io/ent/dialect"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
@@ -117,12 +118,38 @@ func (s *ActivityService) writeActivity(
 		}
 	}
 
-	if _, err := db.Builder[*fs.Activity](s.DB()).Create(ctx, e); err != nil {
+	if err := s.createActivity(ctx, e); err != nil {
 		s.Logger().Warn(fmt.Sprintf(
 			"audit: failed to write activity %s on %s record=%s: %v",
 			action, schemaName, recordID, err,
 		))
 	}
+}
+
+// createActivity writes the row in the transaction of the mutation. Another
+// connection could wait forever for one that is held by the transaction.
+func (s *ActivityService) createActivity(ctx context.Context, e *entity.Entity) error {
+	create := func(client db.Client) error {
+		model, err := client.Model(hardSkipSchema)
+		if err != nil {
+			return err
+		}
+
+		_, err = model.Create(ctx, e)
+		return err
+	}
+
+	tx := db.TxFromContext(ctx)
+	if tx == nil {
+		return create(s.DB())
+	}
+
+	// PostgreSQL aborts the whole transaction when a statement fails.
+	if tx.Dialect() == dialect.Postgres {
+		return db.WithTx(tx, ctx, create)
+	}
+
+	return create(tx)
 }
 
 // applyActor copies the request actor onto the row, falling back to the system

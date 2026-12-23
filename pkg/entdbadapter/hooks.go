@@ -7,8 +7,39 @@ import (
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
+	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/schema"
 )
+
+// txRequestContext adds a transaction to a request context. Hooks can still use
+// it as an fs.Context.
+type txRequestContext struct {
+	fs.Context
+
+	values context.Context
+}
+
+func (c *txRequestContext) Value(key any) any { return c.values.Value(key) }
+
+// mutationHookContext gives the hooks of a mutation access to its transaction,
+// see db.TxFromContext.
+func mutationHookContext(ctx context.Context, client db.Client) context.Context {
+	var tx db.Client
+	if client.IsTx() {
+		tx = client
+	}
+
+	if ctx == nil || db.TxFromContext(ctx) == tx {
+		return ctx
+	}
+
+	values := db.ContextWithTx(ctx, tx)
+	if c, ok := ctx.(fs.Context); ok {
+		return &txRequestContext{Context: c, values: values}
+	}
+
+	return values
+}
 
 func runPreDBQueryHooks(ctx context.Context, client db.Client, option *db.QueryOption) error {
 	if client == nil {
@@ -101,6 +132,7 @@ func runPreDBCreateHooks(
 
 	hooks := client.Hooks()
 	if hooks != nil && len(hooks.PreDBCreate) > 0 {
+		ctx = mutationHookContext(ctx, client)
 		for _, hook := range hooks.PreDBCreate {
 			if err := hook(ctx, schema, createData); err != nil {
 				return fmt.Errorf("pre create hook: %w", err)
@@ -124,6 +156,7 @@ func runPostDBCreateHooks(
 
 	hooks := client.Hooks()
 	if hooks != nil && len(hooks.PostDBCreate) > 0 {
+		ctx = mutationHookContext(ctx, client)
 		for _, hook := range hooks.PostDBCreate {
 			if err := hook(ctx, schema, createData, createdID); err != nil {
 				return fmt.Errorf("post create hook: %w", err)
@@ -147,6 +180,7 @@ func runPreDBUpdateHooks(
 
 	hooks := client.Hooks()
 	if hooks != nil && len(hooks.PreDBUpdate) > 0 {
+		ctx = mutationHookContext(ctx, client)
 		for _, hook := range hooks.PreDBUpdate {
 			if err := hook(ctx, schema, predicates, updateData); err != nil {
 				return fmt.Errorf("pre update hook: %w", err)
@@ -172,6 +206,7 @@ func runPostDBUpdateHooks(
 
 	hooks := client.Hooks()
 	if hooks != nil && len(hooks.PostDBUpdate) > 0 {
+		ctx = mutationHookContext(ctx, client)
 		for _, hook := range hooks.PostDBUpdate {
 			if err := hook(ctx, schema, predicates, updateData, originalEntities, affected); err != nil {
 				return fmt.Errorf("post update hook: %w", err)
@@ -194,6 +229,7 @@ func runPreDBDeleteHooks(
 
 	hooks := client.Hooks()
 	if hooks != nil && len(hooks.PreDBDelete) > 0 {
+		ctx = mutationHookContext(ctx, client)
 		for _, hook := range hooks.PreDBDelete {
 			if err := hook(ctx, schema, predicates); err != nil {
 				return fmt.Errorf("pre delete hook: %w", err)
@@ -218,6 +254,7 @@ func runPostDBDeleteHooks(
 
 	hooks := client.Hooks()
 	if hooks != nil && len(hooks.PostDBDelete) > 0 {
+		ctx = mutationHookContext(ctx, client)
 		for _, hook := range hooks.PostDBDelete {
 			if err := hook(ctx, schema, predicates, originalEntities, affected); err != nil {
 				return fmt.Errorf("post delete hook: %w", err)
