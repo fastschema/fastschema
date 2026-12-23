@@ -53,6 +53,9 @@ type managedObjects struct {
 	stored map[managedKey]string
 	rows   map[managedKey]string
 
+	// ignored are tables that get another name with the changes that the diff finds.
+	ignored []string
+
 	// Set by the diff of a migration.
 	declared map[managedKey]string
 	existing map[managedKey]bool // before the migration
@@ -158,6 +161,9 @@ func (m *managedObjects) rename(changes *db.Changes) {
 func (m *managedObjects) diff(ctx context.Context) entSchema.DiffHook {
 	return func(next entSchema.Differ) entSchema.Differ {
 		return entSchema.DiffFunc(func(current, desired *atlasSchema.Schema) ([]atlasSchema.Change, error) {
+			current.Tables = slices.DeleteFunc(current.Tables, func(table *atlasSchema.Table) bool {
+				return slices.Contains(m.ignored, table.Name)
+			})
 			m.collect(current, desired)
 
 			// The columns of removed fields are never dropped.

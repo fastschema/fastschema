@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 
@@ -65,11 +66,15 @@ func NextMigrationVersion(dir string) string {
 type migrationFormatter struct {
 	dir      string
 	triggers sqliteTriggers
-	version  string // of the last plan
+	first    *atlasMigrate.Plan // applied before the plan, can be nil
+	version  string             // of the last plan
 }
 
 func (f *migrationFormatter) Format(plan *atlasMigrate.Plan) ([]atlasMigrate.File, error) {
 	f.triggers.keep(plan)
+	if f.first != nil {
+		plan.Changes = slices.Concat(f.first.Changes, plan.Changes)
+	}
 	files, err := sqltool.GolangMigrateFormatter.Format(plan)
 	if err != nil {
 		return nil, err

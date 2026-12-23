@@ -44,6 +44,6 @@ func TestForeignKeyIndexNamesAreUnique(t *testing.T) {
 	require.NoError(t, client.Close())
 
 	long := strings.Repeat("x", 60)
-	assert.Len(t, foreignKeyIndexName(long, "a"), maxTableNameLength)
+	assert.Len(t, foreignKeyIndexName(long, "a"), maxNameLength)
 	assert.NotEqual(t, foreignKeyIndexName(long, "a"), foreignKeyIndexName(long, "b"))
 }

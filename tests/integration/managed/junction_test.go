@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/fastschema/fastschema/db"
@@ -142,6 +143,41 @@ func testJunctions(t *testing.T, create createClient) {
 	// Nothing is left to do for the next start.
 	reloadDocs("owners", "robot", nil)
 	assert.Equal(t, []string{"C3"}, linked("owners"))
+
+	// The files of manual migrations do the same.
+	dir := t.TempDir()
+	config := client.Config().Clone()
+	config.MigrationMode, config.MigrationDir = "manual", dir
+	manual, err := entdbadapter.NewEntClient(config, docBuilder(t, "owners", "person"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = manual.Close() })
+	require.NoError(t, manual.GenerateMigrationFiles(ctx, "person"))
+	assert.Equal(t, 1, links("docs_owners"), "nothing is applied")
+	migrate := func(pattern string) {
+		t.Helper()
+		files := u.Must(filepath.Glob(filepath.Join(dir, pattern)))
+		require.Len(t, files, 1)
+		for _, statement := range strings.Split(string(u.Must(os.ReadFile(files[0]))), ";\n") {
+			if strings.TrimSpace(statement) != "" {
+				_, err := manual.DB().ExecContext(ctx, statement)
+				require.NoError(t, err, statement)
+			}
+		}
+	}
+	migrate("*.up.sql")
+	client = manual
+	assert.Empty(t, linked("owners"))
+	assert.Equal(t, 1, links("docs_owners_old_4"))
+	link("person", "Bob")
+	assert.Equal(t, []string{"Bob"}, linked("owners"))
+	require.NoError(t, manual.GenerateMigrationFiles(ctx, "nothing"))
+	assert.Len(t, u.Must(filepath.Glob(filepath.Join(dir, "*.up.sql"))), 1)
+
+	migrate("*.down.sql")
+	client, err = entdbadapter.NewEntClient(config, docBuilder(t, "owners", "robot"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+	assert.Equal(t, []string{"C3"}, linked("owners"))
 }
 
 func TestForeignKeyIndexesSQLite(t *testing.T) {
@@ -200,4 +236,98 @@ func testForeignKeyIndexes(t *testing.T, create createClient) {
 	t.Cleanup(func() { _ = restarted.Close() })
 	assert.Equal(t, 1, count(restarted, "items", "owner_id"))
 	assert.Empty(t, u.Must(os.ReadDir(dir)))
+}
+
+func TestSharedJunctionSQLite(t *testing.T) {
+	testSharedJunction(t, func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient {
+		return h.NewSQLiteClient(t, "sqlite", filepath.Join(t.TempDir(), "shared.db"), migrationDir, sb)
+	})
+}
+
+func TestSharedJunctionMySQL(t *testing.T) {
+	for _, cfg := range h.MysqlConfigs {
+		t.Run(cfg.Name, func(t *testing.T) {
+			testSharedJunction(t, func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient {
+				return h.NewMySQLClient(t, cfg, sb, migrationDir)
+			})
+		})
+	}
+}
+
+func TestSharedJunctionPostgres(t *testing.T) {
+	for _, cfg := range h.PostgresConfigs {
+		t.Run(cfg.Name, func(t *testing.T) {
+			testSharedJunction(t, func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient {
+				return h.NewPostgresClient(t, cfg, sb, migrationDir)
+			})
+		})
+	}
+}
+
+// pairBuilder has a relation "<source>.tags" to "<target>.items" for each pair. The
+// value of a pair is its junction table, or empty for the generated name.
+func pairBuilder(t *testing.T, pairs map[[2]string]string) *schema.Builder {
+	t.Helper()
+	dir := t.TempDir()
+	for pair, table := range pairs {
+		for i, field := range []string{"tags", "items"} {
+			content := fmt.Sprintf(`{"name": %q, "namespace": %q, "label_field": "name", "fields": [
+				{"type": "string", "name": "name", "label": "Name", "sortable": true},
+				{"type": "relation", "name": %q, "label": "Relation", "optional": true,
+					"relation": {"schema": %q, "field": %q, "type": "m2m", "owner": %t, "junction_table": %q}}]}`,
+				pair[i], pair[i]+"_rows", field, pair[1-i], []string{"items", "tags"}[i], i == 0, table)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, pair[i]+".json"), []byte(content), 0o600))
+		}
+	}
+	return u.Must(schema.NewBuilderFromDir(dir))
+}
+
+func testSharedJunction(t *testing.T, create createClient) {
+	post, photo := [2]string{"post", "tag"}, [2]string{"photo", "label"}
+	client := create(t, pairBuilder(t, map[[2]string]string{post: ""}), t.TempDir()).C
+	link := func(pair [2]string) error {
+		id, err := u.Must(client.Model(pair[1])).Create(ctx, entity.New().Set("name", pair[1]))
+		require.NoError(t, err)
+		_, err = u.Must(client.Model(pair[0])).CreateFromJSON(ctx, fmt.Sprintf(`{"name": %q, "tags": [{"id": "%v"}]}`, pair[0], id))
+		return err
+	}
+	linked := func(pair [2]string) int {
+		records, err := u.Must(client.Model(pair[0])).Query().Select("tags").Order("name").Get(ctx)
+		require.NoError(t, err)
+		require.NotEmpty(t, records)
+		return len(records[0].Get("tags").([]*entity.Entity))
+	}
+	reloadPairs := func(pairs map[[2]string]string) {
+		t.Helper()
+		var err error
+		client, err = client.Reload(ctx, pairBuilder(t, pairs), nil, false)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = client.Close() })
+	}
+	require.NoError(t, link(post))
+
+	// An older version accepted another relation with the same table. The relation that
+	// has the table keeps it, although the other one comes first.
+	reloadPairs(map[[2]string]string{post: "", photo: ""})
+	assert.Equal(t, 1, linked(post))
+	require.NoError(t, link(post))
+	require.Error(t, link(photo), "the foreign keys belong to the other relation")
+
+	// The way out is another table. It has columns with the same names.
+	reloadPairs(map[[2]string]string{post: "", photo: "photos_labels"})
+	require.NoError(t, link(photo))
+	assert.Equal(t, 1, linked(photo))
+	assert.Equal(t, 1, linked(post))
+	reloadPairs(map[[2]string]string{post: "", photo: "photos_labels"})
+	assert.Equal(t, 1, linked(photo))
+
+	for _, name := range []string{"items_tags", "photos_labels"} {
+		unique := 0
+		for _, index := range table(t, client, name).Indexes {
+			if index.Unique && len(index.Parts) == 2 {
+				unique++
+			}
+		}
+		assert.Equal(t, 1, unique, name)
+	}
 }

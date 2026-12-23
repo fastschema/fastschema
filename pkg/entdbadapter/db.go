@@ -239,6 +239,8 @@ func NewDBAdapter(
 		tables:        make([]*entSchema.Table, 0),
 		edgeSpec:      make(map[string]sqlgraph.EdgeSpec),
 		typesModels:   make(map[reflect.Type]*Model),
+
+		sharedJunctions: make(map[string][]*Model),
 	}
 
 	if err := a.init(); err != nil {

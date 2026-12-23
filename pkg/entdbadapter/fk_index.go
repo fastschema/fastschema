@@ -51,5 +51,5 @@ func foreignKeyIndexName(table, column string) string {
 	name := fmt.Sprintf("fk_%s_%s", table, column)
 	suffix := fmt.Sprintf("_%08x", crc32.ChecksumIEEE([]byte(table+"\x00"+column)))
 
-	return name[:min(len(name), maxTableNameLength-len(suffix))] + suffix
+	return shortName(name, suffix)
 }

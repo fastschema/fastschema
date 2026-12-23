@@ -33,9 +33,13 @@ func planRenames(
 		return nil, nil
 	}
 
-	current, err := migrateDriver.InspectSchema(ctx, "", &atlasSchema.InspectOptions{Tables: utils.Unique(names)})
-	if err != nil {
-		return nil, err
+	current := &atlasSchema.Schema{}
+	if len(names) > 0 {
+		var err error
+		current, err = migrateDriver.InspectSchema(ctx, "", &atlasSchema.InspectOptions{Tables: utils.Unique(names)})
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	plan := first

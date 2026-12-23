@@ -8,12 +8,13 @@ import (
 	atlasMigrate "ariga.io/atlas/sql/migrate"
 	atlasSchema "ariga.io/atlas/sql/schema"
 	"entgo.io/ent/dialect"
+	entSchema "entgo.io/ent/dialect/sql/schema"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/pkg/utils"
 )
 
-// maxTableNameLength is the limit of PostgreSQL, which cuts longer names.
-const maxTableNameLength = 63
+// maxNameLength is the limit of PostgreSQL, which cuts longer names.
+const maxNameLength = 63
 
 // planJunctions returns the changes that rename the junction tables of removed
 // relations if a new relation needs their name. A removed relation keeps its
@@ -50,10 +51,10 @@ func (d *Adapter) planJunctions(
 		return nil, nil, err
 	}
 
-	plan, renamed := []atlasSchema.Change{}, []string{}
+	plan, renamed, kept := []atlasSchema.Change{}, []string{}, map[*Model]*atlasSchema.Table{}
 	for _, junction := range junctions {
 		name := junction.entTable.Name
-		table, ok := current.Table(name)
+		table, ok := managed.currentTable(current, name)
 		if !ok {
 			continue
 		}
@@ -63,7 +64,8 @@ func (d *Adapter) planJunctions(
 			if _, ok := current.Table(from); !ok {
 				continue
 			}
-		} else if !refersToOtherTable(junction, table, newNames) {
+		} else if !refersToOtherTable(junction, table, newNames) || d.useSharedJunction(junction, table, newNames) {
+			kept[junction] = table
 			continue
 		}
 
@@ -76,7 +78,88 @@ func (d *Adapter) planJunctions(
 		managed.warnf("table %s has the links of a removed relation and is renamed to %s", name, newName)
 	}
 
+	d.nameJunctionIndexes(junctions, kept)
+
 	return plan, renamed, nil
+}
+
+// useSharedJunction reports if the table belongs to another relation that has the
+// same junction table. New relations cannot share one, but in an app that has such
+// relations, the one that has the table keeps it.
+func (d *Adapter) useSharedJunction(junction *Model, table *atlasSchema.Table, newNames map[string]string) bool {
+	for _, shared := range d.sharedJunctions[junction.name] {
+		if !refersToOtherTable(shared, table, newNames) {
+			junction.entTable.ForeignKeys = shared.entTable.ForeignKeys
+			return true
+		}
+	}
+
+	return false
+}
+
+// nameJunctionIndexes sets the names of the unique indexes. Existing tables keep the
+// name they have. By default, it is made from the names of the columns, but the name
+// is unique in a schema of PostgreSQL and SQLite, and tables with a configured name
+// can have the same columns as another one.
+func (d *Adapter) nameJunctionIndexes(junctions []*Model, kept map[*Model]*atlasSchema.Table) {
+	used := map[string]bool{}
+	for _, table := range kept {
+		for _, index := range table.Indexes {
+			used[index.Name] = true
+		}
+	}
+
+	for _, junction := range junctions {
+		index := junctionIndex(junction)
+		if index == nil {
+			continue
+		}
+
+		if table, ok := kept[junction]; ok {
+			for _, existing := range table.Indexes {
+				if hasColumns(existing, index.Columns) {
+					index.Name = existing.Name
+				}
+			}
+			continue
+		}
+
+		for i, name := 1, index.Name; used[index.Name] && d.driver.Dialect() != dialect.MySQL; i++ {
+			index.Name = shortName(name, fmt.Sprintf("_%d", i))
+		}
+		used[index.Name] = true
+	}
+}
+
+// junctionIndex returns the unique index of the foreign keys.
+func junctionIndex(junction *Model) *entSchema.Index {
+	for _, index := range junction.entTable.Indexes {
+		if index.Unique && index.Name == defaultJunctionIndexName(junction.entTable.Columns) {
+			return index
+		}
+	}
+	return nil
+}
+
+func defaultJunctionIndexName(columns []*entSchema.Column) string {
+	return fmt.Sprintf("unique_%s_%s", min(columns[0].Name, columns[1].Name), max(columns[0].Name, columns[1].Name))
+}
+
+func hasColumns(index *atlasSchema.Index, columns []*entSchema.Column) bool {
+	if !index.Unique || len(index.Parts) != len(columns) {
+		return false
+	}
+	for i, part := range index.Parts {
+		if part.C == nil || part.C.Name != columns[i].Name {
+			return false
+		}
+	}
+	return true
+}
+
+// shortName cuts the name if it is too long with the suffix.
+func shortName(name, suffix string) string {
+	return name[:min(len(name), maxNameLength-len(suffix))] + suffix
 }
 
 // refersToOtherTable reports if a foreign key of the table refers to another table
@@ -104,8 +187,7 @@ func refersToOtherTable(junction *Model, table *atlasSchema.Table, newNames map[
 
 func unusedTableName(ctx context.Context, atlasDriver atlasMigrate.Driver, name string) (string, error) {
 	for i := 1; ; i++ {
-		suffix := fmt.Sprintf("_old_%d", i)
-		candidate := name[:min(len(name), maxTableNameLength-len(suffix))] + suffix
+		candidate := shortName(name, fmt.Sprintf("_old_%d", i))
 		found, err := atlasDriver.InspectSchema(ctx, "", &atlasSchema.InspectOptions{Tables: []string{candidate}})
 		if err != nil {
 			return "", err

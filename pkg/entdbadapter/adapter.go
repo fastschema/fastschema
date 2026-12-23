@@ -37,6 +37,10 @@ type Adapter struct {
 	typesModels   map[reflect.Type]*Model
 	schemaVersion *atomic.Int64 // counts the reloads that used the connections, see openPgx
 	replaced      atomic.Bool   // the connections belong to a newer client, see Reload
+
+	// sharedJunctions has the models of other relations that use the junction table
+	// of a model, by the name of the model.
+	sharedJunctions map[string][]*Model
 }
 
 func (d *Adapter) SetSQLDB(db *sql.DB) {
@@ -245,6 +249,8 @@ func (d *Adapter) init() error {
 			if len(existedModels) == 0 {
 				d.models = append(d.models, junctionModel)
 				d.tables = append(d.tables, junctionModel.entTable)
+			} else if r.SourceColumn == junctionSchema.Fields[0].Name {
+				d.sharedJunctions[junctionModel.name] = append(d.sharedJunctions[junctionModel.name], junctionModel)
 			}
 		}
 	}
@@ -471,7 +477,7 @@ func (d *Adapter) CreateModel(s *schema.Schema, relations ...*schema.Relation) *
 		}
 
 		m.entTable.Indexes = append(m.entTable.Indexes, &entSchema.Index{
-			Name:    fmt.Sprintf("unique_%s_%s", indexParts[0], indexParts[1]),
+			Name:    defaultJunctionIndexName(m.entTable.Columns),
 			Unique:  true,
 			Columns: []*entSchema.Column{m.entTable.Columns[colIndexes[0]], m.entTable.Columns[colIndexes[1]]},
 		})

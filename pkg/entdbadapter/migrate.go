@@ -151,6 +151,16 @@ func (d *Adapter) GenerateMigrationFiles(ctx context.Context, name string) error
 	}
 
 	managed := loadManagedObjects(ctx, d.config, driver, atlasDriver, false)
+	oldJunctions, oldJunctionNames, err := d.planJunctions(ctx, managed, &db.Changes{})
+	if err != nil {
+		return err
+	}
+	renames, err := planRenames(ctx, atlasDriver, &db.Changes{}, oldJunctions...)
+	if err != nil {
+		return err
+	}
+	managed.forget(oldJunctionNames)
+	managed.ignored = oldJunctionNames
 	triggers, err := loadTriggers(ctx, driver.Dialect(), conn)
 	if err != nil {
 		return err
@@ -159,7 +169,7 @@ func (d *Adapter) GenerateMigrationFiles(ctx context.Context, name string) error
 		driver,
 		migrationDir,
 		entSchema.WithDiffHook(managed.diff(ctx)),
-		entSchema.WithFormatter(&migrationFormatter{dir: d.migrationDir, triggers: triggers}),
+		entSchema.WithFormatter(&migrationFormatter{dir: d.migrationDir, triggers: triggers, first: renames}),
 	)
 	if err != nil {
 		return fmt.Errorf("failed to create migrate: %w", err)
