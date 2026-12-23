@@ -191,6 +191,9 @@ type ConfirmationData struct {
 	Purpose TokenPurpose `json:"purpose,omitempty"`
 }
 
+// ConfirmationTokenLifetime is how long the links in emails are valid.
+const ConfirmationTokenLifetime = 24 * time.Hour
+
 // CreateConfirmationToken creates a token that is not bound to a purpose.
 // The activation and recovery endpoints do not accept it: use CreatePurposeToken.
 func CreateConfirmationToken(
@@ -211,7 +214,7 @@ func CreatePurposeToken(
 ) (string, error) {
 	var exp time.Time
 	if len(expiresAt) == 0 {
-		exp = time.Now().Add(time.Hour * 24)
+		exp = time.Now().Add(ConfirmationTokenLifetime)
 	} else {
 		exp = expiresAt[0]
 	}

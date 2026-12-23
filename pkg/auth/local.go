@@ -490,7 +490,8 @@ func (la *LocalProvider) Recover(c fs.Context, data *Recovery) (*Activation, err
 		return nil, errors.BadRequest(MSG_CREATEP_RECOVERY_MAIL_ERROR)
 	}
 
-	go SendConfirmationEmail(la, c.Logger(), email)
+	// Passwords can be recovered whatever the activation method is.
+	sendMail(c, la.mailer, email)
 
 	return &Activation{Activation: "sent"}, nil
 }

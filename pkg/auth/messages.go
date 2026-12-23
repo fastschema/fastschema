@@ -3,6 +3,7 @@ package auth
 import (
 	"bytes"
 	"fmt"
+	"html"
 	"strings"
 	"text/template"
 
@@ -121,6 +122,16 @@ func resolveTemplate(configValue, defaultValue string, data *fs.EmailTemplateDat
 	return buf.String(), nil
 }
 
+// resolveBodyTemplate is resolveTemplate for HTML. Everyone can register with any
+// name and address, so the name must not be able to add content to the mail.
+func resolveBodyTemplate(configValue, defaultValue string, data *fs.EmailTemplateData) (string, error) {
+	escaped := *data
+	escaped.UserName = html.EscapeString(data.UserName)
+	escaped.UserEmail = html.EscapeString(data.UserEmail)
+
+	return resolveTemplate(configValue, defaultValue, &escaped)
+}
+
 // deriveUserName extracts display name from user
 func deriveUserName(user *fs.User) string {
 	if user.FirstName != "" {
@@ -165,7 +176,7 @@ func CreateActivationEmail(la *LocalProvider, user *fs.User) (*fs.Mail, error) {
 		return nil, err
 	}
 
-	body, err := resolveTemplate(bodyTmpl, DefaultActivationBody, data)
+	body, err := resolveBodyTemplate(bodyTmpl, DefaultActivationBody, data)
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +217,7 @@ func CreateRecoveryEmail(la *LocalProvider, user *fs.User) (*fs.Mail, error) {
 		return nil, err
 	}
 
-	body, err := resolveTemplate(bodyTmpl, DefaultRecoveryBody, data)
+	body, err := resolveBodyTemplate(bodyTmpl, DefaultRecoveryBody, data)
 	if err != nil {
 		return nil, err
 	}

@@ -58,6 +58,21 @@ func isEmailTokenUsed(c context.Context, client db.Client, token *emailToken) (b
 	return count > 0, err
 }
 
+// isRecoveryOutdated reports whether the password has changed since the link was
+// sent. More than one link can be sent, and the others must not work anymore.
+func isRecoveryOutdated(c context.Context, client db.Client, token *emailToken) (bool, error) {
+	user, err := db.Builder[*fs.User](client).
+		Where(db.EQ("id", token.userID)).
+		Select("id", "tokens_valid_after").
+		First(c)
+	if err != nil {
+		return false, err
+	}
+
+	issuedAt := token.exp.Add(-utils.ConfirmationTokenLifetime)
+	return user.TokensValidAfter != nil && issuedAt.Before(*user.TokensValidAfter), nil
+}
+
 func (la *LocalProvider) checkEmailTokenUnused(c fs.Context, token *emailToken) error {
 	used, err := isEmailTokenUsed(c, la.db(), token)
 	if err != nil {
@@ -90,6 +105,15 @@ func (la *LocalProvider) useEmailToken(
 		}
 		if used {
 			return errEmailTokenUsed
+		}
+		if sessionType == fs.SessionTypeRecovery {
+			outdated, err := isRecoveryOutdated(c, tx, token)
+			if err != nil {
+				return err
+			}
+			if outdated {
+				return errEmailTokenUsed
+			}
 		}
 
 		if _, err := db.Builder[*fs.Session](tx).Create(c, entity.New().
