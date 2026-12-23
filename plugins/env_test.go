@@ -2,8 +2,11 @@ package plugins_test
 
 import (
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/logger"
 	"github.com/fastschema/fastschema/pkg/restfulresolver"
 	"github.com/fastschema/fastschema/pkg/utils"
@@ -217,4 +220,58 @@ func TestPluginEnv(t *testing.T) {
 		assert.Equal(t, 200, resp.StatusCode)
 		assert.Contains(t, utils.Must(utils.ReadCloserToString(resp.Body)), `"name":"testrole2"`)
 	})
+}
+
+const pluginPayloadUpdate = `
+const Init = (plugin) => {
+	plugin.resources
+		.Find('api')
+		.Group('plugin')
+		.Add(updateFromPayload, { post: '/payload', public: true })
+		.Add(updateFromNestedPayload, { post: '/nested', public: true })
+		.Add(updateFromScript, { post: '/script', public: true });
+};
+
+const update = (ctx, data) => {
+	$db().Builder('role').Where({ name: 'plugin-role' }).Update(ctx, data);
+	return 'updated';
+};
+
+const updateFromPayload = (ctx) => update(ctx, ctx.Payload().ToMap());
+const updateFromNestedPayload = (ctx) => update(ctx, ctx.Payload().Get('data').ToMap());
+const updateFromScript = (ctx) => update(ctx, { $expr: { description: 'UPPER(description)' } });
+
+export default { Init, updateFromPayload, updateFromNestedPayload, updateFromScript };
+`
+
+func TestPluginUpdateExpr(t *testing.T) {
+	app, plugin, _ := createPlugin(t, pluginPayloadUpdate, nil)
+	assert.NoError(t, plugin.Init())
+	server := restfulresolver.NewRestfulResolver(&restfulresolver.ResolverConfig{
+		ResourceManager: app.Resources(),
+		Logger:          logger.CreateMockLogger(true),
+	}).Server()
+	roles := utils.Must(app.DB().Model("role"))
+	utils.Must(roles.Create(t.Context(), entity.New().Set("name", "plugin-role").Set("description", "original")))
+
+	tests := []struct {
+		name, path, body string
+		status           int
+		description      string
+	}{
+		{"plain payload", "payload", `{"description": "changed"}`, 200, "changed"},
+		{"payload", "payload", `{"$expr": {"description": "UPPER(description)"}}`, 500, "changed"},
+		{"nested payload", "nested", `{"data": {"$expr": {"description": "UPPER(description)"}}}`, 500, "changed"},
+		{"written by the plugin", "script", `{}`, 200, "CHANGED"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest("POST", "/api/plugin/"+tt.path, strings.NewReader(tt.body))
+			resp := utils.Must(server.Test(req, 10000))
+			defer func() { assert.NoError(t, resp.Body.Close()) }()
+			assert.Equal(t, tt.status, resp.StatusCode, utils.Must(utils.ReadCloserToString(resp.Body)))
+			role := utils.Must(roles.Query(db.EQ("name", "plugin-role")).Only(t.Context()))
+			assert.Equal(t, tt.description, role.GetString("description"))
+		})
+	}
 }

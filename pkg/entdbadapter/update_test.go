@@ -760,3 +760,15 @@ func TestUpdateNodesExtendedError(t *testing.T) {
 		assert.Error(t, err)
 	}
 }
+
+func TestUpdateExprNotString(t *testing.T) {
+	client := utils.Must(NewTestClient(utils.Must(os.MkdirTemp("", "migrations")), createSchemaBuilder()))
+	model := utils.Must(client.Model("user"))
+	for _, value := range []any{1, nil, true, entity.New()} {
+		_, err := model.Mutation().Update(
+			context.Background(),
+			entity.New().Set("$expr", entity.New().Set("bio", value)),
+		)
+		assert.ErrorContains(t, err, "field $expr.bio")
+	}
+}

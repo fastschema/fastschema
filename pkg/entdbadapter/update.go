@@ -93,7 +93,9 @@ func (m *Mutation) Update(ctx context.Context, e *entity.Entity) (affected int, 
 			}
 			continue
 		case "$expr":
-			m.ProcessUpdateBlockExpr(entAdapter, pair.Value)
+			if err := m.ProcessUpdateBlockExpr(entAdapter, pair.Value); err != nil {
+				return 0, err
+			}
 			continue
 		case "$set":
 			if err := m.ProcessUpdateBlockSet(entAdapter, pair.Value); err != nil {
@@ -140,19 +142,32 @@ func (m *Mutation) Update(ctx context.Context, e *entity.Entity) (affected int, 
 }
 
 // ProcessUpdateBlockExpr processes the $expr block
-func (m *Mutation) ProcessUpdateBlockExpr(entAdapter EntAdapter, fieldValue any) {
+//
+//	The values are written to the query as raw SQL and must come from trusted code.
+func (m *Mutation) ProcessUpdateBlockExpr(entAdapter EntAdapter, fieldValue any) error {
 	if expr, ok := fieldValue.(*entity.Entity); ok {
 		for pair := expr.First(); pair != nil; pair = pair.Next() {
-			m.ProcessFieldExpr(entAdapter, pair.Key, pair.Value)
+			if err := m.ProcessFieldExpr(entAdapter, pair.Key, pair.Value); err != nil {
+				return err
+			}
 		}
 	}
+
+	return nil
 }
 
 // ProcessFieldExpr processes a field in the $expr block
-func (m *Mutation) ProcessFieldExpr(entAdapter EntAdapter, k string, v any) {
+func (m *Mutation) ProcessFieldExpr(entAdapter EntAdapter, k string, v any) error {
+	expression, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("field $expr.%s error: expression must be a string, got %T", k, v)
+	}
+
 	m.updateSpec.Modifiers = append(m.updateSpec.Modifiers, func(u *sql.UpdateBuilder) {
-		u.Set(k, sql.Expr(v.(string)))
+		u.Set(k, sql.Expr(expression))
 	})
+
+	return nil
 }
 
 // ProcessUpdateBlockAdd processes the $add block

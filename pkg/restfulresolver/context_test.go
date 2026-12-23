@@ -384,3 +384,49 @@ func TestContextFiles(t *testing.T) {
 	assert.Equal(t, 200, resp.StatusCode)
 	assert.Equal(t, "custom-header-value", resp.Header.Get("custom-header"))
 }
+
+func TestContextRejectsExprInBody(t *testing.T) {
+	type input struct {
+		Data map[string]any `json:"data"`
+	}
+	readers := map[string]func(c *restfulresolver.Context) error{
+		"payload": func(c *restfulresolver.Context) error {
+			_, err := c.Payload()
+			if err != nil {
+				_, again := c.Payload()
+				assert.Error(t, again)
+			}
+			return err
+		},
+		"bind":        func(c *restfulresolver.Context) error { return c.Bind(&map[string]any{}) },
+		"bind struct": func(c *restfulresolver.Context) error { return c.Bind(&input{}) },
+		"body parser": func(c *restfulresolver.Context) error { return c.BodyParser(&map[string]any{}) },
+	}
+	bodies := map[string]bool{
+		`{"$expr": {"name": "x"}}`:                         false,
+		`{"\u0024expr": {"name": "x"}}`:                    false,
+		`{"data": {"$expr": {"name": "x"}}}`:               false,
+		`{"data": {"items": [{"$expr": 1}]}}`:              false,
+		`{"data": {"items": [[{"$expr": 1}]]}}`:            false,
+		`{"data": {"name": "$expr", "list": ["$expr"]}}`:   true,
+		`{"data": {"$add": {"n": 1}, "text": "\u0024 1"}}`: true,
+	}
+
+	for readerName, read := range readers {
+		for body, allowed := range bodies {
+			t.Run(readerName+" "+body, func(t *testing.T) {
+				server := restfulresolver.New(restfulresolver.Config{})
+				server.Post("/test", func(c *restfulresolver.Context) error {
+					err := read(c)
+					assert.Equal(t, allowed, err == nil, "error: %v", err)
+					return nil
+				})
+				req := httptest.NewRequest("POST", "/test", bytes.NewReader([]byte(body)))
+				req.Header.Set("Content-Type", "application/json")
+				resp, err := server.Test(req)
+				defer closeResponse(t, resp)
+				assert.NoError(t, err)
+			})
+		}
+	}
+}

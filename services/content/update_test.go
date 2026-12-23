@@ -167,3 +167,38 @@ func TestContentServiceBulkUpdate(t *testing.T) {
 		`"data":0`,
 	)
 }
+
+func TestContentServiceUpdateRejectsExprFromRequestBody(t *testing.T) {
+	cs, server := createContentService(t)
+	ctx := context.Background()
+	blogModel := utils.Must(cs.DB().Model("blog"))
+	blogID := utils.Must(blogModel.CreateFromJSON(ctx, `{"name": "original"}`))
+	filter := url.QueryEscape(`{"name":{"$eq":"original"}}`)
+
+	targets := map[string]string{
+		"update":      fmt.Sprintf("/content/blog/%v", blogID),
+		"bulk update": "/content/blog/update?filter=" + filter,
+	}
+	bodies := map[string]string{
+		"string":      `{"$expr": {"name": "UPPER(name)"}}`,
+		"escaped key": `{"\u0024expr": {"name": "UPPER(name)"}}`,
+		"not string":  `{"$expr": {"name": 1}}`,
+		"null":        `{"$expr": {"name": null}}`,
+		"inside $set": `{"$set": {"$expr": {"name": "UPPER(name)"}}}`,
+		"in relation": `{"tags": {"$add": {"$expr": {"name": "UPPER(name)"}}}}`,
+	}
+
+	for targetName, target := range targets {
+		for bodyName, body := range bodies {
+			t.Run(targetName+"/"+bodyName, func(t *testing.T) {
+				req := httptest.NewRequest("PUT", target, bytes.NewReader([]byte(body)))
+				resp := utils.Must(server.Test(req))
+				defer func() { assert.NoError(t, resp.Body.Close()) }()
+				assert.Equal(t, 400, resp.StatusCode)
+
+				blog := utils.Must(blogModel.Query(db.EQ("id", blogID)).First(ctx))
+				assert.Equal(t, "original", blog.GetString("name"))
+			})
+		}
+	}
+}

@@ -98,15 +98,25 @@ func (c *Context) Payload() (*entity.Entity, error) {
 		return nil, nil
 	}
 
-	c.entity = entity.New()
-	if err := c.entity.UnmarshalJSON(body); err != nil {
+	payload := entity.New()
+	if err := payload.UnmarshalJSON(body); err != nil {
 		return nil, err
 	}
+
+	if containsExpr(payload) {
+		return nil, errExprInBody
+	}
+
+	c.entity = payload
 
 	return c.entity, nil
 }
 
 func (c *Context) BodyParser(out any) error {
+	if err := rejectExprInBody(c.ctx.Body()); err != nil {
+		return err
+	}
+
 	return c.ctx.BodyParser(out)
 }
 
@@ -265,7 +275,7 @@ func (c *Context) Bind(v any) error {
 		c.ctx.Request().Header.Set("Content-Type", "application/json")
 	}
 
-	return c.ctx.BodyParser(v)
+	return c.BodyParser(v)
 }
 
 func (c *Context) Files() ([]*fs.File, error) {
