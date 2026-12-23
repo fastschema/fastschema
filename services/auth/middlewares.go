@@ -25,16 +25,17 @@ func (as *AuthService) ParseUser(c fs.Context) error {
 	if err == nil {
 		// Refresh tokens have the same signature, but no user.
 		if claims, ok := jwtToken.Claims.(*fs.UserJwtClaims); ok && jwtToken.Valid && claims.User != nil {
-			state, err := as.checkToken(c, claims)
+			check, err := as.checkToken(c, claims)
 			if err != nil {
 				c.Logger().Errorf("failed to check access token: %v", err)
 				return errors.InternalServerError("failed to check access token")
 			}
 
-			switch state {
+			switch check.state {
 			case tokenValid:
 				user := claims.User
 				user.Active = true
+				user.RoleIDs = check.currentRoles(user.RoleIDs)
 				user.Roles = as.GetRolesFromIDs(user.RoleIDs)
 				c.Local("user", user)
 				if claims.SessionID != nil {

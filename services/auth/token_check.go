@@ -2,12 +2,14 @@ package authservice
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 	"github.com/google/uuid"
 )
@@ -37,7 +39,16 @@ type tokenCheckKey struct {
 
 type tokenCheck struct {
 	state     tokenState
+	roleIDs   []uuid.UUID // of the user
 	expiresAt time.Time
+}
+
+// currentRoles returns the roles of the token that the user still has. A role
+// that was added after the login needs a new token.
+func (tc tokenCheck) currentRoles(tokenRoleIDs []uuid.UUID) []uuid.UUID {
+	return utils.Filter(tokenRoleIDs, func(id uuid.UUID) bool {
+		return slices.Contains(tc.roleIDs, id)
+	})
 }
 
 // tokenChecks caches the checks of access tokens, so that not every request has
@@ -50,7 +61,7 @@ type tokenChecks struct {
 	version uint64
 }
 
-func (tc *tokenChecks) get(key tokenCheckKey) (state tokenState, version uint64, ok bool) {
+func (tc *tokenChecks) get(key tokenCheckKey) (check tokenCheck, version uint64, ok bool) {
 	tc.mu.Lock()
 	defer tc.mu.Unlock()
 	entry, ok := tc.entries[key]
@@ -59,10 +70,10 @@ func (tc *tokenChecks) get(key tokenCheckKey) (state tokenState, version uint64,
 		ok = false
 	}
 
-	return entry.state, tc.version, ok
+	return entry, tc.version, ok
 }
 
-func (tc *tokenChecks) set(key tokenCheckKey, state tokenState, ttl time.Duration, version uint64) {
+func (tc *tokenChecks) set(key tokenCheckKey, check tokenCheck, ttl time.Duration, version uint64) {
 	tc.mu.Lock()
 	defer tc.mu.Unlock()
 	if ttl <= 0 || version != tc.version {
@@ -81,7 +92,8 @@ func (tc *tokenChecks) set(key tokenCheckKey, state tokenState, ttl time.Duratio
 		tc.entries = make(map[tokenCheckKey]tokenCheck)
 	}
 
-	tc.entries[key] = tokenCheck{state: state, expiresAt: now.Add(ttl)}
+	check.expiresAt = now.Add(ttl)
+	tc.entries[key] = check
 }
 
 // remove forgets the checks of a user or a session.
@@ -99,24 +111,33 @@ func (tc *tokenChecks) remove(ids ...uuid.UUID) {
 	}
 }
 
-// ofSession returns the valid tokens of a session that are in use.
-func (tc *tokenChecks) ofSession(sessionID uuid.UUID) (keys []tokenCheckKey) {
+// clear forgets all checks.
+func (tc *tokenChecks) clear() {
 	tc.mu.Lock()
 	defer tc.mu.Unlock()
+	tc.version++
+	tc.entries = nil
+}
+
+// ofSession returns the checks of the valid tokens of a session that are in use.
+func (tc *tokenChecks) ofSession(sessionID uuid.UUID) map[tokenCheckKey]tokenCheck {
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	checks := map[tokenCheckKey]tokenCheck{}
 	for key, entry := range tc.entries {
 		if key.sessionID == sessionID && entry.state == tokenValid {
-			keys = append(keys, key)
+			checks[key] = entry
 		}
 	}
 
-	return keys
+	return checks
 }
 
 // restore lets tokens be used for a while after their session was replaced.
-func (tc *tokenChecks) restore(keys []tokenCheckKey, ttl time.Duration) {
-	for _, key := range keys {
+func (tc *tokenChecks) restore(checks map[tokenCheckKey]tokenCheck, ttl time.Duration) {
+	for key, check := range checks {
 		_, version, _ := tc.get(key)
-		tc.set(key, tokenValid, ttl, version)
+		tc.set(key, check, ttl, version)
 	}
 }
 
@@ -130,7 +151,7 @@ func (as *AuthService) tokenCheckTTL() time.Duration {
 }
 
 // checkToken returns the state of an access token with a valid signature.
-func (as *AuthService) checkToken(c context.Context, claims *fs.UserJwtClaims) (tokenState, error) {
+func (as *AuthService) checkToken(c context.Context, claims *fs.UserJwtClaims) (tokenCheck, error) {
 	key := tokenCheckKey{userID: claims.User.ID}
 	if claims.SessionID != nil {
 		key.sessionID = *claims.SessionID
@@ -139,43 +160,46 @@ func (as *AuthService) checkToken(c context.Context, claims *fs.UserJwtClaims) (
 		key.issuedAt = claims.IssuedAt.Unix()
 	}
 
-	state, version, ok := as.tokenChecks.get(key)
+	check, version, ok := as.tokenChecks.get(key)
 	if ok {
-		return state, nil
+		return check, nil
 	}
 
-	state, err := as.loadTokenState(c, key)
+	check, err := as.loadTokenState(c, key)
 	if err != nil {
-		return tokenRevoked, err
+		return tokenCheck{}, err
 	}
 
-	as.tokenChecks.set(key, state, as.tokenCheckTTL(), version)
-	return state, nil
+	as.tokenChecks.set(key, check, as.tokenCheckTTL(), version)
+	return check, nil
 }
 
-func (as *AuthService) loadTokenState(c context.Context, key tokenCheckKey) (tokenState, error) {
+func (as *AuthService) loadTokenState(c context.Context, key tokenCheckKey) (tokenCheck, error) {
 	user, err := db.Builder[*fs.User](as.DB()).
 		Where(db.EQ("id", key.userID)).
-		Select("id", "active", "tokens_valid_after").
+		Select("id", "active", "tokens_valid_after", "roles").
 		First(c)
 	if err != nil {
 		if db.IsNotFound(err) {
-			return tokenRevoked, nil
+			return tokenCheck{state: tokenRevoked}, nil
 		}
-		return tokenRevoked, err
+		return tokenCheck{}, err
 	}
 
 	if !user.Active {
-		return tokenUserInactive, nil
+		return tokenCheck{state: tokenUserInactive}, nil
 	}
 
 	// Tokens of older versions have no time of issue: they are all revoked.
 	if user.TokensValidAfter != nil && key.issuedAt < user.TokensValidAfter.Unix() {
-		return tokenRevoked, nil
+		return tokenCheck{state: tokenRevoked}, nil
 	}
 
+	valid := tokenCheck{state: tokenValid, roleIDs: utils.Map(user.Roles, func(role *fs.Role) uuid.UUID {
+		return role.ID
+	})}
 	if key.sessionID == uuid.Nil {
-		return tokenValid, nil
+		return valid, nil
 	}
 
 	sessions, err := db.Builder[*fs.Session](as.DB()).
@@ -184,10 +208,10 @@ func (as *AuthService) loadTokenState(c context.Context, key tokenCheckKey) (tok
 		Where(db.EQ("status", string(fs.SessionStatusActive))).
 		Count(c)
 	if err != nil || sessions == 0 {
-		return tokenRevoked, err
+		return tokenCheck{}, err
 	}
 
-	return tokenValid, nil
+	return valid, nil
 }
 
 // TokenUpdateHook makes changes of users and sessions effective at once on this
@@ -217,6 +241,12 @@ func (as *AuthService) TokenDeleteHook(
 }
 
 func (as *AuthService) forgetTokenChecks(s *schema.Schema, entities []*entity.Entity) {
+	// The users who lose a role with this change are not known.
+	if s.Name == "role" || s.IsJunctionSchema {
+		as.tokenChecks.clear()
+		return
+	}
+
 	if s.Name != "user" && s.Name != "session" {
 		return
 	}
