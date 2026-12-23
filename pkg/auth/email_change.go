@@ -109,6 +109,11 @@ func (la *LocalProvider) ChangeEmail(c fs.Context, payload *ChangeEmailRequest) 
 		return nil, errors.BadRequest(MSG_EMAIL_NOT_AVAILABLE)
 	}
 
+	// The new address may belong to someone else, who gets a mail for every request.
+	if err := la.rateLimiter.take(c, rateLimitEmail, newEmail); err != nil {
+		return nil, err
+	}
+
 	// Invalidate any prior pending change for this user, then create a fresh one.
 	la.invalidateEmailChangeSessions(c, user.ID)
 

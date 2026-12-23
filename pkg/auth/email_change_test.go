@@ -150,3 +150,23 @@ func TestConfirmEmailChange_InvalidToken(t *testing.T) {
 	defer func() { assert.NoError(t, resp.Body.Close()) }()
 	assert.GreaterOrEqual(t, resp.StatusCode, 400)
 }
+
+// The new address may belong to someone who does not want the mails.
+func TestChangeEmailLimitsTheMailsToAnAddress(t *testing.T) {
+	config := &testAppConfig{activation: "manual", createData: true, mailer: &MockMailer{}}
+	provider := createLocalAuthProvider(config)
+	limiter, _ := newRateLimiter(fs.RateLimitConfig{})
+	provider.SetRateLimiter(limiter)
+	server := createAuthedServer(t, &fs.User{ID: config.user02ID},
+		fs.Post("email/change", provider.ChangeEmail, &fs.Meta{Public: true}))
+	change := func(email string) int {
+		status, _ := postJSON(t, server, "/email/change", `{"new_email":"`+email+`","current_password":"user02"}`)
+		return status
+	}
+
+	for range 3 {
+		assert.Equal(t, 200, change("victim@site.local"))
+	}
+	assert.Equal(t, 429, change("Victim@site.local"))
+	assert.Equal(t, 200, change("other@site.local"))
+}
