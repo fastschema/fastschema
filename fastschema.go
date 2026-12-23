@@ -26,6 +26,8 @@ var (
 
 type App struct {
 	mu            sync.Mutex
+	rolesMu       sync.RWMutex // protects roles
+	updateCacheMu sync.Mutex   // held while the roles are loaded
 	config        *fs.Config
 	wd            string
 	dir           string
@@ -236,6 +238,9 @@ func (a *App) Resources() *fs.ResourcesManager {
 }
 
 func (a *App) Roles() []*fs.Role {
+	a.rolesMu.RLock()
+	defer a.rolesMu.RUnlock()
+
 	return a.roles
 }
 
@@ -317,9 +322,14 @@ func (a *App) Reload(ctx context.Context, dbChanges *db.Changes) (err error) {
 }
 
 // UpdateCache updates the application cache.
-// It fetches all roles from the database and stores them in the cache.
-func (a *App) UpdateCache(ctx context.Context) (err error) {
-	if a.roles, err = db.Builder[*fs.Role](a.DB()).Select(
+// It fetches all roles from the database and stores them in the cache. The cache
+// stays as it is if a role is invalid.
+func (a *App) UpdateCache(ctx context.Context) error {
+	// An update that read older roles must not finish last.
+	a.updateCacheMu.Lock()
+	defer a.updateCacheMu.Unlock()
+
+	roles, err := db.Builder[*fs.Role](a.DB()).Select(
 		"id",
 		"name",
 		"description",
@@ -329,36 +339,41 @@ func (a *App) UpdateCache(ctx context.Context) (err error) {
 		entity.FieldCreatedAt,
 		entity.FieldUpdatedAt,
 		entity.FieldDeletedAt,
-	).Get(ctx); err != nil {
+	).Get(ctx)
+	if err != nil {
 		return err
 	}
 
 	// Apply permission overrides from environment configuration
 	if a.config.RolePermissionSettings != nil {
-		a.applyPermissionOverrides()
+		a.applyPermissionOverrides(roles)
 	}
 
-	for _, role := range a.roles {
+	for _, role := range roles {
 		if err := role.Compile(); err != nil {
 			return err
 		}
 
 		for _, permission := range role.Permissions {
-			if err = permission.Compile(); err != nil {
+			if err := permission.Compile(); err != nil {
 				return err
 			}
 		}
 	}
+
+	a.rolesMu.Lock()
+	a.roles = roles
+	a.rolesMu.Unlock()
 
 	return nil
 }
 
 // applyPermissionOverrides merges permissions from environment configuration
 // into the roles loaded from the database. Environment permissions take precedence.
-func (a *App) applyPermissionOverrides() {
+func (a *App) applyPermissionOverrides(roles []*fs.Role) {
 	for _, roleConfig := range a.config.RolePermissionSettings.Roles {
 		var targetRole *fs.Role
-		for _, role := range a.roles {
+		for _, role := range roles {
 			if role.Name == roleConfig.Name {
 				targetRole = role
 				break

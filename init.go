@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"path"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 
@@ -881,7 +882,7 @@ func (a *App) getAppDir() {
 		return
 	}
 
-	if strings.HasPrefix(a.config.Dir, "/") {
+	if filepath.IsAbs(a.config.Dir) || strings.HasPrefix(a.config.Dir, "/") {
 		a.dir = a.config.Dir
 		return
 	}
