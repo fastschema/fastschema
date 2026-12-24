@@ -1,4 +1,4 @@
 dash bundle source: fastschema/js (apps/dash)
-js commit: 3325934 (branch dash-next)
-built: 2026-12-24 (fixes of the content form, roles, sessions and files, schema diagram, change of the own password, smaller downloads, keyboard and screen reader support)
+js commit: c2ba66d (sdk 1.11.0)
+built: 2026-12-24 (pages to activate an account and to replace a forgotten password)
 vite base: /dash/

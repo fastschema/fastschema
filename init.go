@@ -6,6 +6,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"path"
 	"path/filepath"
@@ -734,6 +735,26 @@ func (a *App) createAuthConfig() error {
 	return nil
 }
 
+// authProviderConfig returns the configuration of a provider. The mails to activate
+// and to recover an account lead to the dash, unless the app has its own pages.
+func (a *App) authProviderConfig(name string) fs.Map {
+	config := a.config.AuthConfig.Providers[name]
+	if name != auth.ProviderLocal {
+		return config
+	}
+
+	dashURL := strings.TrimRight(a.config.DashURL, "/")
+	withPages := fs.Map{}
+	maps.Copy(withPages, config)
+	for key, page := range map[string]string{"activation_url": "/activate", "recovery_url": "/reset-password"} {
+		if fs.MapValue(config, key, "") == "" {
+			withPages[key] = dashURL + page
+		}
+	}
+
+	return withPages
+}
+
 func (a *App) createAuthProviders() (err error) {
 	if err = a.createAuthConfig(); err != nil {
 		return err
@@ -752,7 +773,7 @@ func (a *App) createAuthProviders() (err error) {
 			return fmt.Errorf("auth provider %s is not found", name)
 		}
 
-		config := a.config.AuthConfig.Providers[name]
+		config := a.authProviderConfig(name)
 		redirectURL := fmt.Sprintf("%s/%s/auth/%s/callback", a.config.BaseURL, a.config.APIBaseName, name)
 		provider, err := fs.CreateAuthProvider(name, config, redirectURL)
 		if err != nil {
