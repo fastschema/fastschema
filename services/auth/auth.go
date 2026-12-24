@@ -101,7 +101,10 @@ func (as *AuthService) CreateResource(api *fs.Resource, authProviders map[string
 	authGroup := api.Group("auth").
 		Add(fs.Get("me", as.Me, &fs.Meta{Public: true})).
 		Add(fs.Get("methods", as.AuthMethods, &fs.Meta{Public: true})).
-		Add(fs.Post("logout", as.Logout, &fs.Meta{Public: true})).
+		Add(fs.Post("logout", as.logoutRequest, &fs.Meta{
+			Public:     true,
+			Signatures: fs.Signatures{&RefreshTokenRequest{}, true},
+		})).
 		Add(fs.Post("token/refresh", as.RefreshToken, &fs.Meta{Public: true})).
 		// Redeems a one-time code minted by the web social callback or the cli
 		// flow; ungated since codes only exist once minted (gate is at mint time).
