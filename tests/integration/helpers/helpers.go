@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -265,16 +266,20 @@ func NewSQLiteClient(t *testing.T, name, dbPath, migrationDir string, sb *schema
 	return DBClient{Name: name, C: client}
 }
 
+// deriveDatabaseName returns a name that no other package uses, because the tests
+// of several packages run at the same time and each test creates its database again.
 func deriveDatabaseName(defaultName, migrationDir string) string {
-	cleaned := filepath.Clean(migrationDir)
-	parent := filepath.Dir(cleaned)
-	grandParent := filepath.Dir(parent)
-	suffix := strings.ToLower(filepath.Base(grandParent))
-	sanitized := sanitizeIdentifier(suffix)
-	if sanitized == "" || sanitized == defaultName {
-		return defaultName
+	// The tests of a package run in the directory of the package.
+	parts := []string{defaultName, sanitizeIdentifier(strings.ToLower(filepath.Base(utils.Must(os.Getwd()))))}
+	grandParent := filepath.Dir(filepath.Dir(filepath.Clean(migrationDir)))
+	suffix := sanitizeIdentifier(strings.ToLower(filepath.Base(grandParent)))
+	if suffix != "" && !slices.Contains(parts, suffix) {
+		parts = append(parts, suffix)
 	}
-	return fmt.Sprintf("%s_%s", defaultName, sanitized)
+
+	name := strings.Join(parts, "_")
+	// PostgreSQL cuts longer names without an error.
+	return name[:min(len(name), 63)]
 }
 
 func sanitizeIdentifier(value string) string {
