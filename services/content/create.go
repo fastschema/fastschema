@@ -16,7 +16,7 @@ func (cs *ContentService) Create(c fs.Context, _ any) (any, error) {
 	if err != nil {
 		return nil, errors.BadRequest(err.Error())
 	}
-	if err := cs.checkWrite(c, model.Schema(), entity); err != nil {
+	if err := cs.checkCreate(c, model.Schema(), entity); err != nil {
 		return nil, err
 	}
 	if pkField := model.Schema().PrimaryField(); pkField != nil {

@@ -68,6 +68,9 @@ func (cs *ContentService) Delete(c fs.Context, _ any) (any, error) {
 	if schemaName == "user" && isRootUser(record) {
 		return nil, errors.BadRequest("Cannot delete root user.")
 	}
+	if err := cs.checkDelete(c, model.Schema(), record); err != nil {
+		return nil, err
+	}
 
 	if _, err := model.Mutation().Where(db.EQ(primaryKeyName, idValue)).Delete(c); err != nil {
 		return nil, errors.BadRequest(err.Error())
@@ -114,6 +117,9 @@ func (cs *ContentService) BulkDelete(c fs.Context, _ any) (int, error) {
 
 	if len(records) == 0 {
 		return 0, nil
+	}
+	if err := cs.checkDelete(c, model.Schema(), records...); err != nil {
+		return 0, err
 	}
 
 	primaryKeyName := model.Schema().PrimaryKeyName()

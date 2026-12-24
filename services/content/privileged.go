@@ -7,6 +7,8 @@ import (
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/relationaccess"
 	"github.com/fastschema/fastschema/schema"
+	fileservice "github.com/fastschema/fastschema/services/file"
+	"github.com/google/uuid"
 )
 
 // The permissions of the content API must not let a user become root or take
@@ -57,6 +59,9 @@ func (cs *ContentService) checkWrite(c fs.Context, s *schema.Schema, data *entit
 		if changesField(data, "roles") {
 			return errors.Forbidden("Only root users can change role assignments")
 		}
+		if changesField(data, "files") {
+			return errors.Forbidden("Only root users can change the owner of a file")
+		}
 	default:
 		if s.IsJunctionSchema && s.Name == cs.roleJunctionName() {
 			return errors.Forbidden("Only root users can change role assignments")
@@ -77,7 +82,20 @@ func (cs *ContentService) checkUpdate(
 		return err
 	}
 
-	if model.Schema().Name != "user" || c.User().IsRoot() {
+	if c.User().IsRoot() {
+		return nil
+	}
+
+	// The owner may delete a file, and its content is what the disk and the path say.
+	if model.Schema().Name == "file" {
+		for _, name := range []string{"owner", "owner_id", "disk", "path"} {
+			if changesField(data, name) {
+				return errors.Forbidden("Only root users can change the %s of a file", name)
+			}
+		}
+	}
+
+	if model.Schema().Name != "user" {
 		return nil
 	}
 
@@ -89,6 +107,38 @@ func (cs *ContentService) checkUpdate(
 
 	if rootUsers > 0 {
 		return errors.Forbidden("Only root users can change root users")
+	}
+
+	return nil
+}
+
+// checkCreate is checkWrite for a new record. A record for a file that is already
+// stored would let its owner delete the file.
+func (cs *ContentService) checkCreate(c fs.Context, s *schema.Schema, data *entity.Entity) error {
+	if err := cs.checkWrite(c, s, data); err != nil {
+		return err
+	}
+
+	if s.Name == "file" && !c.User().IsRoot() && (data == nil || !fileservice.IsAbsoluteURL(data.GetString("path"))) {
+		return errors.Forbidden("Only root users can create records for stored files. Upload the file instead")
+	}
+
+	return nil
+}
+
+// checkDelete checks if the user of the request may delete the records, which has
+// the same limits as the file service.
+func (cs *ContentService) checkDelete(c fs.Context, s *schema.Schema, records ...*entity.Entity) error {
+	user := c.User()
+	if s.Name != "file" || user.IsRoot() {
+		return nil
+	}
+
+	for _, record := range records {
+		ownerID, _ := record.Get("owner_id").(uuid.UUID)
+		if user == nil || user.ID == uuid.Nil || ownerID != user.ID {
+			return errors.Forbidden("Only the owner can delete a file")
+		}
 	}
 
 	return nil
