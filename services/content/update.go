@@ -1,14 +1,17 @@
 package contentservice
 
 import (
+	"bytes"
 	"strings"
 
 	"entgo.io/ent/dialect/sql/sqlgraph"
+	"github.com/buger/jsonparser"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/relationaccess"
+	"github.com/fastschema/fastschema/schema"
 )
 
 // isValidationError checks if the error is a client input validation error
@@ -23,6 +26,37 @@ func isValidationError(err error) bool {
 	msg := err.Error()
 	// Invalid column/field errors are client input errors
 	return strings.Contains(msg, "column") && strings.Contains(msg, "not found")
+}
+
+// checkEmptyRelations refuses an empty list as the value of a relation in an update.
+// It would change nothing, while its sender expects that the related records are
+// removed. The body is read again because its entity has nil for an empty list.
+func checkEmptyRelations(c fs.Context, s *schema.Schema) error {
+	body, err := c.Body()
+	if err != nil {
+		return errors.BadRequest(err.Error())
+	}
+
+	check := func(key, value []byte, dataType jsonparser.ValueType, _ int) error {
+		field := s.Field(string(key))
+		if dataType != jsonparser.Array || field == nil || !field.Type.IsRelationType() {
+			return nil
+		}
+		if len(bytes.TrimSpace(bytes.Trim(value, "[]"))) > 0 {
+			return nil
+		}
+		return errors.BadRequest(
+			"An empty list does not change %s. Send {%q: {\"$clear\": true}} to remove all related records",
+			field.Name, field.Name,
+		)
+	}
+
+	return jsonparser.ObjectEach(body, func(key, value []byte, dataType jsonparser.ValueType, offset int) error {
+		if string(key) == "$set" && dataType == jsonparser.Object {
+			return jsonparser.ObjectEach(value, check)
+		}
+		return check(key, value, dataType, offset)
+	})
 }
 
 func (cs *ContentService) Update(c fs.Context, _ any) (*entity.Entity, error) {
@@ -45,6 +79,9 @@ func (cs *ContentService) Update(c fs.Context, _ any) (*entity.Entity, error) {
 
 	if entity == nil {
 		return nil, errors.BadRequest("The request has no body")
+	}
+	if err := checkEmptyRelations(c, model.Schema()); err != nil {
+		return nil, err
 	}
 
 	if err := cs.checkUpdate(c, model, entity, db.EQ(pkName, idValue)); err != nil {
@@ -105,6 +142,9 @@ func (cs *ContentService) BulkUpdate(c fs.Context, _ any) (int, error) {
 	}
 	if entity == nil {
 		return 0, errors.BadRequest("The request has no body")
+	}
+	if err := checkEmptyRelations(c, model.Schema()); err != nil {
+		return 0, err
 	}
 	if entity.Empty() {
 		return 0, nil
