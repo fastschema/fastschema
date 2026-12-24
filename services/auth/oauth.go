@@ -26,7 +26,8 @@ func (as *AuthService) Me(c fs.Context, _ any) (*fs.User, error) {
 		return nil, errors.Unauthorized()
 	}
 
-	user, err := db.Builder[*fs.User](as.DB()).Where(db.EQ("id", c.User().ID)).Only(c)
+	// All fields of the user are returned if only relations are selected.
+	user, err := db.Builder[*fs.User](as.DB()).Where(db.EQ("id", c.User().ID)).Select("roles").Only(c)
 	if err != nil {
 		if db.IsNotFound(err) {
 			return nil, errors.Unauthorized()

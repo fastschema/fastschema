@@ -105,4 +105,7 @@ func TestMe(t *testing.T) {
 	response := utils.Must(utils.ReadCloserToString(resp.Body))
 	assert.Equal(t, "200 OK", resp.Status)
 	assert.Contains(t, response, `"username":"normaluser"`)
+	assert.Contains(t, response, `"created_at":`)
+	assert.Regexp(t, `"roles":\[\{[^\]]*"name":"User"`, response)
+	assert.NotContains(t, response, `"password"`)
 }
