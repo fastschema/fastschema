@@ -134,6 +134,9 @@ type RenameItem struct {
 type Changes struct {
 	RenameTables []*RenameItem
 	RenameFields []*RenameItem
+	// RemovedJunctions are the junction tables of removed relations. They are renamed,
+	// so that a new relation with the same name does not get the old links.
+	RemovedJunctions []string
 }
 
 type Config struct {

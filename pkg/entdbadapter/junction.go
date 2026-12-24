@@ -3,6 +3,7 @@ package entdbadapter
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	atlasMigrate "ariga.io/atlas/sql/migrate"
@@ -17,8 +18,9 @@ import (
 const maxNameLength = 63
 
 // planJunctions returns the changes that rename the junction tables of removed
-// relations if a new relation needs their name. A removed relation keeps its
-// table, but its links have no meaning for a relation with another schema, and
+// relations, if they are part of the changes or if a new relation needs their name.
+// A relation that is removed in another way, like in the files of the schemas, keeps
+// its table, but its links have no meaning for a relation with another schema, and
 // often not even the type of its IDs.
 //
 // It also returns the names of these tables.
@@ -42,7 +44,8 @@ func (d *Adapter) planJunctions(
 			}
 		}
 	}
-	if len(junctions) == 0 {
+	names = append(names, changes.RemovedJunctions...)
+	if len(names) == 0 {
 		return nil, nil, nil
 	}
 
@@ -52,10 +55,29 @@ func (d *Adapter) planJunctions(
 	}
 
 	plan, renamed, kept := []atlasSchema.Change{}, []string{}, map[*Model]*atlasSchema.Table{}
+	setAside := func(name string, table *atlasSchema.Table) error {
+		newName, err := unusedTableName(ctx, managed.atlas, name)
+		if err != nil {
+			return err
+		}
+		plan = append(plan, setAsideTable(d.driver.Dialect(), table, newName)...)
+		renamed = append(renamed, name)
+		managed.warnf("table %s has the links of a removed relation and is renamed to %s", name, newName)
+		return nil
+	}
+
+	for _, name := range changes.RemovedJunctions {
+		if table, ok := managed.currentTable(current, name); ok {
+			if err := setAside(name, table); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+
 	for _, junction := range junctions {
 		name := junction.entTable.Name
 		table, ok := managed.currentTable(current, name)
-		if !ok {
+		if !ok || slices.Contains(renamed, name) {
 			continue
 		}
 
@@ -69,13 +91,9 @@ func (d *Adapter) planJunctions(
 			continue
 		}
 
-		newName, err := unusedTableName(ctx, managed.atlas, name)
-		if err != nil {
+		if err := setAside(name, table); err != nil {
 			return nil, nil, err
 		}
-		plan = append(plan, setAsideTable(d.driver.Dialect(), table, newName)...)
-		renamed = append(renamed, name)
-		managed.warnf("table %s has the links of a removed relation and is renamed to %s", name, newName)
 	}
 
 	d.nameJunctionIndexes(junctions, kept)

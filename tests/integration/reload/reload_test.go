@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -242,6 +243,95 @@ func runTests(t *testing.T, create createClient) {
 		require.NoError(t, err)
 		require.Len(t, posts, 2)
 		assert.Equal(t, "kept", posts[0].Get("note"))
+	})
+
+	t.Run("a removed relation does not give its links to a new one", func(t *testing.T) {
+		app := newApp(t, create)
+		seed(t, app)
+		tags := func(post fs.Map) (int, fs.Map) {
+			for i, field := range post["fields"].([]any) {
+				if field := field.(map[string]any); field["name"] == "tags" {
+					return i, field
+				}
+			}
+			return -1, nil
+		}
+		var removed fs.Map
+		remove := func(post fs.Map) {
+			i, field := tags(post)
+			removed = field
+			post["fields"] = slices.Delete(post["fields"].([]any), i, i+1)
+		}
+		add := func(relationType string) func(post fs.Map) {
+			return func(post fs.Map) {
+				relation := removed["relation"].(map[string]any)
+				relation["type"], relation["owner"] = relationType, relationType == "m2m"
+				post["fields"] = append(post["fields"].([]any), removed)
+			}
+		}
+		linked := func() any {
+			t.Helper()
+			posts, err := builder(app, "post").Select("title", "tags").Get(ctx)
+			require.NoError(t, err)
+			require.Len(t, posts, 1)
+			return posts[0].Get("tags")
+		}
+		link := func() {
+			t.Helper()
+			tag, err := builder(app, "tag").Create(ctx, entity.New().Set("name", "new"))
+			require.NoError(t, err)
+			_, err = builder(app, "post").Update(ctx, entity.New().Set("tags", []*entity.Entity{entity.New(tag.ID())}))
+			require.NoError(t, err)
+			require.NotEmpty(t, linked())
+		}
+		links := func(table string) int {
+			t.Helper()
+			rows, err := app.DB().Query(ctx, "SELECT * FROM "+table)
+			require.NoError(t, err)
+			return len(rows)
+		}
+		require.Len(t, linked(), 1)
+
+		// Other changes keep the links.
+		require.NoError(t, update(app, func(post fs.Map) {
+			_, field := tags(post)
+			field["label"] = "Labels"
+		}))
+		require.Len(t, linked(), 1)
+
+		require.NoError(t, update(app, remove))
+		assert.Equal(t, 1, links("posts_tags_old_1"), "the links are kept in another table")
+		require.NoError(t, app.Reload(ctx, nil))
+		require.NoError(t, update(app, add("m2m")))
+		assert.Empty(t, linked())
+		link()
+
+		// It works again, and also if the new relation has another type.
+		require.NoError(t, update(app, remove))
+		assert.Equal(t, 1, links("posts_tags_old_1"))
+		assert.Equal(t, 1, links("posts_tags_old_2"))
+		require.NoError(t, update(app, add("o2m")))
+		assert.Nil(t, linked())
+		require.NoError(t, update(app, remove))
+		require.NoError(t, update(app, add("m2m")))
+		assert.Empty(t, linked())
+		link()
+		assert.Equal(t, 1, links("posts_tags"))
+
+		// A failed change gives the table its name back.
+		_, err := builder(app, "post").Create(ctx, entity.New().Set("title", "second").Set("note", "same"))
+		require.NoError(t, err)
+		_, err = builder(app, "post").Create(ctx, entity.New().Set("title", "third").Set("note", "same"))
+		require.NoError(t, err)
+		require.Error(t, update(app, func(post fs.Map) {
+			remove(post)
+			for _, field := range post["fields"].([]any) {
+				if field := field.(map[string]any); field["name"] == "note" {
+					field["unique"] = true // The values are not.
+				}
+			}
+		}))
+		assert.Equal(t, 1, links("posts_tags"))
 	})
 
 	t.Run("replacing a table keeps the rows that refer to it", func(t *testing.T) {
