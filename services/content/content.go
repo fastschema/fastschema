@@ -55,10 +55,16 @@ func (cs *ContentService) CreateResource(api *fs.Resource) {
 		}))
 }
 
-// queryError returns the error for a query of one record.
+// queryError returns the error for a query. Errors with a status, such as those of an
+// invalid sort option or of a hook, are kept.
 func queryError(err error) error {
 	if db.IsNotFound(err) {
 		return errors.NotFound(err.Error())
+	}
+
+	var statusError *errors.Error
+	if errors.As(err, &statusError) && statusError.Status != 0 {
+		return err
 	}
 
 	return errors.InternalServerError().Wrap(err)

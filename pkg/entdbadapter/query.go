@@ -10,6 +10,7 @@ import (
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
+	fserrors "github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 )
@@ -337,11 +338,11 @@ func (m *Model) orderTerms(orders []string) ([]orderTerm, error) {
 		columnName, desc := strings.CutPrefix(order, "-")
 		column, err := m.Column(columnName)
 		if err != nil {
-			return nil, err
+			return nil, fserrors.BadRequest(err.Error())
 		}
 
 		if column.entColumn == nil {
-			return nil, fmt.Errorf(`column %q is not sortable`, columnName)
+			return nil, fserrors.BadRequest(`column %q is not sortable`, columnName)
 		}
 
 		terms = append(terms, orderTerm{column: columnName, desc: desc, sortable: column.field.Sortable})
@@ -372,7 +373,7 @@ func (q *Query) buildQueryOrder() error {
 
 	for _, term := range terms {
 		if !term.sortable {
-			return fmt.Errorf(`column %q is not sortable`, term.column)
+			return fserrors.BadRequest(`column %q is not sortable`, term.column)
 		}
 	}
 

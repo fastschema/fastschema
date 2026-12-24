@@ -158,7 +158,10 @@ func TestNewSchemaFromJSON(t *testing.T) {
 	assert.Equal(t, "Created At", schema.Fields[2].Label)
 	assert.True(t, schema.Fields[2].IsSystemField)
 	assert.False(t, schema.Fields[2].Unique)
-	assert.False(t, schema.Fields[2].Sortable)
+	assert.True(t, schema.Fields[2].Sortable)
+	assert.True(t, schema.Fields[2].Filterable)
+	assert.False(t, schema.Field("deleted_at").Sortable)
+	assert.False(t, schema.Field("deleted_at").Filterable)
 	assert.Equal(t, "CURRENT_TIMESTAMP", schema.Fields[2].Default)
 }
 

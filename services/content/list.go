@@ -113,7 +113,7 @@ func (cs *ContentService) List(c fs.Context, _ any) (*Pagination, error) {
 
 	records, err := query.Get(c)
 	if err != nil {
-		return nil, errors.InternalServerError().Wrap(err)
+		return nil, queryError(err)
 	}
 
 	return NewPagination(uint(total), limit, page, records), nil

@@ -245,7 +245,7 @@ func TestContentServiceRelationSort(t *testing.T) {
 					defer func() { assert.NoError(t, resp.Body.Close()) }()
 					body := utils.Must(utils.ReadCloserToString(resp.Body))
 					if expected == nil {
-						assert.NotEqual(t, 200, resp.StatusCode, body)
+						assert.Equal(t, 400, resp.StatusCode, body)
 						// Rejected before a query was built, not by the database.
 						assert.Regexp(t, "is not sortable|not found", body)
 						return

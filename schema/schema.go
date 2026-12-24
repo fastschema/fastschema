@@ -122,8 +122,8 @@ func (s *Schema) Init(disableIDColumn bool) error {
 				Name:          timeField[0],
 				Label:         timeField[1],
 				Optional:      timeField[2] == "true",
-				Filterable:    false,
-				Sortable:      false,
+				Filterable:    timeField[0] != entity.FieldDeletedAt,
+				Sortable:      timeField[0] != entity.FieldDeletedAt,
 			}
 
 			if timeField[3] == "NOW()" {

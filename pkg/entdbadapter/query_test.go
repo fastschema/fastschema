@@ -470,7 +470,7 @@ func TestQuery(t *testing.T) {
 			Limit:       10,
 			Offset:      20,
 			Order:       []string{"-invalid"},
-			ExpectError: "column car.invalid not found",
+			ExpectError: "[400] column car.invalid not found",
 		},
 		{
 			Name:   "Query_with_columns",
