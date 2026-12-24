@@ -11,6 +11,7 @@ import (
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
+	"github.com/fastschema/fastschema/pkg/auth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -406,4 +407,39 @@ func TestAuthMethodsWhitelistedDTO(t *testing.T) {
 	assert.Equal(t, []string{"google"}, dto.Providers)
 	assert.False(t, dto.Local)
 	assert.False(t, dto.OTP)
+}
+
+type stubMailer struct{ fs.Mailer }
+
+func TestAuthMethodsRecovery(t *testing.T) {
+	tests := []struct {
+		name               string
+		mailer             fs.Mailer
+		verificationMethod string
+		disableLocal       bool
+		recovery           string
+	}{
+		{"link", stubMailer{}, "", false, "link"},
+		{"otp", stubMailer{}, "otp", false, "otp"},
+		{"no mailer", nil, "", false, ""},
+		{"no local login", stubMailer{}, "", true, ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			provider, err := auth.NewLocalAuthProvider(fs.Map{"verification_method": tt.verificationMethod}, "")
+			require.NoError(t, err)
+			as := &AuthService{
+				AppConfig: func() *fs.Config {
+					return &fs.Config{AuthConfig: &fs.AuthConfig{DisableLocalLogin: tt.disableLocal}}
+				},
+				GetAuthProvider: func(string) fs.AuthProvider { return provider },
+				Mailer:          func(...string) fs.Mailer { return tt.mailer },
+			}
+
+			dto, err := as.AuthMethods(newCaptureContext(), nil)
+			require.NoError(t, err)
+			assert.Equal(t, tt.recovery, dto.Recovery)
+		})
+	}
 }

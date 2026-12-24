@@ -16,6 +16,9 @@ type methodsDTO struct {
 	// false the dash renders social buttons only.
 	Local bool `json:"local"`
 	OTP   bool `json:"otp"`
+	// Recovery is how a forgotten password can be replaced: with a "link" or an
+	// "otp" sent by mail. It is empty if that is not possible.
+	Recovery string `json:"recovery"`
 }
 
 // AuthMethods returns the enabled login methods so the dash can render the
@@ -42,6 +45,19 @@ func (as *AuthService) AuthMethods(c fs.Context, _ any) (*methodsDTO, error) {
 	// OTP is an email-only single factor, so it is disabled together with local
 	// login when the deployment requires federated (MFA-at-provider) sign-in.
 	dto.OTP = !localDisabled && cfg.AuthConfig.OTP != nil && cfg.AuthConfig.OTP.Enabled
+	dto.Recovery = as.recoveryMethod()
 
 	return dto, nil
+}
+
+func (as *AuthService) recoveryMethod() string {
+	if as.IsLocalLoginDisabled() || as.Mailer == nil || as.Mailer() == nil {
+		return ""
+	}
+
+	if la, ok := as.GetAuthProvider(auth.ProviderLocal).(*auth.LocalProvider); ok && la.IsOTPVerification() {
+		return "otp"
+	}
+
+	return "link"
 }
