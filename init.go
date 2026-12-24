@@ -205,29 +205,11 @@ func (a *App) prepareConfig() (err error) {
 		a.config.MaxRequestBodySize = utils.EnvInt("MAX_REQUEST_BODY_SIZE", 4*1024*1024) // 4MB
 	}
 
-	if len(a.config.TrustedProxies) == 0 {
-		a.config.TrustedProxies = splitCSVEnv("APP_TRUSTED_PROXIES")
-	}
-
 	if a.config.ShutdownTimeout == 0 {
 		a.config.ShutdownTimeout = utils.EnvInt("APP_SHUTDOWN_TIMEOUT")
 	}
 
-	if a.trustedProxies, err = restfulresolver.ParseTrustedProxies(a.config.TrustedProxies); err != nil {
-		return err
-	}
-
-	if a.config.CORSConfig == nil {
-		a.config.CORSConfig = &fs.CORSConfig{
-			AllowedOrigins:   splitCSVEnv("CORS_ALLOWED_ORIGINS"),
-			AllowCredentials: strings.ToLower(utils.Env("CORS_ALLOW_CREDENTIALS")) == "true",
-			AllowedMethods:   splitCSVEnv("CORS_ALLOWED_METHODS"),
-			AllowedHeaders:   splitCSVEnv("CORS_ALLOWED_HEADERS"),
-			MaxAge:           utils.EnvInt("CORS_MAX_AGE"),
-		}
-	}
-
-	if a.cors, err = restfulresolver.ParseCORS(a.config.CORSConfig); err != nil {
+	if err := a.prepareHTTP(); err != nil {
 		return err
 	}
 
@@ -582,6 +564,31 @@ func (a *App) applyRateLimitConfig() {
 	if config.IPAttempts == 0 && len(a.config.TrustedProxies) > 0 {
 		config.IPAttempts = 50
 	}
+}
+
+// prepareHTTP completes the config of trusted proxies and CORS with the environment
+// variables.
+func (a *App) prepareHTTP() (err error) {
+	if len(a.config.TrustedProxies) == 0 {
+		a.config.TrustedProxies = splitCSVEnv("APP_TRUSTED_PROXIES")
+	}
+
+	if a.trustedProxies, err = restfulresolver.ParseTrustedProxies(a.config.TrustedProxies); err != nil {
+		return err
+	}
+
+	if a.config.CORSConfig == nil {
+		a.config.CORSConfig = &fs.CORSConfig{
+			AllowedOrigins:   splitCSVEnv("CORS_ALLOWED_ORIGINS"),
+			AllowCredentials: strings.ToLower(utils.Env("CORS_ALLOW_CREDENTIALS")) == "true",
+			AllowedMethods:   splitCSVEnv("CORS_ALLOWED_METHODS"),
+			AllowedHeaders:   splitCSVEnv("CORS_ALLOWED_HEADERS"),
+			MaxAge:           utils.EnvInt("CORS_MAX_AGE"),
+		}
+	}
+
+	a.cors, err = restfulresolver.ParseCORS(a.config.CORSConfig)
+	return err
 }
 
 // prepareWebSockets sets the limits of websockets. BaseURL and DashURL must be set.
