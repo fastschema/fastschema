@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -34,25 +35,26 @@ var (
 const defaultShutdownTimeout = 10
 
 type App struct {
-	mu            sync.Mutex
-	clientMu      sync.RWMutex // protects config.DB and schemaBuilder, which Reload replaces
-	rolesMu       sync.RWMutex // protects roles
-	updateCacheMu sync.Mutex   // held while the roles are loaded
-	config        *fs.Config
-	wd            string
-	dir           string
-	envFile       string
-	dataDir       string
-	logDir        string
-	publicDir     string
-	schemasDir    string
-	migrationDir  string
-	pluginsDir    string
-	schemaBuilder *schema.Builder
-	restResolver  *rs.RestfulResolver
-	resources     *fs.ResourcesManager
-	api           *fs.Resource
-	roles         []*fs.Role
+	mu               sync.Mutex
+	clientMu         sync.RWMutex    // protects config.DB and schemaBuilder, which Reload replaces
+	rolesMu          sync.RWMutex    // protects roles
+	updateCacheMu    sync.Mutex      // held while the roles are loaded
+	modifierWarnings map[string]bool // permissions with a modifier that were already reported
+	config           *fs.Config
+	wd               string
+	dir              string
+	envFile          string
+	dataDir          string
+	logDir           string
+	publicDir        string
+	schemasDir       string
+	migrationDir     string
+	pluginsDir       string
+	schemaBuilder    *schema.Builder
+	restResolver     *rs.RestfulResolver
+	resources        *fs.ResourcesManager
+	api              *fs.Resource
+	roles            []*fs.Role
 
 	disks       []fs.Disk
 	defaultDisk fs.Disk
@@ -406,6 +408,7 @@ func (a *App) UpdateCache(ctx context.Context) error {
 			if err := permission.Compile(); err != nil {
 				return err
 			}
+			a.warnAboutModifier(role, permission)
 		}
 	}
 
@@ -414,6 +417,29 @@ func (a *App) UpdateCache(ctx context.Context) error {
 	a.rolesMu.Unlock()
 
 	return nil
+}
+
+// warnAboutModifier reports a permission with a modifier, once per permission. Only the
+// value of a permission is evaluated, so such a permission can allow more than expected.
+func (a *App) warnAboutModifier(role *fs.Role, permission *fs.Permission) {
+	switch strings.TrimSpace(permission.Modifier) {
+	case "", "null", `""`:
+		return
+	}
+
+	key := role.Name + "/" + permission.Resource
+	if a.modifierWarnings[key] {
+		return
+	}
+	if a.modifierWarnings == nil {
+		a.modifierWarnings = map[string]bool{}
+	}
+	a.modifierWarnings[key] = true
+
+	a.Logger().Warn(fmt.Sprintf(
+		"The modifier of permission '%s' of role '%s' has no effect. Move its rule to the value of the permission",
+		permission.Resource, role.Name,
+	))
 }
 
 // applyPermissionOverrides merges permissions from environment configuration
