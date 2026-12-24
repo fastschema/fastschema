@@ -25,6 +25,8 @@ jobs:
         with:
           version: v2.12.2
           args: --verbose
+      - name: Build for a 32-bit platform of the release
+        run: GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build ./...
 
   test:
     runs-on: ubuntu-latest

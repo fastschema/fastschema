@@ -44,7 +44,7 @@ func pageAndLimit(c fs.Context) (page, limit uint, err error) {
 		return 0, 0, errors.BadRequest("limit must not be negative")
 	}
 
-	if limitArg > 0 && pageArg-1 > math.MaxInt64/limitArg {
+	if limitArg > 0 && pageArg-1 > math.MaxInt/limitArg {
 		return 0, 0, errors.BadRequest("page is too large")
 	}
 

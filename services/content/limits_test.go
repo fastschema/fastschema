@@ -3,6 +3,7 @@ package contentservice_test
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -35,7 +36,7 @@ func TestContentServiceListPages(t *testing.T) {
 		{"limit=0", 200, 12, 0, 1, 1},
 		{"page=3", 200, 0, 10, 3, 2},
 		{"limit=-1", 400, 0, 0, 0, 0},
-		{"page=9223372036854775807&limit=1000", 400, 0, 0, 0, 0},
+		{fmt.Sprintf("page=%d&limit=1000", math.MaxInt), 400, 0, 0, 0, 0},
 	} {
 		resp := utils.Must(server.Test(httptest.NewRequest("GET", "/content/blog?"+tt.query, nil)))
 		var result struct {
