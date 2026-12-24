@@ -244,6 +244,8 @@ func FlattenResources(resources []*fs.Resource, prefix string, args fs.Args) ([]
 				Path:       path,
 				Args:       args,
 				Public:     resource.IsPublic(),
+
+				RequestContentType: meta.RequestContentType,
 			}
 
 			if method.method == "WS" {
@@ -263,6 +265,8 @@ func FlattenResources(resources []*fs.Resource, prefix string, args fs.Args) ([]
 				Path:       path,
 				Args:       args,
 				Public:     resource.IsPublic(),
+
+				RequestContentType: meta.RequestContentType,
 			})
 		}
 	}

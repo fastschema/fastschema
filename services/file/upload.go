@@ -9,6 +9,12 @@ import (
 	"github.com/google/uuid"
 )
 
+// UploadResponse describes the response of Upload.
+type UploadResponse struct {
+	Success []*fs.File `json:"success"`
+	Error   []*fs.File `json:"error"` // The reason is in the field "error" of a file.
+}
+
 func (m *FileService) Upload(c fs.Context, _ any) (_ fs.Map, err error) {
 	uploadedFiles := make([]*fs.File, 0)
 	errorFiles := make([]*fs.File, 0)

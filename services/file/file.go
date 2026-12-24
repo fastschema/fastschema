@@ -7,6 +7,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/ogen-go/ogen"
 )
 
 // isAbsoluteURL reports whether path is a full http(s) URL. Such a path points
@@ -35,7 +36,17 @@ func New(app AppLike) *FileService {
 
 func (m *FileService) CreateResource(api *fs.Resource) {
 	api.Group("file").
-		Add(fs.NewResource("upload", m.Upload, &fs.Meta{Post: "/upload"})).
+		Add(fs.NewResource("upload", m.Upload, &fs.Meta{
+			Post:               "/upload",
+			RequestContentType: "multipart/form-data",
+			Signatures: fs.Signatures{
+				// Files of all form fields are accepted, "file" is the usual name.
+				ogen.NewSchema().SetType("object").AddRequiredProperties(
+					ogen.NewSchema().SetType("string").SetFormat("binary").AsArray().ToProperty("file"),
+				),
+				&UploadResponse{},
+			},
+		})).
 		Add(fs.NewResource("delete", m.Delete, &fs.Meta{Delete: "/"}))
 }
 

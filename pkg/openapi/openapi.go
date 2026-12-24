@@ -1,6 +1,7 @@
 package openapi
 
 import (
+	"cmp"
 	"encoding/json"
 	"reflect"
 	"strings"
@@ -23,6 +24,8 @@ type ResourceInfo struct {
 	Signatures fs.Signatures
 	Args       fs.Args
 	Public     bool
+
+	RequestContentType string // See fs.Meta
 }
 
 type ReferenceSchemaType struct {
@@ -54,6 +57,8 @@ func (r *ResourceInfo) Clone() *ResourceInfo {
 		Signatures: r.Signatures,
 		Args:       r.Args,
 		Public:     r.Public,
+
+		RequestContentType: r.RequestContentType,
 	}
 }
 
@@ -297,7 +302,7 @@ func (oas *OpenAPISpec) CreatePathItem(r *ResourceInfo) (map[string]*ogen.PathIt
 		if bodySchema != nil {
 			operation.RequestBody = &ogen.RequestBody{
 				Content: map[string]ogen.Media{
-					ir.EncodingJSON.String(): {Schema: bodySchema},
+					cmp.Or(r.RequestContentType, ir.EncodingJSON.String()): {Schema: bodySchema},
 				},
 			}
 		}

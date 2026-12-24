@@ -65,6 +65,10 @@ type Meta struct {
 	Args       Args       `json:"args,omitempty"`
 	Public     bool       `json:"public,omitempty"`
 	Signatures Signatures `json:"-"`
+
+	// RequestContentType is the content type of the request body in the OpenAPI
+	// document. The default is application/json.
+	RequestContentType string `json:"request_content_type,omitempty"`
 }
 
 // Signature hold the information of a signature
@@ -113,6 +117,8 @@ func (m *Meta) Clone() *Meta {
 		Prefix: m.Prefix,
 		Args:   m.Args.Clone(),
 		Public: m.Public,
+
+		RequestContentType: m.RequestContentType,
 	}
 }
 

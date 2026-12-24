@@ -158,6 +158,10 @@ func NewResource[Input, Output any](
 
 	if len(metas) > 0 {
 		resource.meta = metas[0]
+
+		if metas[0].Signatures != nil {
+			resource.signatures = metas[0].Signatures
+		}
 	}
 
 	resource.generateID("")

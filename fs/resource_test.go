@@ -425,3 +425,10 @@ func TestResourceMethods(t *testing.T) {
 	assert.True(t, r.IsPublic())
 	assert.Equal(t, signatures, r.Meta().Signatures)
 }
+
+func TestNewResourceSignatures(t *testing.T) {
+	handler := func(c fs.Context, _ any) (fs.Map, error) { return nil, nil }
+	signatures := fs.Signatures{"input", "output"}
+	assert.Equal(t, signatures, fs.NewResource("test", handler, &fs.Meta{Post: "/", Signatures: signatures}).Signature())
+	assert.Len(t, fs.NewResource("test", handler, &fs.Meta{Post: "/"}).Signature(), 2)
+}
