@@ -21,6 +21,11 @@ jobs:
         with:
           result-encoding: string
           script: |
+            // Build the published release, which need not be the latest one.
+            if (context.eventName === 'release') {
+              return context.payload.release.tag_name.replace('v','');
+            }
+
             try {
               const excludes = ['draft', 'prerelease'];
               const { data } = await github.rest.repos.listReleases({
