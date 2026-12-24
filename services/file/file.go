@@ -10,10 +10,10 @@ import (
 	"github.com/ogen-go/ogen"
 )
 
-// isAbsoluteURL reports whether path is a full http(s) URL. Such a path points
+// IsAbsoluteURL reports whether path is a full http(s) URL. Such a path points
 // to an externally hosted file: it must be served verbatim, never prefixed with
 // a disk base URL, and has no storage object to delete.
-func isAbsoluteURL(path string) bool {
+func IsAbsoluteURL(path string) bool {
 	return strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://")
 }
 
@@ -66,7 +66,7 @@ func (m *FileService) FileListHook(
 	for _, entity := range entities {
 		path := entity.GetString("path")
 
-		if isAbsoluteURL(path) {
+		if IsAbsoluteURL(path) {
 			entity.Set("url", path)
 			continue
 		}

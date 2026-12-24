@@ -42,7 +42,7 @@ func DeleteContent(c fs.Context, getDisk func(names ...string) fs.Disk, files []
 	for _, file := range files {
 		// Records referencing an external URL own no storage object; only the row
 		// is removed. Calling disk.Delete here would fail (or panic on a nil disk).
-		if isAbsoluteURL(file.Path) {
+		if IsAbsoluteURL(file.Path) {
 			continue
 		}
 

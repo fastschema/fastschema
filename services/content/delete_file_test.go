@@ -12,7 +12,9 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/logger"
 	"github.com/fastschema/fastschema/pkg/rclonefs"
+	rr "github.com/fastschema/fastschema/pkg/restfulresolver"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -20,7 +22,7 @@ import (
 
 // A deleted file must not stay available at its URL.
 func TestContentServiceDeleteFileContent(t *testing.T) {
-	service, server := createContentService(t)
+	service, guestServer := createContentService(t)
 	root := t.TempDir()
 	disks := utils.Must(rclonefs.NewFromConfig([]*fs.DiskConfig{{
 		Name: "local_test", Driver: "local", Root: root, BaseURL: "http://localhost:3000/files",
@@ -29,6 +31,17 @@ func TestContentServiceDeleteFileContent(t *testing.T) {
 
 	owner := utils.Must(utils.Must(service.DB().Model("user")).Create(t.Context(), entity.New().
 		Set("username", "owner").Set("password", "owner").Set("provider", "local")))
+	resources := fs.NewResourcesManager()
+	resources.Middlewares = append(resources.Middlewares, func(c fs.Context) error {
+		c.Local("user", &fs.User{ID: owner.(uuid.UUID)})
+		return c.Next()
+	})
+	service.CreateResource(resources.Resource)
+	assert.NoError(t, resources.Init())
+	server := rr.NewRestfulResolver(&rr.ResolverConfig{
+		ResourceManager: resources, Logger: logger.CreateMockLogger(true),
+	}).Server()
+
 	model := utils.Must(service.DB().Model("file"))
 	create := func(name, path string) (uuid.UUID, string) {
 		if path == "" {
@@ -42,15 +55,17 @@ func TestContentServiceDeleteFileContent(t *testing.T) {
 			Set("disk", "local_test").Set("path", path).Set("name", name).Set("type", "text/plain").Set("size", 4).Set("owner_id", owner)))
 		return id.(uuid.UUID), filepath.Join(root, "uploads", name)
 	}
-	request := func(url string) int {
+	send := func(server *rr.Server, url string) int {
 		resp := utils.Must(server.Test(httptest.NewRequest("DELETE", url, nil)))
 		assert.NoError(t, resp.Body.Close())
 		return resp.StatusCode
 	}
+	request := func(url string) int { return send(server, url) }
 	count := func() int { return utils.Must(model.Query().Count(t.Context(), &db.QueryOption{})) }
 
 	id, stored := create("one.txt", "")
 	other, otherStored := create("other.txt", "")
+	assert.Equal(t, 403, send(guestServer, "/content/file/"+id.String()))
 	assert.FileExists(t, stored)
 	assert.Equal(t, 200, request("/content/file/"+id.String()))
 	assert.NoFileExists(t, stored)
