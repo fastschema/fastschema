@@ -53,18 +53,21 @@ func Setup(
 		return fmt.Errorf("user %s already exists", username)
 	}
 
-	adminRole := utils.Must(CreateRole(ctx, tx, fs.RoleAdmin))
-	utils.Must(CreateRole(ctx, tx, fs.RoleUser))
-	utils.Must(CreateRole(ctx, tx, fs.RoleGuest))
+	adminRole, err := ensureRoles(ctx, tx)
+	if err != nil {
+		return err
+	}
 
-	utils.Must(db.Create[*fs.User](ctx, tx, fs.Map{
+	if _, err := db.Create[*fs.User](ctx, tx, fs.Map{
 		"username": username,
 		"email":    email,
 		"password": password,
 		"provider": "local",
 		"active":   true,
 		"roles":    []*entity.Entity{entity.New(adminRole.ID)},
-	}))
+	}); err != nil {
+		return fmt.Errorf("cannot create user %s: %w", username, err)
+	}
 
 	if err := tx.Commit(); err != nil {
 		return err
@@ -100,9 +103,9 @@ func SetupRolesOnly(
 		}
 	}()
 
-	utils.Must(CreateRole(ctx, tx, fs.RoleAdmin))
-	utils.Must(CreateRole(ctx, tx, fs.RoleUser))
-	utils.Must(CreateRole(ctx, tx, fs.RoleGuest))
+	if _, err := ensureRoles(ctx, tx); err != nil {
+		return err
+	}
 
 	if err := tx.Commit(); err != nil {
 		return err
@@ -111,6 +114,28 @@ func SetupRolesOnly(
 	logger.Info("Setup roles successfully; sign in with a configured admin email to gain admin access")
 
 	return nil
+}
+
+// ensureRoles creates the built-in roles that do not exist, and returns the admin role.
+func ensureRoles(ctx context.Context, dbc db.Client) (admin *fs.Role, err error) {
+	for _, roleData := range []*fs.Role{fs.RoleAdmin, fs.RoleUser, fs.RoleGuest} {
+		role, err := db.Builder[*fs.Role](dbc).Where(db.EQ("name", roleData.Name)).First(ctx)
+		if db.IsNotFound(err) {
+			role, err = CreateRole(ctx, dbc, roleData)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("cannot set up role %s: %w", roleData.Name, err)
+		}
+
+		if roleData == fs.RoleAdmin {
+			if !role.Root {
+				return nil, fmt.Errorf("role %s already exists, but it is not a root role", role.Name)
+			}
+			admin = role
+		}
+	}
+
+	return admin, nil
 }
 
 func CreateRole(ctx context.Context, dbc db.Client, roleData *fs.Role) (*fs.Role, error) {

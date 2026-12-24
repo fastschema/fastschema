@@ -40,20 +40,37 @@ func main() {
 						Usage:    "Admin password",
 						Required: true,
 					},
+					&cli.BoolFlag{
+						Name:  "force",
+						Usage: "Set up the app even if its server is running. Restart the server afterwards",
+					},
 				},
 				Action: func(c *cli.Context) (err error) {
+					if !c.Bool("force") {
+						if url := runningServer(c.Args().Get(0)); url != "" {
+							return fmt.Errorf("a FastSchema server is running at %s. It would not know the new roles and "+
+								"reject the admin until it is restarted. Stop it first, open the setup URL that it printed, "+
+								"or use --force if it is another app", url)
+						}
+					}
+
 					app, err := newApp(c)
 					if err != nil {
 						return err
 					}
 					defer closeApp(app, &err)
 
-					return toolservice.Setup(
+					if err := toolservice.Setup(
 						c.Context,
 						app.DB(),
 						app.Logger(),
 						c.String("username"), c.String("email"), c.String("password"),
-					)
+					); err != nil {
+						return err
+					}
+
+					fmt.Println(`Run "fastschema start" to start the server. Restart servers that already use this database.`)
+					return nil
 				},
 			},
 			{

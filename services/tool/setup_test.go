@@ -233,3 +233,44 @@ func TestFindAdminID(t *testing.T) {
 	_, err = toolservice.FindAdminID(ctx, client, "guest")
 	assert.ErrorContains(t, err, "not an admin")
 }
+
+func TestSetupAgain(t *testing.T) {
+	ctx := context.Background()
+	log := logger.CreateMockLogger(true)
+	createClient := func(t *testing.T) db.Client {
+		sb := utils.Must(schema.NewBuilderFromDir(t.TempDir(), fs.SystemSchemaTypes...))
+		return utils.Must(entdbadapter.NewTestClient(t.TempDir(), sb))
+	}
+
+	t.Run("another admin", func(t *testing.T) {
+		client := createClient(t)
+		assert.NoError(t, toolservice.Setup(ctx, client, log, "admin", "admin@local.ltd", "123"))
+		assert.NoError(t, toolservice.Setup(ctx, client, log, "second", "second@local.ltd", "123"))
+		assert.Len(t, utils.Must(db.Builder[*fs.Role](client).Get(ctx)), 3)
+
+		_, err := toolservice.FindAdminID(ctx, client, "second")
+		assert.NoError(t, err)
+	})
+
+	t.Run("roles only", func(t *testing.T) {
+		client := createClient(t)
+		assert.NoError(t, toolservice.SetupRolesOnly(ctx, client, log))
+		assert.NoError(t, toolservice.SetupRolesOnly(ctx, client, log))
+		assert.Len(t, utils.Must(db.Builder[*fs.Role](client).Get(ctx)), 3)
+	})
+
+	t.Run("a role with the name that is not root", func(t *testing.T) {
+		client := createClient(t)
+		utils.Must(toolservice.CreateRole(ctx, client, &fs.Role{Name: fs.RoleAdmin.Name}))
+		err := toolservice.Setup(ctx, client, log, "admin", "admin@local.ltd", "123")
+		assert.ErrorContains(t, err, "is not a root role")
+		assert.NotContains(t, err.Error(), "goroutine")
+		assert.Len(t, utils.Must(db.Builder[*fs.Role](client).Get(ctx)), 1)
+	})
+
+	t.Run("errors have no stack trace", func(t *testing.T) {
+		client := utils.Must(entdbadapter.NewTestClient(t.TempDir(), &schema.Builder{}))
+		assert.NotContains(t, toolservice.Setup(ctx, client, log, "admin", "", "123").Error(), "goroutine")
+		assert.NotContains(t, toolservice.SetupRolesOnly(ctx, client, log).Error(), "goroutine")
+	})
+}
