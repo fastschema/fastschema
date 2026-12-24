@@ -410,6 +410,25 @@ func (as *AuthService) RefreshToken(c fs.Context, req *RefreshTokenRequest) (*fs
 	return tokens, nil
 }
 
+// logoutRequest is Logout for requests, whose body is optional. A client that sends
+// none must not stay logged in.
+func (as *AuthService) logoutRequest(c fs.Context, _ any) (bool, error) {
+	body, err := c.Body()
+	if err != nil {
+		return false, errors.BadRequest(err.Error())
+	}
+	if len(body) == 0 {
+		return as.Logout(c, nil)
+	}
+
+	req := &RefreshTokenRequest{}
+	if err := c.Bind(req); err != nil {
+		return false, errors.BadRequest(err.Error())
+	}
+
+	return as.Logout(c, req)
+}
+
 // Logout ends the session of the access token and of the refresh token
 func (as *AuthService) Logout(c fs.Context, req *RefreshTokenRequest) (bool, error) {
 	if sessionID, ok := c.Local(localSessionID).(uuid.UUID); ok {

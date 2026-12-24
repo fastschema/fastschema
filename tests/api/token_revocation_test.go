@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"fmt"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -63,6 +64,25 @@ func TestAccessTokenRevocation(t *testing.T) {
 			assert.Equal(t, 200, resp.Code)
 			assert.Equal(t, 401, status(first.Token))
 			assert.Equal(t, 200, status(second.Token))
+		})
+
+		t.Run(name("logout without a body"), func(t *testing.T) {
+			app, login, status := setup(t)
+			first, second := login(), login()
+			for _, contentType := range []string{"", "application/json"} {
+				req := httptest.NewRequest("POST", "/api/user/auth/logout", nil)
+				req.Header.Set("Authorization", "Bearer "+first.Token)
+				if contentType != "" {
+					req.Header.Set("Content-Type", contentType)
+				}
+				resp, _ := app.doRequest(req)
+				assert.Equal(t, 200, resp.Code)
+				assert.Equal(t, 401, status(first.Token))
+			}
+			assert.Equal(t, 200, status(second.Token))
+
+			resp, _ := app.Post("/api/user/auth/logout", []string{"not an object"}, second.Token)
+			assert.Equal(t, 400, resp.Code)
 		})
 
 		t.Run(name("logout everywhere"), func(t *testing.T) {
