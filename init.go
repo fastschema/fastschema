@@ -217,6 +217,20 @@ func (a *App) prepareConfig() (err error) {
 		return err
 	}
 
+	if a.config.CORSConfig == nil {
+		a.config.CORSConfig = &fs.CORSConfig{
+			AllowedOrigins:   splitCSVEnv("CORS_ALLOWED_ORIGINS"),
+			AllowCredentials: strings.ToLower(utils.Env("CORS_ALLOW_CREDENTIALS")) == "true",
+			AllowedMethods:   splitCSVEnv("CORS_ALLOWED_METHODS"),
+			AllowedHeaders:   splitCSVEnv("CORS_ALLOWED_HEADERS"),
+			MaxAge:           utils.EnvInt("CORS_MAX_AGE"),
+		}
+	}
+
+	if a.cors, err = restfulresolver.ParseCORS(a.config.CORSConfig); err != nil {
+		return err
+	}
+
 	if a.config.Port == "" {
 		a.config.Port = utils.Env("APP_PORT", "8000")
 	}

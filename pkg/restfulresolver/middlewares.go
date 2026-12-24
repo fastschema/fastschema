@@ -104,19 +104,6 @@ func MiddlewareCookie(c *Context) error {
 	return c.Next()
 }
 
-func MiddlewareCors(c *Context) error {
-	c.Header("Access-Control-Allow-Origin", "*")
-	c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-	c.Header("Access-Control-Allow-Headers", "Accept, Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization, X-Auth-Token, Range")
-
-	if c.Method() == "OPTIONS" {
-		c.Status(200)
-		return nil
-	}
-
-	return c.Next()
-}
-
 // MiddlewareRecover answers requests whose handler panics with an internal server
 // error. The reason is only written to the log.
 func MiddlewareRecover(c *Context) (err error) {

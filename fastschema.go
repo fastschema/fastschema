@@ -69,6 +69,7 @@ type App struct {
 	authProviders       map[string]fs.AuthProvider
 	jwtCustomClaimsFunc fs.JwtCustomClaimsFunc
 	trustedProxies      []netip.Prefix
+	cors                *rs.CORS
 	webSocketOrigins    []string
 	pluginsManager      *plugins.Manager
 	migrationsNeeded    bool // the roles could not be read, see finishInit
@@ -533,6 +534,7 @@ func (a *App) prepareServer() error {
 		StaticFSs:          a.statics,
 		MaxRequestBodySize: a.config.MaxRequestBodySize,
 		TrustedProxies:     a.trustedProxies,
+		CORS:               a.cors,
 
 		WebSocketOrigins:        a.webSocketOrigins,
 		MaxWebSocketConnections: a.config.MaxWebSocketConnections,
@@ -608,6 +610,7 @@ func (a *App) HTTPAdaptor() (http.HandlerFunc, error) {
 		StaticFSs:          a.statics,
 		MaxRequestBodySize: a.config.MaxRequestBodySize,
 		TrustedProxies:     a.trustedProxies,
+		CORS:               a.cors,
 
 		WebSocketOrigins:        a.webSocketOrigins,
 		MaxWebSocketConnections: a.config.MaxWebSocketConnections,

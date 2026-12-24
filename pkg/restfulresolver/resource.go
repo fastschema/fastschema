@@ -30,6 +30,7 @@ type ResolverConfig struct {
 	AppName            string
 	MaxRequestBodySize int
 	TrustedProxies     []netip.Prefix // Proxies whose X-Forwarded-For header is used
+	CORS               *CORS          // The result of ParseCORS, nil allows all origins
 
 	WebSocketOrigins        []string // See Config
 	MaxWebSocketConnections int      // See Config
@@ -57,7 +58,7 @@ func (r *RestfulResolver) init(logger logger.Logger) *RestfulResolver {
 		MaxWebSocketConnections: r.config.MaxWebSocketConnections,
 	})
 	r.server.Use(append([]Handler{
-		MiddlewareCors,
+		CreateMiddlewareCORS(r.config.CORS),
 		MiddlewareRecover,
 		MiddlewareRequestID,
 		MiddlewareCookie,

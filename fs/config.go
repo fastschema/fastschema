@@ -1,6 +1,8 @@
 package fs
 
 import (
+	"slices"
+
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/logger"
 )
@@ -41,6 +43,10 @@ type Config struct {
 	// MaxWebSocketConnections is how many websockets can be open at once. The
 	// default is 10000, a negative value turns the limit off.
 	MaxWebSocketConnections int `json:"max_websocket_connections"`
+
+	// CORSConfig decides which pages of other origins may use the API. The default
+	// allows all origins, without cookies.
+	CORSConfig *CORSConfig `json:"cors_config"`
 
 	// ShutdownTimeout is how many seconds App.Shutdown waits for running requests.
 	// The default is 10, a negative value waits without a limit.
@@ -105,9 +111,35 @@ func (ac *Config) Clone() *Config {
 		c.RolePermissionSettings = ac.RolePermissionSettings.Clone()
 	}
 
+	if ac.CORSConfig != nil {
+		c.CORSConfig = ac.CORSConfig.Clone()
+	}
+
 	if ac.AuditConfig != nil {
 		c.AuditConfig = ac.AuditConfig.Clone()
 	}
 
 	return c
+}
+
+// CORSConfig decides which pages of other origins may use the API.
+type CORSConfig struct {
+	// AllowedOrigins are origins such as https://app.example.com. https://*.example.com
+	// allows all subdomains, but not example.com itself. Empty or "*" allows all origins.
+	AllowedOrigins []string `json:"allowed_origins"`
+	// AllowCredentials lets the pages send the cookies of the user. It needs a list of
+	// origins without "*".
+	AllowCredentials bool     `json:"allow_credentials"`
+	AllowedMethods   []string `json:"allowed_methods"` // Empty for the methods of the API
+	AllowedHeaders   []string `json:"allowed_headers"` // Empty for the headers of the API
+	MaxAge           int      `json:"max_age"`         // Seconds that a browser reuses the answer, 0 for its default
+}
+
+func (cc *CORSConfig) Clone() *CORSConfig {
+	c := *cc
+	c.AllowedOrigins = slices.Clone(cc.AllowedOrigins)
+	c.AllowedMethods = slices.Clone(cc.AllowedMethods)
+	c.AllowedHeaders = slices.Clone(cc.AllowedHeaders)
+
+	return &c
 }
