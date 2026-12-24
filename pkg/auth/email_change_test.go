@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -42,9 +43,9 @@ func tokenFromConfirmMail(t *testing.T, mailer *MockMailer, newEmail string) str
 	t.Helper()
 	for _, m := range mailer.GetSentMails() {
 		if len(m.To) == 1 && m.To[0] == newEmail && strings.Contains(m.Body, "token=") {
-			raw := m.Body[strings.Index(m.Body, "token=")+len("token="):]
-			raw = strings.Fields(raw)[0] // token is the last token in the body
-			tok, err := url.QueryUnescape(raw)
+			match := regexp.MustCompile(`href="[^"]*token=([^"]+)"`).FindStringSubmatch(m.Body)
+			require.Len(t, match, 2, m.Body)
+			tok, err := url.QueryUnescape(match[1])
 			require.NoError(t, err)
 			return tok
 		}

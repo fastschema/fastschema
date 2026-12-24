@@ -38,20 +38,32 @@ func (m mailbox) Data(r io.Reader) error {
 
 func TestAccountMails(t *testing.T) {
 	tests := []struct {
-		name          string
-		dashURL       string
-		provider      fs.Map
-		activationURL string
-		recoveryURL   string
+		name           string
+		dashURL        string
+		provider       fs.Map
+		activationURL  string
+		recoveryURL    string
+		emailChangeURL string
 	}{
-		{"default", "", fs.Map{}, "http://localhost:8000/dash/activate", "http://localhost:8000/dash/reset-password"},
 		{
-			"dash on another host", "https://admin.example.com/", fs.Map{},
-			"https://admin.example.com/activate", "https://admin.example.com/reset-password",
+			"default", "", fs.Map{},
+			"http://localhost:8000/dash/activate",
+			"http://localhost:8000/dash/reset-password",
+			"http://localhost:8000/dash/confirm-email",
 		},
 		{
-			"own pages", "", fs.Map{"activation_url": "https://example.com/welcome", "recovery_url": "https://example.com/recover"},
-			"https://example.com/welcome", "https://example.com/recover",
+			"dash on another host", "https://admin.example.com/", fs.Map{},
+			"https://admin.example.com/activate",
+			"https://admin.example.com/reset-password",
+			"https://admin.example.com/confirm-email",
+		},
+		{
+			"own pages", "", fs.Map{
+				"activation_url":   "https://example.com/welcome",
+				"recovery_url":     "https://example.com/recover",
+				"email_change_url": "https://example.com/new-email",
+			},
+			"https://example.com/welcome", "https://example.com/recover", "https://example.com/new-email",
 		},
 	}
 
@@ -89,11 +101,15 @@ func TestAccountMails(t *testing.T) {
 				ResourceManager: app.Resources(),
 				Logger:          logger.CreateMockLogger(true),
 			}).Server()
+			accessToken := ""
 			send := func(method, path string, body any) (int, string) {
 				data, err := json.Marshal(body)
 				require.NoError(t, err)
 				req := httptest.NewRequest(method, path, strings.NewReader(string(data)))
 				req.Header.Set("Content-Type", "application/json")
+				if accessToken != "" {
+					req.Header.Set("Authorization", "Bearer "+accessToken)
+				}
 				resp, err := server.Test(req, -1)
 				require.NoError(t, err)
 				defer func() { assert.NoError(t, resp.Body.Close()) }()
@@ -102,13 +118,17 @@ func TestAccountMails(t *testing.T) {
 				return resp.StatusCode, string(answer)
 			}
 
-			tokenOfMail := func(address string) string {
-				var mail string
+			nextMail := func() string {
 				select {
-				case mail = <-mails:
+				case mail := <-mails:
+					return mail
 				case <-time.After(10 * time.Second):
 					t.Fatal("no mail was sent")
+					return ""
 				}
+			}
+			tokenOfMail := func(address string) string {
+				mail := nextMail()
 				match := regexp.MustCompile(`href="([^"]+)"`).FindStringSubmatch(mail)
 				require.Len(t, match, 2, mail)
 				link, err := url.Parse(html.UnescapeString(match[1]))
@@ -143,6 +163,28 @@ func TestAccountMails(t *testing.T) {
 			assert.Equal(t, 200, status)
 			status, _ = send("POST", "/api/auth/local/recover/reset", reset)
 			assert.NotEqual(t, 200, status, "the link works only once")
+
+			_, answer = send("POST", "/api/auth/local/login", fs.Map{"login": "jane", "password": "new-secret"})
+			var session struct {
+				Data struct {
+					Token string `json:"token"`
+				} `json:"data"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(answer), &session))
+			accessToken = session.Data.Token
+			status, answer = send("POST", "/api/auth/local/email/change", fs.Map{
+				"new_email": "new@example.com", "current_password": "new-secret",
+			})
+			require.Equal(t, 200, status, answer)
+			assert.Contains(t, nextMail(), "To: jane@example.com\r\n")
+			confirm := fs.Map{"token": tokenOfMail(tt.emailChangeURL)}
+			_, me := send("GET", "/api/auth/me", nil)
+			assert.Contains(t, me, "jane@example.com", "the new address is not confirmed")
+			accessToken = ""
+			status, _ = send("POST", "/api/auth/local/email/confirm", confirm)
+			assert.Equal(t, 200, status)
+			status, _ = send("POST", "/api/auth/local/login", fs.Map{"login": "new@example.com", "password": "new-secret"})
+			assert.Equal(t, 200, status)
 		})
 	}
 }
