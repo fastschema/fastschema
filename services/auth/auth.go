@@ -184,13 +184,14 @@ func (as *AuthService) AuthUserCan(c fs.Context, user *fs.User, resourceID strin
 	// Check for all user roles for this action.
 	// If any role has permission value allow, then allow.
 	for _, role := range user.Roles {
-		if err := role.Check(c, exprConfig); err != nil {
-			c.Logger().Error(err)
+		// The permission comes first, because a rule of a role can use the database.
+		permission := as.GetPermission(role.ID, resourceID)
+		if permission == nil || permission.IsDenied() {
 			continue
 		}
 
-		permission := as.GetPermission(role.ID, resourceID)
-		if permission == nil {
+		if err := role.Check(c, exprConfig); err != nil {
+			c.Logger().Error(err)
 			continue
 		}
 
@@ -257,23 +258,26 @@ func matchResource(pattern, resource string) bool {
 	return isWildcard && (parent == "" || resource == parent || strings.HasPrefix(resource, parent+"."))
 }
 
+// GetPermission returns the permission of a role for a resource, or nil. If more
+// than one matches, the most specific one counts: "a.b.c", then "a.b.*", then "a.*".
 func (as *AuthService) GetPermission(roleID uuid.UUID, resource string) *fs.Permission {
-	matchedRole := &fs.Role{
-		ID:          roleID,
-		Permissions: []*fs.Permission{},
-	}
-
+	var matched *fs.Permission
 	for _, role := range as.Roles() {
-		if role.ID == roleID {
-			matchedRole = role
+		if role.ID != roleID {
+			continue
+		}
+
+		for _, permission := range role.Permissions {
+			if permission.Resource == resource {
+				return permission
+			}
+
+			if (matched == nil || len(permission.Resource) > len(matched.Resource)) &&
+				matchResource(permission.Resource, resource) {
+				matched = permission
+			}
 		}
 	}
 
-	for _, permission := range matchedRole.Permissions {
-		if matchResource(permission.Resource, resource) {
-			return permission
-		}
-	}
-
-	return nil
+	return matched
 }
