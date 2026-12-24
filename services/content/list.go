@@ -90,6 +90,17 @@ func (cs *ContentService) List(c fs.Context, _ any) (*Pagination, error) {
 		return nil, err
 	}
 
+	// Records with the same value need an order as well: without it, pages can repeat
+	// or miss records, and times are only stored in seconds.
+	orders := []string{order}
+	if name, desc := strings.CutPrefix(order, "-"); name != model.Schema().PrimaryKeyName() {
+		prefix := ""
+		if desc {
+			prefix = "-"
+		}
+		orders = append(orders, prefix+model.Schema().PrimaryKeyName())
+	}
+
 	page, limit, err := pageAndLimit(c)
 	if err != nil {
 		return nil, err
@@ -104,7 +115,7 @@ func (cs *ContentService) List(c fs.Context, _ any) (*Pagination, error) {
 		Select(columns...).
 		Limit(limit).
 		Offset((page - 1) * limit).
-		Order(order)
+		Order(orders...)
 
 	// Apply relation options if provided
 	if relationOptions != nil {

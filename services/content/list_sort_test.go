@@ -49,3 +49,26 @@ func TestContentServiceListSort(t *testing.T) {
 		})
 	}
 }
+
+// Records can have the same time, because databases store it in seconds.
+func TestContentServiceListSortTies(t *testing.T) {
+	cs, server := createContentService(t)
+	model := utils.Must(cs.DB().Model("tag"))
+	now := time.Now().Truncate(time.Second)
+	for _, name := range []string{"a", "b", "c", "d"} {
+		utils.Must(model.Create(context.Background(), entity.New().Set("name", name).Set("created_at", now)))
+	}
+
+	for sort, expected := range map[string]string{"created_at": "abcd", "-created_at": "dcba", "id": "abcd", "-id": "dcba"} {
+		names := ""
+		for _, page := range []string{"1", "2"} {
+			resp := utils.Must(server.Test(httptest.NewRequest("GET", "/content/tag?limit=2&page="+page+"&sort="+sort, nil)))
+			body := utils.Must(utils.ReadCloserToString(resp.Body))
+			assert.NoError(t, resp.Body.Close())
+			for _, match := range regexp.MustCompile(`"name":"(\w)"`).FindAllStringSubmatch(body, -1) {
+				names += match[1]
+			}
+		}
+		assert.Equal(t, expected, names, sort)
+	}
+}
