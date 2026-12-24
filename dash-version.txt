@@ -1,4 +1,4 @@
 dash bundle source: fastschema/js (apps/dash)
-js commit: c2ba66d (sdk 1.11.0)
-built: 2026-12-24 (pages to activate an account and to replace a forgotten password)
+js commit: 65f4337 (after sdk 1.11.0)
+built: 2026-12-24 (change of the own email address)
 vite base: /dash/
