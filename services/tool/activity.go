@@ -45,10 +45,7 @@ func (s *ToolService) Activity(c fs.Context, _ any) (*ActivityList, error) {
 		return nil, errors.BadRequest(err.Error())
 	}
 
-	page := c.ArgInt("page", 1)
-	if page < 1 {
-		page = 1
-	}
+	page := max(c.ArgInt("page", 1), 1)
 
 	limit := c.ArgInt("limit", activityDefaultLimit)
 	if limit < 1 {

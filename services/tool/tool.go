@@ -169,13 +169,7 @@ type RecentItem struct {
 // schemas that track timestamps, merged and sorted by update time. Aggregating
 // here avoids the dashboard issuing one request per schema.
 func (s *ToolService) Recent(c fs.Context, _ any) ([]*RecentItem, error) {
-	limit := c.ArgInt("limit", recentDefaultLimit)
-	if limit < 1 {
-		limit = 1
-	}
-	if limit > recentMaxLimit {
-		limit = recentMaxLimit
-	}
+	limit := min(max(c.ArgInt("limit", recentDefaultLimit), 1), recentMaxLimit)
 
 	items := []*RecentItem{}
 	builtin := builtinSystemSchemaNames()

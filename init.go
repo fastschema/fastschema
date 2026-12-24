@@ -541,6 +541,55 @@ func splitCSVEnv(name string) []string {
 	return out
 }
 
+// applyOTPEnv overrides the OTP configuration with the environment variables.
+func (a *App) applyOTPEnv() {
+	if strings.ToLower(utils.Env("AUTH_OTP_ENABLED")) == "true" {
+		if a.config.AuthConfig.OTP == nil {
+			a.config.AuthConfig.OTP = &fs.OTPConfig{}
+		}
+		a.config.AuthConfig.OTP.Enabled = true
+	}
+
+	if envValue := utils.EnvInt("AUTH_OTP_LENGTH"); envValue > 0 {
+		if a.config.AuthConfig.OTP == nil {
+			a.config.AuthConfig.OTP = &fs.OTPConfig{}
+		}
+		a.config.AuthConfig.OTP.Length = envValue
+	}
+
+	if envValue := utils.EnvInt("AUTH_OTP_EXPIRATION"); envValue > 0 {
+		if a.config.AuthConfig.OTP == nil {
+			a.config.AuthConfig.OTP = &fs.OTPConfig{}
+		}
+		a.config.AuthConfig.OTP.Expiration = envValue
+	}
+
+	if envValue := utils.EnvInt("AUTH_OTP_MAX_ATTEMPTS"); envValue > 0 {
+		if a.config.AuthConfig.OTP == nil {
+			a.config.AuthConfig.OTP = &fs.OTPConfig{}
+		}
+		a.config.AuthConfig.OTP.MaxAttempts = envValue
+	}
+}
+
+// applyCLILoginEnv overrides the configuration of the CLI / native-app login
+// (opt-in, gated off by default) with the environment variables.
+func (a *App) applyCLILoginEnv() {
+	if strings.ToLower(utils.Env("AUTH_CLI_LOGIN_ENABLED")) == "true" {
+		if a.config.AuthConfig.CLILogin == nil {
+			a.config.AuthConfig.CLILogin = &fs.CLILoginConfig{}
+		}
+		a.config.AuthConfig.CLILogin.Enabled = true
+	}
+
+	if hosts := splitCSVEnv("AUTH_CLI_ALLOWED_REDIRECT_HOSTS"); len(hosts) > 0 {
+		if a.config.AuthConfig.CLILogin == nil {
+			a.config.AuthConfig.CLILogin = &fs.CLILoginConfig{}
+		}
+		a.config.AuthConfig.CLILogin.AllowedRedirectHosts = hosts
+	}
+}
+
 func (a *App) createAuthProviders() (err error) {
 	if a.config.AuthConfig == nil {
 		if utils.Env("AUTH") != "" {
@@ -569,35 +618,7 @@ func (a *App) createAuthProviders() (err error) {
 		a.config.AuthConfig.TokenCheckCache = envValue
 	}
 
-	// OTP configuration
-	if strings.ToLower(utils.Env("AUTH_OTP_ENABLED")) == "true" {
-		if a.config.AuthConfig.OTP == nil {
-			a.config.AuthConfig.OTP = &fs.OTPConfig{}
-		}
-		a.config.AuthConfig.OTP.Enabled = true
-	}
-
-	if envValue := utils.EnvInt("AUTH_OTP_LENGTH"); envValue > 0 {
-		if a.config.AuthConfig.OTP == nil {
-			a.config.AuthConfig.OTP = &fs.OTPConfig{}
-		}
-		a.config.AuthConfig.OTP.Length = envValue
-	}
-
-	if envValue := utils.EnvInt("AUTH_OTP_EXPIRATION"); envValue > 0 {
-		if a.config.AuthConfig.OTP == nil {
-			a.config.AuthConfig.OTP = &fs.OTPConfig{}
-		}
-		a.config.AuthConfig.OTP.Expiration = envValue
-	}
-
-	if envValue := utils.EnvInt("AUTH_OTP_MAX_ATTEMPTS"); envValue > 0 {
-		if a.config.AuthConfig.OTP == nil {
-			a.config.AuthConfig.OTP = &fs.OTPConfig{}
-		}
-		a.config.AuthConfig.OTP.MaxAttempts = envValue
-	}
-
+	a.applyOTPEnv()
 	a.applyRateLimitConfig()
 	rateLimiter := auth.NewRateLimiter(func() *fs.RateLimitConfig {
 		return a.config.AuthConfig.RateLimit
@@ -607,21 +628,7 @@ func (a *App) createAuthProviders() (err error) {
 	// built-in policy; programmatic AuthConfig.Registration is honored as-is.
 	a.applyRegistrationPolicyEnv()
 
-	// CLI / native-app login (opt-in, gated off by default). Mirrors the OTP
-	// precedent: a JSON-configurable struct plus standalone env overrides.
-	if strings.ToLower(utils.Env("AUTH_CLI_LOGIN_ENABLED")) == "true" {
-		if a.config.AuthConfig.CLILogin == nil {
-			a.config.AuthConfig.CLILogin = &fs.CLILoginConfig{}
-		}
-		a.config.AuthConfig.CLILogin.Enabled = true
-	}
-
-	if hosts := splitCSVEnv("AUTH_CLI_ALLOWED_REDIRECT_HOSTS"); len(hosts) > 0 {
-		if a.config.AuthConfig.CLILogin == nil {
-			a.config.AuthConfig.CLILogin = &fs.CLILoginConfig{}
-		}
-		a.config.AuthConfig.CLILogin.AllowedRedirectHosts = hosts
-	}
+	a.applyCLILoginEnv()
 
 	// Federated-only mode: disable password + OTP login. The admin allowlist
 	// bootstraps the root account since no password root could sign in.
