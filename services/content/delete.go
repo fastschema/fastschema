@@ -6,6 +6,8 @@ import (
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/relationaccess"
+	"github.com/fastschema/fastschema/schema"
+	fileservice "github.com/fastschema/fastschema/services/file"
 )
 
 // isRootUser checks if the given entity is a root user by checking if any of their roles have Root: true
@@ -69,6 +71,10 @@ func (cs *ContentService) Delete(c fs.Context, _ any) (any, error) {
 		return nil, errors.BadRequest().Wrap(err)
 	}
 
+	if err := cs.deleteFileContent(c, model.Schema(), record); err != nil {
+		return nil, err
+	}
+
 	return entity.New(idValue), nil
 }
 
@@ -129,5 +135,24 @@ func (cs *ContentService) BulkDelete(c fs.Context, _ any) (int, error) {
 		return 0, errors.InternalServerError().Wrap(err)
 	}
 
+	if err := cs.deleteFileContent(c, model.Schema(), records...); err != nil {
+		return 0, err
+	}
+
 	return recordDelete, nil
+}
+
+// deleteFileContent deletes the content of deleted file records. It would stay
+// available at its URL otherwise.
+func (cs *ContentService) deleteFileContent(c fs.Context, s *schema.Schema, records ...*entity.Entity) error {
+	if s.Name != "file" {
+		return nil
+	}
+
+	files := make([]*fs.File, 0, len(records))
+	for _, record := range records {
+		files = append(files, &fs.File{Disk: record.GetString("disk"), Path: record.GetString("path")})
+	}
+
+	return fileservice.DeleteContent(c, cs.Disk, files)
 }

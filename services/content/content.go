@@ -9,15 +9,18 @@ import (
 
 type AppLike interface {
 	DB() db.Client
+	Disk(names ...string) fs.Disk
 }
 
 type ContentService struct {
-	DB func() db.Client
+	DB   func() db.Client
+	Disk func(names ...string) fs.Disk
 }
 
 func New(app AppLike) *ContentService {
 	return &ContentService{
-		DB: app.DB,
+		DB:   app.DB,
+		Disk: app.Disk,
 	}
 }
 

@@ -32,7 +32,12 @@ func (m *FileService) Delete(c fs.Context, fileIDs []uuid.UUID) (any, error) {
 		return nil, errors.InternalServerError("Failed to delete files: %s", err)
 	}
 
-	// The records are deleted, so an error must not keep the other files.
+	return nil, DeleteContent(c, m.Disk, files)
+}
+
+// DeleteContent deletes the content of files whose records are already deleted, so
+// an error with one file must not keep the others.
+func DeleteContent(c fs.Context, getDisk func(names ...string) fs.Disk, files []*fs.File) error {
 	failed := 0
 	for _, file := range files {
 		// Records referencing an external URL own no storage object; only the row
@@ -41,7 +46,7 @@ func (m *FileService) Delete(c fs.Context, fileIDs []uuid.UUID) (any, error) {
 			continue
 		}
 
-		disk := m.Disk(file.Disk)
+		disk := getDisk(file.Disk)
 		if disk == nil {
 			continue
 		}
@@ -53,8 +58,8 @@ func (m *FileService) Delete(c fs.Context, fileIDs []uuid.UUID) (any, error) {
 	}
 
 	if failed > 0 {
-		return nil, errors.InternalServerError("Failed to delete %d of %d files from the disk", failed, len(files))
+		return errors.InternalServerError("Failed to delete %d of %d files from the disk", failed, len(files))
 	}
 
-	return nil, nil
+	return nil
 }
