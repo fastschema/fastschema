@@ -14,7 +14,6 @@ import (
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
 	"github.com/gofiber/fiber/v2"
-	"github.com/gofiber/fiber/v2/middleware/adaptor"
 	"github.com/gofiber/fiber/v2/middleware/filesystem"
 )
 
@@ -208,8 +207,9 @@ func (r *RestfulResolver) Server() *Server {
 	return r.server
 }
 
+// HTTPAdaptor returns a handler for the server of the caller.
 func (r *RestfulResolver) HTTPAdaptor() (http.HandlerFunc, error) {
-	return adaptor.FiberApp(r.Server().App), nil
+	return r.server.httpHandler(), nil
 }
 
 func (r *RestfulResolver) Start(address string) error {
