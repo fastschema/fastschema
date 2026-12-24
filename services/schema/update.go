@@ -32,6 +32,7 @@ type SchemaUpdate struct {
 	newSchemaBuilder     *schema.Builder           // the new schema builder used to store the new schema files
 	updateSchemas        map[string]*schema.Schema // schemas that need to be updated, includes: current schema, related schemas
 	systemSchemas        []any                     // inherited system schemas, like User, Role, etc.
+	removedJunctions     []string                  // the junction tables that no relation uses anymore
 	applied              bool                      // the new schema files are in the current directory
 }
 
@@ -81,6 +82,8 @@ func (ss *SchemaService) Update(
 	if err = ss.app.Reload(c, &db.Changes{
 		RenameTables: su.updateData.RenameTables,
 		RenameFields: su.updateData.RenameFields,
+
+		RemovedJunctions: su.removedJunctions,
 	}); err != nil {
 		// rollback
 		// remove the current schema dir that contains the new schema files
@@ -142,6 +145,8 @@ func (su *SchemaUpdate) update() (err error) {
 		return err
 	}
 
+	su.removedJunctions = su.findRemovedJunctions()
+
 	// Check rename relation fields
 	for _, f := range su.updateData.Data.Fields {
 		// if field exist in su.currentSchema,
@@ -161,6 +166,35 @@ func (su *SchemaUpdate) update() (err error) {
 	})
 
 	return su.renameDir()
+}
+
+// findRemovedJunctions returns the junction tables of the many-to-many relations
+// that are removed.
+func (su *SchemaUpdate) findRemovedJunctions() []string {
+	used := map[string]bool{}
+	for _, relation := range su.newSchemaBuilder.Relations() {
+		if relation.JunctionSchema != nil {
+			used[relation.JunctionSchema.Namespace] = true
+		}
+	}
+
+	removed := []string{}
+	for _, f := range su.currentSchema.Fields {
+		if !f.Type.IsRelationType() || f.Relation.JunctionSchema == nil || su.updateData.Data.HasField(f.Name) {
+			continue
+		}
+
+		renamed := utils.Find(su.updateData.RenameFields, func(rf *db.RenameItem) bool { return rf.From == f.Name })
+		if renamed != nil && su.updateData.Data.HasField(renamed.To) {
+			continue
+		}
+
+		if table := f.Relation.JunctionSchema.Namespace; !used[table] {
+			removed = append(removed, table)
+		}
+	}
+
+	return utils.Unique(removed)
 }
 
 // if the target schema is not existed in updateSchemas, add it.
