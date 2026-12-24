@@ -2,7 +2,7 @@ module github.com/fastschema/fastschema
 
 go 1.24
 
-toolchain go1.24.7
+toolchain go1.26.12
 
 require (
 	ariga.io/atlas v0.36.1
