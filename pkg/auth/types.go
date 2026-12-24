@@ -57,6 +57,13 @@ type ChangeEmailRequest struct {
 	CurrentPassword string `json:"current_password"`
 }
 
+// ChangePasswordRequest changes the password of the user who is signed in.
+type ChangePasswordRequest struct {
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
+	ConfirmPassword string `json:"confirm_password"`
+}
+
 // ConfirmEmailChange completes a pending email change via the single-use,
 // time-limited token sent to the new address.
 type ConfirmEmailChange struct {

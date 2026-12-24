@@ -203,3 +203,46 @@ func oldAccessToken(user *fs.User, key string) (string, error) {
 	claims := map[string]any{"user": jwt.UserToJwtClaims(user), "exp": time.Now().Add(time.Hour).Unix()}
 	return gojwt.NewWithClaims(gojwt.SigningMethodHS256, gojwt.MapClaims(claims)).SignedString([]byte(key))
 }
+
+func TestChangeOwnPassword(t *testing.T) {
+	app := CreateTestApp(t)
+	app.config.AuthConfig.EnableRefreshToken = true
+	app.config.AuthConfig.TokenCheckCache = -1
+	// The hooks of fastschema.App.
+	app.db.Config().Hooks = func() *db.Hooks {
+		return &db.Hooks{
+			PreDBUpdate:  []db.PreDBUpdate{app.authService.PasswordChangeHook},
+			PostDBUpdate: []db.PostDBUpdate{app.authService.TokenUpdateHook},
+		}
+	}
+	login := func(password string) (string, int) {
+		resp, data := app.Post("/api/user/auth/local/login", map[string]any{"login": "user", "password": password})
+		if resp.Code != 200 {
+			return "", resp.Code
+		}
+		token, _ := parseTokenResponse(data.Data)
+		return token, resp.Code
+	}
+	const path = "/api/user/auth/local/password/change"
+	body := map[string]any{"current_password": "user123", "new_password": "next-password", "confirm_password": "next-password"}
+
+	resp, _ := app.Post(path, body)
+	assert.Equal(t, 401, resp.Code)
+
+	first, _ := login("user123")
+	second, _ := login("user123")
+	resp, _ = app.Post(path, body, first)
+	require.Equal(t, 200, resp.Code)
+
+	// Like after every change of a password, all sessions end.
+	for _, token := range []string{first, second} {
+		body["current_password"] = "next-password"
+		resp, _ := app.Post(path, body, token)
+		assert.Equal(t, 401, resp.Code)
+	}
+	_, status := login("user123")
+	assert.NotEqual(t, 200, status)
+	_, status = login("next-password")
+	assert.Equal(t, 200, status)
+
+}

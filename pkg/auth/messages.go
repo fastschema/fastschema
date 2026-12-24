@@ -66,6 +66,8 @@ var (
 	MSG_EMAIL_CHANGE_SAME       = "New email must be different from your current email"
 	MSG_EMAIL_NOT_AVAILABLE     = "This email address is not available"
 	MSG_EMAIL_CHANGE_ONLY_LOCAL = "Email can only be changed for local accounts"
+	MSG_NO_LOCAL_ACCOUNT        = "Only local accounts have a password to change"
+	MSG_PASSWORDS_NOT_EQUAL     = "Enter the new password twice, both must be equal"
 	MSG_EMAIL_CHANGE_REQUESTED  = "A confirmation link has been sent to your new email address"
 	MSG_EMAIL_CHANGED           = "Your email address has been updated"
 

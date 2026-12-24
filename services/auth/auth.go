@@ -129,6 +129,8 @@ func (as *AuthService) CreateResource(api *fs.Resource, authProviders map[string
 			fs.Post("recover", localAuthProvider.Recover, &fs.Meta{Public: true}),
 			fs.Post("recover/check", localAuthProvider.RecoverCheck, &fs.Meta{Public: true}),
 			fs.Post("recover/reset", localAuthProvider.ResetPassword, &fs.Meta{Public: true}),
+			// Like email/change, the handler requires a signed-in user.
+			fs.Post("password/change", localAuthProvider.ChangePassword, &fs.Meta{Public: true}),
 		)
 	}
 

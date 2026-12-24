@@ -56,34 +56,10 @@ func (la *LocalProvider) ChangeEmail(c fs.Context, payload *ChangeEmailRequest) 
 		return nil, errors.UnprocessableEntity(MSG_INVALID_EMAIL)
 	}
 
-	// keeppassword keeps the hashed password in the result (it is redacted by
-	// default) so we can re-authenticate the caller.
-	c.Local("keeppassword", "true")
-	user, err := db.Builder[*fs.User](la.db()).
-		Where(db.EQ("id", authUser.ID)).
-		Select("id", "email", "password", "provider", "username").
-		First(c)
+	user, err := la.reauthenticate(c, authUser.ID, payload.CurrentPassword, MSG_EMAIL_CHANGE_ONLY_LOCAL)
 	if err != nil {
-		if db.IsNotFound(err) {
-			return nil, errors.Unauthorized()
-		}
-		c.Logger().Error(err)
-		return nil, errors.InternalServerError(MSG_CHECKING_USER_ERROR)
-	}
-
-	// Only local accounts have a password to change their email with.
-	if user.Provider != ProviderLocal {
-		return nil, errors.BadRequest(MSG_EMAIL_CHANGE_ONLY_LOCAL)
-	}
-
-	// Re-authentication: verify current password before a sensitive change.
-	if err := la.rateLimiter.take(c, rateLimitLogin, user.ID.String()); err != nil {
 		return nil, err
 	}
-	if err := utils.CheckHash(payload.CurrentPassword, user.Password); err != nil {
-		return nil, errors.UnprocessableEntity(MSG_INCORRECT_PASSWORD)
-	}
-	la.rateLimiter.reset(c, rateLimitLogin, user.ID.String())
 
 	// Validate the new email through the built-in policy (normalize + domain
 	// rules) - same gate as registration. Custom OnPreUserRegister hooks are NOT
