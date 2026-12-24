@@ -68,7 +68,7 @@ func TestScanValues(t *testing.T) {
 		new(nullUint64),
 
 		new(sql.NullTime),
-		new(uuid.UUID),
+		new(uuid.NullUUID),
 
 		new(sql.NullString),
 		new(sql.NullString),
@@ -137,13 +137,13 @@ func TestAssignValues(t *testing.T) {
 		},
 		{
 			column:      "uuid_field",
-			value:       &uuidValue,
+			value:       &uuid.NullUUID{UUID: uuidValue, Valid: true},
 			expectValue: uuidValue,
 		},
 		{
 			column:      "uuid_field",
 			value:       1,
-			expectError: "expected value of type '*uuid.UUID', got 'int'",
+			expectError: "expected value of type '*uuid.NullUUID', got 'int'",
 		},
 		{
 			column:      "bytes_field",

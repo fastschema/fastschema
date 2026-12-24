@@ -209,14 +209,20 @@ func TestTypeHandlerUUID(t *testing.T) {
 	t.Run("UUID valid", func(t *testing.T) {
 		testUUID := uuid.MustParse("550e8400-e29b-41d4-a716-446655440000")
 		handler := GetTypeHandler(schema.TypeUUID)
-		result, err := handler.AssignValue("uuid_col", &testUUID, e)
+		result, err := handler.AssignValue("uuid_col", &uuid.NullUUID{UUID: testUUID, Valid: true}, e)
 		assert.NoError(t, err)
 		assert.Equal(t, testUUID, result)
 	})
 
-	t.Run("UUID nil", func(t *testing.T) {
+	t.Run("stored zero UUID", func(t *testing.T) {
+		result, err := GetTypeHandler(schema.TypeUUID).AssignValue("uuid_col", &uuid.NullUUID{Valid: true}, e)
+		assert.NoError(t, err)
+		assert.Equal(t, uuid.Nil, result)
+	})
+
+	t.Run("NULL", func(t *testing.T) {
 		handler := GetTypeHandler(schema.TypeUUID)
-		result, err := handler.AssignValue("uuid_col", (*uuid.UUID)(nil), e)
+		result, err := handler.AssignValue("uuid_col", &uuid.NullUUID{}, e)
 		assert.NoError(t, err)
 		assert.Nil(t, result)
 	})

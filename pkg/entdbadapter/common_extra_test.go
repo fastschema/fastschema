@@ -652,7 +652,7 @@ func TestTypeHandlerAssign(t *testing.T) {
 
 	// Test assignUUID
 	testUUID := uuid.New()
-	result, err = assignUUID("", &testUUID, e)
+	result, err = assignUUID("", &uuid.NullUUID{UUID: testUUID, Valid: true}, e)
 	assert.NoError(t, err)
 	assert.Equal(t, testUUID, result)
 
@@ -838,9 +838,8 @@ func TestAssignJSONAndAnyNullPaths(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Nil(t, result)
 
-	// Test assignUUID with nil
-	nilUUID := (*uuid.UUID)(nil)
-	result, err = assignUUID("test", nilUUID, e)
+	// Test assignUUID with NULL
+	result, err = assignUUID("test", &uuid.NullUUID{}, e)
 	assert.NoError(t, err)
 	assert.Nil(t, result)
 

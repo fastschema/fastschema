@@ -216,7 +216,7 @@ func TestColumnScanValue(t *testing.T) {
 		{"String", schema.TypeString, "*sql.NullString"},
 		{"Text", schema.TypeText, "*sql.NullString"},
 		{"Time", schema.TypeTime, "*sql.NullTime"},
-		{"UUID", schema.TypeUUID, "*uuid.UUID"},
+		{"UUID", schema.TypeUUID, "*uuid.NullUUID"},
 	}
 
 	for _, tt := range tests {
@@ -322,6 +322,6 @@ func TestColumnAssignValueErrors(t *testing.T) {
 	t.Run("UUID type mismatch", func(t *testing.T) {
 		_, err := columnAssignValue("test", schema.TypeUUID, "not uuid", e)
 		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "*uuid.UUID")
+		assert.Contains(t, err.Error(), "*uuid.NullUUID")
 	})
 }

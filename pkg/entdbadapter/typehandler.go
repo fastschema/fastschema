@@ -59,7 +59,7 @@ func GetTypeHandler(fieldType schema.FieldType) TypeHandler {
 func scanBool() any    { return new(sql.NullBool) }
 func scanTime() any    { return new(sql.NullTime) }
 func scanBytes() any   { return new([]byte) }
-func scanUUID() any    { return new(uuid.UUID) }
+func scanUUID() any    { return new(uuid.NullUUID) }
 func scanString() any  { return new(sql.NullString) }
 func scanInt64() any   { return new(sql.NullInt64) }
 func scanUint64() any  { return new(nullUint64) }
@@ -108,12 +108,12 @@ func assignJSON(_ string, value any, _ *entity.Entity) (any, error) {
 }
 
 func assignUUID(_ string, value any, _ *entity.Entity) (any, error) {
-	v, ok := value.(*uuid.UUID)
+	v, ok := value.(*uuid.NullUUID)
 	if !ok {
-		return nil, fieldTypeError("*uuid.UUID", value)
+		return nil, fieldTypeError("*uuid.NullUUID", value)
 	}
-	if v != nil {
-		return *v, nil
+	if v.Valid {
+		return v.UUID, nil
 	}
 	return nil, nil
 }

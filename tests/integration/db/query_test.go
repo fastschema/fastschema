@@ -8,7 +8,6 @@ import (
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/pkg/utils"
 	h "github.com/fastschema/fastschema/tests/integration/helpers"
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -259,7 +258,6 @@ func DBQueryNode(t *testing.T, client db.Client) {
 					entity.New(card2ID).
 						Set("number", "5678").
 						Set("owner_id", user2ID).
-						Set("sub_owner_id", uuid.Nil).
 						Set("owner", user2),
 				}
 			},
@@ -636,7 +634,7 @@ func DBQueryNode(t *testing.T, client db.Client) {
 						Set("owner", user1).
 						Set("sub_owner_id", user2ID).
 						Set("sub_owner", user2),
-					entity.New(card2ID).Set("number", "5678").Set("owner_id", user2ID).Set("sub_owner_id", uuid.Nil).Set("owner", user2),
+					entity.New(card2ID).Set("number", "5678").Set("owner_id", user2ID).Set("owner", user2),
 				}
 			},
 		},
