@@ -34,6 +34,7 @@ const echo = async c => {
 const nothing = () => {};
 const recurse = () => recurse() + 1;
 const exit = () => std.exit(1);
+const exitInResult = () => ({ get value() { std.exit(1); } });
 
 const PreDBCreate = async (c, schema, data) => {
 	await sleep(1);
@@ -47,9 +48,10 @@ const Init = plugin => plugin.resources.Find('api').Group('pool').
 	Add(echo, { get: '/echo', public: true }).
 	Add(nothing, { get: '/nothing', public: true }).
 	Add(recurse, { get: '/recurse', public: true }).
-	Add(exit, { get: '/exit', public: true });
+	Add(exit, { get: '/exit', public: true }).
+	Add(exitInResult, { get: '/exit-in-result', public: true });
 
-export default { Config, Init, echo, nothing, recurse, exit, PreDBCreate };
+export default { Config, Init, echo, nothing, recurse, exit, exitInResult, PreDBCreate };
 `
 
 func createPoolPlugin(t testing.TB) (db.Client, http.HandlerFunc) {
@@ -118,7 +120,7 @@ func TestPluginCallsAfterFailure(t *testing.T) {
 		return recorder
 	}
 
-	for _, path := range []string{"recurse", "exit"} {
+	for _, path := range []string{"recurse", "exit", "exit-in-result"} {
 		t.Run(path, func(t *testing.T) {
 			for range 3 {
 				assert.Equal(t, 500, call(path).Code)
