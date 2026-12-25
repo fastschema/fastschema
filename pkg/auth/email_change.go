@@ -2,6 +2,7 @@ package auth
 
 import (
 	"encoding/json"
+	"html"
 	"net/url"
 	"time"
 
@@ -246,19 +247,21 @@ func (la *LocalProvider) sendEmailChangeMails(log logger.Logger, oldEmail, newEm
 	}
 
 	changeURL := fs.MapValue(la.config, "email_change_url", la.appBaseURL()+"/auth/local/email/confirm")
-	confirmLink := changeURL + "?token=" + url.QueryEscape(token)
+	// The mails are HTML.
+	appHTML := html.EscapeString(appName)
+	confirmLink := html.EscapeString(changeURL + "?token=" + url.QueryEscape(token))
 
 	notify := &fs.Mail{
 		To:      []string{oldEmail},
 		Subject: appName + ": email change requested",
-		Body: "A request was made to change the email address on your " + appName +
-			" account to " + newEmail + ". If you did not request this, please secure your account immediately.",
+		Body: "A request was made to change the email address on your " + appHTML +
+			" account to " + html.EscapeString(newEmail) + ". If you did not request this, please secure your account immediately.",
 	}
 	confirm := &fs.Mail{
 		To:      []string{newEmail},
 		Subject: appName + ": confirm your new email",
-		Body: "Confirm your new email address for " + appName +
-			" by opening this link: " + confirmLink,
+		Body: "Confirm your new email address for " + appHTML +
+			" by opening this link: <a href=\"" + confirmLink + "\">" + confirmLink + "</a>",
 	}
 
 	if err := mailer.Send(notify); err != nil {
