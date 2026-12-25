@@ -327,7 +327,7 @@ func httpResourceHandler(r *fs.Resource, hooks *fs.Hooks, methodHandler MethodDa
 
 			c.Status(status)
 			if httpResponse.File != "" {
-				return c.ctx.SendFile(httpResponse.File)
+				return sendFile(c.ctx, httpResponse.File)
 			}
 
 			if httpResponse.Stream != nil {
