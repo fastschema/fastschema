@@ -4,11 +4,14 @@ import (
 	"reflect"
 
 	"github.com/ogen-go/ogen"
-	"github.com/ogen-go/ogen/gen/ir"
 )
 
 const SchemaIDOnlyName = "Schema.IDOnly"
 const SchemaCreate = "Create"
+
+// mimeJSON is the media type of requests and responses. The constant of ogen is in its
+// code generator, which adds the Go type checker and a Markdown parser to the binary.
+const mimeJSON = "application/json"
 
 // IDOnlySchema accepts integer IDs and string IDs, e.g. UUIDs.
 var IDOnlySchema = ogen.NewSchema().AddRequiredProperties(
@@ -75,7 +78,7 @@ var unAuthorizedSchema = &ogen.Schema{
 var unAuthorizedResponse = &ogen.Response{
 	Description: "Unauthorized",
 	Content: map[string]ogen.Media{
-		ir.EncodingJSON.String(): {
+		mimeJSON: {
 			Schema: ogen.NewSchema().AddRequiredProperties(unAuthorizedSchema.ToProperty("error")),
 			Examples: map[string]*ogen.Example{
 				"example": {
