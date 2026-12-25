@@ -28,12 +28,30 @@ jobs:
       - name: Build for a 32-bit platform of the release
         run: GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build ./...
 
+  # The service containers of the other job need Linux, so this job leaves out
+  # the tests of the database servers.
+  test-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Keep the line endings of the repository
+        run: git config --global core.autocrlf input
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.x'
+      - name: Test
+        run: |
+          packages=$(go list ./... | grep -v /tests/integration)
+          go test -count=1 $packages
+
   test:
     runs-on: ubuntu-latest
     strategy:
       matrix:
         go: ['1.26.x', '1.27.x']
-        platform: [ubuntu-latest, windows-latest, macos-latest, macos-14]
     services:
       mysql8:
         image: mysql:8
@@ -224,7 +242,7 @@ jobs:
       - name: Test
         run: gotestsum -f testname -- ./... -race -count=1 -coverprofile=coverage.txt -covermode=atomic
       - name: Upload coverage reports to Codecov
-        if: ${{ matrix.platform == 'ubuntu-latest' && matrix.go == '1.26.x' }}
+        if: ${{ matrix.go == '1.26.x' }}
         uses: codecov/codecov-action@v6
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
