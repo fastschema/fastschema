@@ -53,6 +53,11 @@ type Config struct {
 	ShutdownTimeout int `json:"shutdown_timeout"`
 	// DisableSignalHandling keeps App.Start from shutting down on SIGINT and SIGTERM.
 	DisableSignalHandling bool `json:"disable_signal_handling"`
+
+	// PluginTimeout is how many seconds a function of a plugin can run when a request
+	// or a hook calls it. The time of its database queries counts. Config and Init of
+	// a plugin have no limit. The default is 0, which means no limit.
+	PluginTimeout int `json:"plugin_timeout"`
 }
 
 func (ac *Config) Clone() *Config {
@@ -81,6 +86,7 @@ func (ac *Config) Clone() *Config {
 
 		ShutdownTimeout:       ac.ShutdownTimeout,
 		DisableSignalHandling: ac.DisableSignalHandling,
+		PluginTimeout:         ac.PluginTimeout,
 	}
 
 	if ac.DBConfig != nil {
