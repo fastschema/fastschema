@@ -133,11 +133,14 @@ func (q *Query) Count(ctx context.Context, options ...*db.QueryOption) (int, err
 		return 0, err
 	}
 
-	if opts != nil {
-		q.querySpec.Unique = opts.Unique
-		if opts.Column != "" {
-			q.querySpec.Node.Columns = []string{opts.Column}
-		}
+	q.querySpec.Unique = opts.Unique
+	if opts.Column != "" {
+		q.querySpec.Node.Columns = []string{opts.Column}
+	} else if !opts.Unique {
+		// Without a column, ent counts all rows with COUNT(*). The result is the same,
+		// because the primary key is never NULL, but the database can read the smallest
+		// index instead of the values of the key.
+		q.querySpec.Node.ID = nil
 	}
 
 	if len(q.predicates) > 0 {
