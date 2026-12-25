@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	entsql "entgo.io/ent/dialect/sql"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
@@ -121,4 +122,34 @@ func TestSQLiteJournalMode(t *testing.T) {
 		utils.Must(schema.NewBuilderFromDir(t.TempDir(), fs.SystemSchemaTypes...)),
 	)
 	require.ErrorContains(t, err, "off")
+}
+
+// SQLite reads the whole table if the condition is only the name of the column.
+func TestSQLiteBooleanPredicateUsesIndex(t *testing.T) {
+	ctx := context.Background()
+	client := newBlogClient(t)
+	for _, statement := range []string{
+		"CREATE TABLE flags (id integer PRIMARY KEY, active bool)",
+		"CREATE INDEX flags_active ON flags (active)",
+	} {
+		_, err := client.Exec(ctx, statement)
+		require.NoError(t, err)
+	}
+
+	for _, predicate := range []*db.Predicate{
+		db.EQ("active", true), db.EQ("active", false), db.NEQ("active", true), db.NEQ("active", false),
+	} {
+		selector := entsql.Dialect(client.Dialect()).Select("*").From(entsql.Table("flags"))
+		selector.Where(createBoolPredicate(client.Dialect(), predicate)(selector))
+		query, args := selector.Query()
+		require.Empty(t, args)
+		plan, err := client.Query(ctx, "EXPLAIN QUERY PLAN "+query)
+		require.NoError(t, err)
+		require.Len(t, plan, 1)
+		require.Contains(t, plan[0].GetString("detail"), "SEARCH flags USING", query)
+	}
+
+	require.Nil(t, createBoolPredicate("postgres", db.EQ("active", true)))
+	require.Nil(t, createBoolPredicate("sqlite3", db.EQ("active", 1)))
+	require.Nil(t, createBoolPredicate("sqlite3", db.Null("active", true)))
 }
