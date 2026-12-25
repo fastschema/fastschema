@@ -1,7 +1,6 @@
 package rclonefs
 
 import (
-	"context"
 	"fmt"
 	"net/url"
 	"path"
@@ -9,9 +8,7 @@ import (
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/utils"
-	"github.com/rclone/rclone/backend/s3"
 	rclonefs "github.com/rclone/rclone/fs"
-	"github.com/rclone/rclone/fs/config/configmap"
 )
 
 type RcloneS3Config struct {
@@ -63,34 +60,11 @@ func NewS3(config *RcloneS3Config) (fs.Disk, error) {
 	}
 
 	rs3.GetURL = rs3.URL
-	cfgMap := &configmap.Simple{}
-	cfgMap.Set("provider", config.Provider)
-	cfgMap.Set("bucket", config.Bucket)
-	cfgMap.Set("region", config.Region)
-	cfgMap.Set("endpoint", config.Endpoint)
-	cfgMap.Set("chunk_size", config.ChunkSize.String())
-	cfgMap.Set("copy_cutoff", config.CopyCutoff.String())
-	cfgMap.Set("access_key_id", config.AccessKeyID)
-	cfgMap.Set("secret_access_key", config.SecretAccessKey)
-	cfgMap.Set("acl", config.ACL)
-	cfgMap.Set("bucket_acl", config.BucketACL)
-
 	forcePathStyle := !utils.IsValidDNSLabel(config.Bucket) ||
 		config.ForcePathStyle ||
 		config.Provider == "Minio"
 
-	if forcePathStyle {
-		cfgMap.Set("force_path_style", "true")
-	}
-
-	if strings.ToLower(config.Provider) == "linode" {
-		cfgMap.Set("use_already_exists", "false")
-	}
-
-	// The slash at the end tells rclone that the root is a directory. It asks the
-	// server otherwise, and takes an empty or unreachable directory for a file.
-	root := config.Bucket + "/" + strings.TrimRight(config.Root, "/") + "/"
-	fsDriver, err := s3.NewFs(context.Background(), config.Name, root, cfgMap)
+	fsDriver, err := newS3Fs(config, forcePathStyle)
 	if err != nil {
 		return nil, err
 	}

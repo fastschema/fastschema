@@ -2,6 +2,23 @@
 
 The `s3` driver provides functionality to store and retrieve files using various object storage solutions, including MinIO, AWS S3, and more.
 
+## Providers
+
+The driver works with every service that has the API of S3. `provider` takes the names of [rclone](https://rclone.org/s3/), such as `AWS`, `Cloudflare`, `DigitalOcean`, `GCS`, `Wasabi`, `Storj` or `Minio`. Use `Other` for a service that is not in the list.
+
+- `endpoint`: the address of the service, with a path if it has one. Leave it empty for AWS.
+- `region`: `us-east-1` if it is empty. For old servers that only know version 2 of the signatures, use `other-v2-signature`.
+- `force_path_style`: `true` sends requests to `endpoint/bucket` instead of `bucket.endpoint`. This is always the case for `Minio`, for an IP address as the endpoint, and for buckets that cannot be a part of a host name. Providers that only support `bucket.endpoint` ignore it.
+- `chunk_size`: larger files are uploaded in parts of this size, at least 5 MiB. Each upload holds one part in memory. `Fastly` does not support parts, so the memory has to be enough for the whole file.
+- `acl`, `bucket_acl`: only set them if the service supports ACLs.
+
+To test a service, run `TestS3Server` with your settings. It creates and deletes some files, and creates a bucket if you set none:
+
+```bash
+S3_TEST_CONFIG='{"provider": "Cloudflare", "endpoint": "https://...", "region": "auto", "bucket": "...", "force_path_style": true, "access_key_id": "...", "secret_access_key": "..."}' \
+  go test ./pkg/rclonefs -run TestS3Server -v
+```
+
 ## MinIO Provider
 
 Below is a description of how to use and configure the `Minio` provider.
