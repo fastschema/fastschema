@@ -12,7 +12,6 @@ import (
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 	"github.com/ogen-go/ogen"
-	"github.com/ogen-go/ogen/gen/ir"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
 )
@@ -302,7 +301,7 @@ func (oas *OpenAPISpec) CreatePathItem(r *ResourceInfo) (map[string]*ogen.PathIt
 		if bodySchema != nil {
 			operation.RequestBody = &ogen.RequestBody{
 				Content: map[string]ogen.Media{
-					cmp.Or(r.RequestContentType, ir.EncodingJSON.String()): {Schema: bodySchema},
+					cmp.Or(r.RequestContentType, mimeJSON): {Schema: bodySchema},
 				},
 			}
 		}
@@ -324,7 +323,7 @@ func (oas *OpenAPISpec) CreatePathItem(r *ResourceInfo) (map[string]*ogen.PathIt
 			operation.Responses["200"] = &ogen.Response{
 				Description: "Successful response",
 				Content: map[string]ogen.Media{
-					ir.EncodingJSON.String(): {
+					mimeJSON: {
 						Schema: dataSchema,
 					},
 				},
