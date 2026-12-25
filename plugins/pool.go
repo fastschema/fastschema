@@ -45,8 +45,10 @@ func (p *runtimePool) get() (*pooledRuntime, error) {
 	return &pooledRuntime{Runtime: rt}, nil
 }
 
+// put gives a runtime back. It closes the runtime if it is old, if the pool is full
+// or if a call was aborted, because no other call can use the runtime after that.
 func (p *runtimePool) put(rt *pooledRuntime) {
-	if rt.calls++; rt.calls < maxRuntimeCalls {
+	if rt.calls++; rt.calls < maxRuntimeCalls && rt.IsUsable() {
 		select {
 		case p.idle <- rt:
 			return

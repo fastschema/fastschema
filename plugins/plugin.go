@@ -253,6 +253,10 @@ func (p *Plugin) InvokeJsFunc(jsFuncName string, args ...any) (result any, err e
 		if r := recover(); r != nil {
 			// The state of the runtime is unknown, so it is not used again.
 			result, err = nil, fmt.Errorf("plugin %s: %s: %v", p.name, jsFuncName, r)
+			if !rt.IsUsable() {
+				rt.Close()
+			}
+
 			return
 		}
 		p.pool.put(rt)

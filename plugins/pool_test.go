@@ -32,6 +32,9 @@ const echo = async c => {
 };
 
 const nothing = () => {};
+const recurse = () => recurse() + 1;
+const exit = () => std.exit(1);
+const exitInResult = () => ({ get value() { std.exit(1); } });
 
 const PreDBCreate = async (c, schema, data) => {
 	await sleep(1);
@@ -43,9 +46,12 @@ const PreDBCreate = async (c, schema, data) => {
 const Config = config => config.OnPreDBCreate(PreDBCreate);
 const Init = plugin => plugin.resources.Find('api').Group('pool').
 	Add(echo, { get: '/echo', public: true }).
-	Add(nothing, { get: '/nothing', public: true });
+	Add(nothing, { get: '/nothing', public: true }).
+	Add(recurse, { get: '/recurse', public: true }).
+	Add(exit, { get: '/exit', public: true }).
+	Add(exitInResult, { get: '/exit-in-result', public: true });
 
-export default { Config, Init, echo, nothing, PreDBCreate };
+export default { Config, Init, echo, nothing, recurse, exit, exitInResult, PreDBCreate };
 `
 
 func createPoolPlugin(t testing.TB) (db.Client, http.HandlerFunc) {
@@ -101,6 +107,28 @@ func TestPluginResourceWithoutResult(t *testing.T) {
 		recorder := httptest.NewRecorder()
 		handler(recorder, httptest.NewRequest("GET", "/api/pool/nothing", nil))
 		assert.Equal(t, 200, recorder.Code, recorder.Body.String())
+	}
+}
+
+// A call that fails must not affect the next calls.
+func TestPluginCallsAfterFailure(t *testing.T) {
+	_, handler := createPoolPlugin(t)
+	call := func(path string) *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		handler(recorder, httptest.NewRequest("GET", "/api/pool/"+path, nil))
+
+		return recorder
+	}
+
+	for _, path := range []string{"recurse", "exit", "exit-in-result"} {
+		t.Run(path, func(t *testing.T) {
+			for range 3 {
+				assert.Equal(t, 500, call(path).Code)
+
+				recorder := call("echo?id=next")
+				assert.Equal(t, 200, recorder.Code, recorder.Body.String())
+			}
+		})
 	}
 }
 
