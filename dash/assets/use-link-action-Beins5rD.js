@@ -1,1 +1,0 @@
-import{pi as e,sr as t,xi as n}from"./index-DHGj3UrU.js";var r=n(e());const i=(e,n)=>{let[i,a]=(0,r.useState)(e),[o,s]=(0,r.useState)(),[c,l]=(0,r.useState)(!1);return{state:i,error:o,isPending:c,run:async(e,r)=>{s(void 0),l(!0);try{await e(),a(r)}catch(e){let{message:r}=e,i=e instanceof t&&e.status===400?n(r):void 0;i?a(i):s(r)}finally{l(!1)}}}};export{i as t};

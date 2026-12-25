@@ -1,4 +1,4 @@
 dash bundle source: fastschema/js (apps/dash)
-js commit: 65f4337 (after sdk 1.11.0)
-built: 2026-12-24 (change of the own email address)
+js commit: 5f55c35 (after sdk 1.11.0)
+built: 2026-12-25 (dependencies with known vulnerabilities)
 vite base: /dash/
