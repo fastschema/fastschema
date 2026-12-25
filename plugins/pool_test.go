@@ -35,6 +35,7 @@ const nothing = () => {};
 const recurse = () => recurse() + 1;
 const exit = () => std.exit(1);
 const exitInResult = () => ({ get value() { std.exit(1); } });
+const throwInResult = () => ({ get value() { throw new Error('no value'); } });
 
 const PreDBCreate = async (c, schema, data) => {
 	await sleep(1);
@@ -49,9 +50,10 @@ const Init = plugin => plugin.resources.Find('api').Group('pool').
 	Add(nothing, { get: '/nothing', public: true }).
 	Add(recurse, { get: '/recurse', public: true }).
 	Add(exit, { get: '/exit', public: true }).
-	Add(exitInResult, { get: '/exit-in-result', public: true });
+	Add(exitInResult, { get: '/exit-in-result', public: true }).
+	Add(throwInResult, { get: '/throw-in-result', public: true });
 
-export default { Config, Init, echo, nothing, recurse, exit, exitInResult, PreDBCreate };
+export default { Config, Init, echo, nothing, recurse, exit, exitInResult, throwInResult, PreDBCreate };
 `
 
 func createPoolPlugin(t testing.TB) (db.Client, http.HandlerFunc) {
@@ -120,7 +122,7 @@ func TestPluginCallsAfterFailure(t *testing.T) {
 		return recorder
 	}
 
-	for _, path := range []string{"recurse", "exit", "exit-in-result"} {
+	for _, path := range []string{"recurse", "exit", "exit-in-result", "throw-in-result"} {
 		t.Run(path, func(t *testing.T) {
 			for range 3 {
 				assert.Equal(t, 500, call(path).Code)
@@ -135,11 +137,11 @@ func TestPluginCallsAfterFailure(t *testing.T) {
 // The memory of a plugin must not depend on the number of calls.
 func TestPluginMemory(t *testing.T) {
 	_, handler := createPoolPlugin(t)
-	call := func(times int) uint64 {
+	call := func(path string, code, times int) uint64 {
 		for range times {
 			recorder := httptest.NewRecorder()
-			handler(recorder, httptest.NewRequest("GET", "/api/pool/nothing", nil))
-			require.Equal(t, 200, recorder.Code)
+			handler(recorder, httptest.NewRequest("GET", "/api/pool/"+path, nil))
+			require.Equal(t, code, recorder.Code)
 		}
 		runtime.GC()
 		runtime.GC()
@@ -149,10 +151,17 @@ func TestPluginMemory(t *testing.T) {
 		return stats.HeapAlloc
 	}
 
-	before := call(200)
-	after := call(400)
+	before := call("nothing", 200, 200)
+	after := call("nothing", 200, 400)
 	t.Logf("heap: %d KB, then %d KB", before/1024, after/1024)
 	assert.Less(t, after, before+1<<20)
+
+	for _, path := range []string{"exit-in-result", "throw-in-result"} {
+		before := call(path, 500, 5)
+		after := call(path, 500, 20)
+		t.Logf("%s: heap: %d KB, then %d KB", path, before/1024, after/1024)
+		assert.Less(t, after, before+4<<20, path)
+	}
 }
 
 func BenchmarkPluginResource(b *testing.B) {
