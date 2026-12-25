@@ -9,6 +9,7 @@ import (
 
 	"github.com/buger/jsonparser"
 	"github.com/fastschema/fastschema/pkg/utils"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1015,6 +1016,12 @@ func TestMarshalJSONValues(t *testing.T) {
 		"bytes":           []byte("bytes"),
 		"raw":             json.RawMessage(`{"a": [1, 2]}`),
 		"time":            time.Date(2024, 1, 2, 3, 4, 5, 6, time.UTC),
+		"local time":      time.Date(2024, 1, 2, 3, 4, 5, 0, time.FixedZone("", -5*60*60-30*60)),
+		"zero time":       time.Time{},
+		"uuid":            uuid.MustParse("01a2a382-82be-7d3a-9150-aa6732be758f"),
+		"zero uuid":       uuid.Nil,
+		"uuid pointer":    new(uuid.UUID),
+		"uuids":           []uuid.UUID{uuid.Nil},
 		"struct":          &named{Name: text},
 		"map":             map[string]any{"b": []any{New(1)}, "a": nil},
 		"entity":          New(1).Set("nested", New(2).Set("text", text)),
@@ -1045,6 +1052,14 @@ func TestMarshalJSONValues(t *testing.T) {
 
 	_, err := json.Marshal(New().Set("a", New().Set("b", math.NaN())))
 	assert.Error(t, err)
+	for name, value := range map[string]time.Time{
+		"year":   time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC),
+		"offset": time.Date(2024, 1, 1, 0, 0, 0, 0, time.FixedZone("", 24*60*60)),
+	} {
+		_, expected := json.Marshal(value)
+		_, err := New().Set("a", value).MarshalJSON()
+		assert.EqualError(t, err, expected.Error(), name)
+	}
 	data, err := New().Set("b", 1).Set("a", 2).MarshalJSON()
 	require.NoError(t, err)
 	assert.Equal(t, `{"b":1,"a":2}`, string(data))
