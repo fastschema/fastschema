@@ -210,6 +210,10 @@ func (a *App) prepareConfig() (err error) {
 		a.config.ShutdownTimeout = utils.EnvInt("APP_SHUTDOWN_TIMEOUT")
 	}
 
+	if a.config.PluginTimeout == 0 {
+		a.config.PluginTimeout = utils.EnvInt("APP_PLUGIN_TIMEOUT")
+	}
+
 	if err := a.prepareHTTP(); err != nil {
 		return err
 	}

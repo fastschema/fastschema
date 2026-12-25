@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
@@ -130,6 +131,62 @@ func TestPluginCallsAfterFailure(t *testing.T) {
 				recorder := call("echo?id=next")
 				assert.Equal(t, 200, recorder.Code, recorder.Body.String())
 			}
+		})
+	}
+}
+
+const slowPlugin = `
+import * as os from 'qjs:os';
+
+let ticks = 0;
+const sleep = ms => new Promise(resolve => os.setTimeout(resolve, ms));
+const loop = () => { while (true) {} };
+const asyncLoop = async () => { while (true) { ticks++; await sleep(1); } };
+const never = () => new Promise(() => {});
+const loopInResult = () => ({ get value() { while (true) {} } });
+const count = async () => { const before = ticks; await sleep(50); return ticks - before; };
+
+const Init = plugin => plugin.resources.Find('api').Group('slow').
+	Add(loop, { get: '/loop', public: true }).
+	Add(asyncLoop, { get: '/async-loop', public: true }).
+	Add(never, { get: '/never', public: true }).
+	Add(loopInResult, { get: '/loop-in-result', public: true }).
+	Add(count, { get: '/count', public: true });
+
+export default { Init, loop, asyncLoop, never, loopInResult, count };
+`
+
+func TestPluginTimeout(t *testing.T) {
+	app, plugin, err := createPlugin(t, slowPlugin, nil)
+	require.NoError(t, err)
+	require.NoError(t, plugin.Init())
+	require.NoError(t, app.Resources().Init())
+	app.Config().PluginTimeout = 1
+	handler, err := restfulresolver.NewRestfulResolver(&restfulresolver.ResolverConfig{
+		ResourceManager: app.Resources(),
+		Logger:          logger.CreateMockLogger(true),
+	}).HTTPAdaptor()
+	require.NoError(t, err)
+
+	call := func(path string) *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		handler(recorder, httptest.NewRequest("GET", "/api/slow/"+path, nil))
+
+		return recorder
+	}
+
+	for _, path := range []string{"loop", "async-loop", "never", "loop-in-result"} {
+		t.Run(path, func(t *testing.T) {
+			start := time.Now()
+			recorder := call(path)
+			assert.Equal(t, 500, recorder.Code)
+			assert.Contains(t, recorder.Body.String(), "interrupted")
+			assert.Less(t, time.Since(start), 10*time.Second)
+
+			// The stopped function must not go on during the next call.
+			recorder = call("count")
+			assert.Equal(t, 200, recorder.Code, recorder.Body.String())
+			assert.JSONEq(t, `{"data":0}`, recorder.Body.String())
 		})
 	}
 }

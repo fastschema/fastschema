@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
@@ -166,6 +167,7 @@ func NewPlugin(
 		rt, err := qjs.New(qjs.Option{
 			CWD:              app.Dir(),
 			QuickJSWasmBytes: qjsWasmBytes,
+			MaxExecutionTime: int(p.timeout().Milliseconds()),
 		})
 		if err != nil {
 			return nil, err
@@ -190,6 +192,11 @@ func NewPlugin(
 	}
 
 	return p, nil
+}
+
+// timeout is how long a call can run, or 0 if there is no limit.
+func (p *Plugin) timeout() time.Duration {
+	return time.Duration(max(p.app.Config().PluginTimeout, 0)) * time.Second
 }
 
 func (p *Plugin) Name() string {
@@ -249,6 +256,7 @@ func (p *Plugin) InvokeJsFunc(jsFuncName string, args ...any) (result any, err e
 		return nil, err
 	}
 
+	start := time.Now()
 	defer func() {
 		if r := recover(); r != nil {
 			// The state of the runtime is unknown, so it is not used again.
@@ -257,6 +265,14 @@ func (p *Plugin) InvokeJsFunc(jsFuncName string, args ...any) (result any, err e
 
 			return
 		}
+
+		if timeout := p.timeout(); err != nil && timeout > 0 && time.Since(start) >= timeout {
+			// The timers and promises of the stopped function would go on in the next call.
+			rt.Close()
+
+			return
+		}
+
 		p.pool.put(rt)
 	}()
 
