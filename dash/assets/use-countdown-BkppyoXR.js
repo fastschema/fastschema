@@ -1,1 +1,0 @@
-import{_i as e,xi as t}from"./index-Bp-YM6vK.js";var n=t(e());const r=()=>{let[e,t]=(0,n.useState)(0);return(0,n.useEffect)(()=>{if(e<=0)return;let n=setTimeout(()=>t(e-1),1e3);return()=>clearTimeout(n)},[e]),[e,t]};export{r as t};
