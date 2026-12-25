@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"testing"
 
-	"cloud.google.com/go/auth/credentials/idtoken"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/auth"
 	"github.com/stretchr/testify/assert"
@@ -114,7 +113,7 @@ func TestGoogleVerifyIDToken(t *testing.T) {
 
 	// Case 2: Validation Error
 	{
-		ga.TokenValidator = func(ctx context.Context, idToken string, audience string) (*idtoken.Payload, error) {
+		ga.TokenValidator = func(ctx context.Context, idToken string, audience string) (*auth.GoogleIDToken, error) {
 			return nil, errors.New("validation failed")
 		}
 		user, err := ga.VerifyIDToken(mockContext, fs.IDToken{IDToken: "invalid"})
@@ -124,8 +123,8 @@ func TestGoogleVerifyIDToken(t *testing.T) {
 
 	// Case 3: Success
 	{
-		ga.TokenValidator = func(ctx context.Context, idToken string, audience string) (*idtoken.Payload, error) {
-			return &idtoken.Payload{
+		ga.TokenValidator = func(ctx context.Context, idToken string, audience string) (*auth.GoogleIDToken, error) {
+			return &auth.GoogleIDToken{
 				Subject: "12345",
 				Claims: map[string]interface{}{
 					"email":       "test@example.com",
@@ -180,8 +179,8 @@ func TestGoogleUserInfo(t *testing.T) {
 func TestGoogleIDTokenWithUnverifiedEmail(t *testing.T) {
 	ga := createGoogleAuth().(*auth.GoogleAuthProvider)
 	for _, verified := range []any{false, "false"} {
-		ga.TokenValidator = func(context.Context, string, string) (*idtoken.Payload, error) {
-			return &idtoken.Payload{Subject: "1", Claims: map[string]any{"email": "a@site.local", "email_verified": verified}}, nil
+		ga.TokenValidator = func(context.Context, string, string) (*auth.GoogleIDToken, error) {
+			return &auth.GoogleIDToken{Subject: "1", Claims: map[string]any{"email": "a@site.local", "email_verified": verified}}, nil
 		}
 		user, err := ga.VerifyIDToken(&mockContext{}, fs.IDToken{IDToken: "valid"})
 		assert.NoError(t, err)
