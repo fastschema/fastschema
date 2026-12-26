@@ -43,6 +43,16 @@ type RefreshTokenClaims struct {
 	FamilyID *uuid.UUID `json:"fam,omitempty"`
 }
 
+// Valid implements jwt.Claims.
+func (c AccessTokenClaims) Valid() error {
+	return fs.ValidateJwtClaims(c.RegisteredClaims)
+}
+
+// Valid implements jwt.Claims.
+func (c RefreshTokenClaims) Valid() error {
+	return fs.ValidateJwtClaims(c.RegisteredClaims)
+}
+
 // Family returns the first session of the login the token belongs to.
 func (c *RefreshTokenClaims) Family() uuid.UUID {
 	if c.FamilyID != nil {

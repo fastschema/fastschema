@@ -163,6 +163,41 @@ func TestParseRefreshTokenInvalid(t *testing.T) {
 	assert.Error(t, err)
 }
 
+// The clocks of the instances that issue and check a token can be different.
+func TestParseTokenClockDifference(t *testing.T) {
+	const key = "test-secret-key-32-characters!!"
+	in := func(d time.Duration) *jwtlib.NumericDate { return jwtlib.NewNumericDate(time.Now().Add(d)) }
+
+	for name, tt := range map[string]struct {
+		claims jwtlib.RegisteredClaims
+		key    string
+		valid  bool
+	}{
+		"now":                    {jwtlib.RegisteredClaims{IssuedAt: in(0), ExpiresAt: in(time.Hour)}, key, true},
+		"clock ahead":            {jwtlib.RegisteredClaims{IssuedAt: in(20 * time.Second), ExpiresAt: in(time.Hour)}, key, true},
+		"clock too far ahead":    {jwtlib.RegisteredClaims{IssuedAt: in(time.Minute), ExpiresAt: in(time.Hour)}, key, false},
+		"no time of issue":       {jwtlib.RegisteredClaims{ExpiresAt: in(time.Hour)}, key, true},
+		"expired":                {jwtlib.RegisteredClaims{IssuedAt: in(-time.Hour), ExpiresAt: in(-2 * time.Second)}, key, false},
+		"expired, clock ahead":   {jwtlib.RegisteredClaims{IssuedAt: in(20 * time.Second), ExpiresAt: in(-2 * time.Second)}, key, false},
+		"not valid yet":          {jwtlib.RegisteredClaims{IssuedAt: in(0), NotBefore: in(20 * time.Second), ExpiresAt: in(time.Hour)}, key, false},
+		"wrong key, clock ahead": {jwtlib.RegisteredClaims{IssuedAt: in(20 * time.Second), ExpiresAt: in(time.Hour)}, "other", false},
+	} {
+		sign := func(claims jwtlib.Claims) string {
+			return utils.Must(jwtlib.NewWithClaims(jwtlib.SigningMethodHS256, claims).SignedString([]byte(tt.key)))
+		}
+
+		_, err := jwt.ParseAccessToken(sign(&jwt.AccessTokenClaims{RegisteredClaims: tt.claims}), key)
+		assert.Equal(t, tt.valid, err == nil, "access token: %s: %v", name, err)
+
+		_, err = jwt.ParseRefreshToken(sign(&jwt.RefreshTokenClaims{RegisteredClaims: tt.claims}), key)
+		assert.Equal(t, tt.valid, err == nil, "refresh token: %s: %v", name, err)
+
+		_, err = jwtlib.ParseWithClaims(sign(&fs.UserJwtClaims{RegisteredClaims: tt.claims}), &fs.UserJwtClaims{},
+			func(*jwtlib.Token) (any, error) { return []byte(key), nil })
+		assert.Equal(t, tt.valid, err == nil, "user token: %s: %v", name, err)
+	}
+}
+
 func TestDefaultConfig(t *testing.T) {
 	config := jwt.DefaultConfig()
 

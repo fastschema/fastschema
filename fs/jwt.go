@@ -17,6 +17,26 @@ type UserJwtClaims struct {
 	SessionID *uuid.UUID `json:"sid,omitempty"`
 }
 
+// maxClockDifference is how far the clock of the instance that issued a token can be
+// ahead of the clock of the one that checks it.
+const maxClockDifference = 30 * time.Second
+
+// ValidateJwtClaims checks the times of a token. It accepts one that seems to be from
+// the near future: the clocks of two instances are never the same, and a clock can be
+// set back. The time of expiry is exact.
+func ValidateJwtClaims(claims jwt.RegisteredClaims) error {
+	if claims.IssuedAt != nil && time.Until(claims.IssuedAt.Time) <= maxClockDifference {
+		claims.IssuedAt = nil
+	}
+
+	return claims.Valid()
+}
+
+// Valid implements jwt.Claims.
+func (c UserJwtClaims) Valid() error {
+	return ValidateJwtClaims(c.RegisteredClaims)
+}
+
 // JwtCustomClaimsFunc is a function that allows customization of JWT claims
 type JwtCustomClaimsFunc func(Context, *UserJwtClaims) (jwt.Claims, error)
 
