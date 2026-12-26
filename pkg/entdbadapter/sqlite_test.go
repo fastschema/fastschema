@@ -124,6 +124,25 @@ func TestSQLiteJournalMode(t *testing.T) {
 	require.ErrorContains(t, err, "off")
 }
 
+func TestSQLiteCacheSize(t *testing.T) {
+	builder := utils.Must(schema.NewBuilderFromDir(t.TempDir(), fs.SystemSchemaTypes...))
+	for _, name := range []string{filepath.Join(t.TempDir(), "test.db"), ":memory:cache_size"} {
+		for configured, expected := range map[int]int{0: -2000, 16: -16384} {
+			client, err := NewClient(&db.Config{
+				Driver: "sqlite", Name: name, MigrationDir: t.TempDir(), SQLiteCacheSize: configured,
+			}, builder)
+			require.NoError(t, err)
+			var actual int
+			require.NoError(t, client.DB().QueryRow("PRAGMA cache_size").Scan(&actual))
+			require.Equal(t, expected, actual, name)
+			require.NoError(t, client.Close())
+		}
+	}
+
+	_, err := NewClient(&db.Config{Driver: "sqlite", Name: ":memory:", SQLiteCacheSize: -1}, builder)
+	require.ErrorContains(t, err, "cache size")
+}
+
 // SQLite reads the whole table if the condition is only the name of the column.
 func TestSQLiteBooleanPredicateUsesIndex(t *testing.T) {
 	ctx := context.Background()

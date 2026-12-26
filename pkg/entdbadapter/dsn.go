@@ -66,13 +66,19 @@ func CreateDBDSN(config *db.Config) string {
 		return strings.Join(settings, " ")
 
 	case "sqlite":
+		options := sqliteOptions
+		if config.SQLiteCacheSize > 0 {
+			// A negative number is a size in KiB instead of a number of pages.
+			options += fmt.Sprintf("&_pragma=cache_size(-%d)", config.SQLiteCacheSize*1024)
+		}
+
 		if name, ok := strings.CutPrefix(config.Name, ":memory:"); ok {
-			return fmt.Sprintf("file:/fastschema_%s.db?vfs=memdb&_fk=1&%s", sqlitePath.Replace(name), sqliteOptions)
+			return fmt.Sprintf("file:/fastschema_%s.db?vfs=memdb&_fk=1&%s", sqlitePath.Replace(name), options)
 		}
 
 		return fmt.Sprintf(
 			"file:%s?_fk=1&%s&_pragma=journal_mode(%s)",
-			sqlitePath.Replace(config.Name), sqliteOptions, sqliteJournalMode(config),
+			sqlitePath.Replace(config.Name), options, sqliteJournalMode(config),
 		)
 	}
 
@@ -86,6 +92,9 @@ func sqliteJournalMode(config *db.Config) string {
 func openSQLite(config *db.Config) (*sql.DB, error) {
 	if !slices.Contains([]string{"wal", "delete", "truncate", "persist"}, sqliteJournalMode(config)) {
 		return nil, fmt.Errorf("the SQLite journal mode %q is not supported", config.SQLiteJournalMode)
+	}
+	if config.SQLiteCacheSize < 0 {
+		return nil, fmt.Errorf("the SQLite cache size %d is negative", config.SQLiteCacheSize)
 	}
 
 	return sql.Open("sqlite3", CreateDBDSN(config))
