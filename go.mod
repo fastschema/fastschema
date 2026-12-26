@@ -5,9 +5,9 @@ go 1.26.0
 toolchain go1.26.12
 
 require (
-	ariga.io/atlas v0.36.1
+	ariga.io/atlas v0.36.2-0.20250730182955-2c6300d0a3e1
 	cloud.google.com/go/auth v0.24.1-0.20261001053825-dbc26066f70a
-	entgo.io/ent v0.14.5
+	entgo.io/ent v0.14.6
 	github.com/DATA-DOG/go-sqlmock v1.5.2
 	github.com/buger/jsonparser v1.7.0
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc
@@ -122,7 +122,6 @@ require (
 	github.com/mattn/go-colorable v0.1.16 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/mattn/go-runewidth v0.0.31 // indirect
-	github.com/mattn/go-sqlite3 v1.14.24 // indirect
 	github.com/mitchellh/go-homedir v1.1.0 // indirect
 	github.com/mitchellh/go-wordwrap v1.0.1 // indirect
 	github.com/molecule-man/go-brrr v1.3.1 // indirect
