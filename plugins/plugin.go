@@ -298,7 +298,11 @@ func (p *Plugin) InvokeJsFunc(jsFuncName string, args ...any) (result any, err e
 		return nil, nil
 	}
 
-	return qjs.ToGoValue[any](value)
+	if result, err = qjs.ToGoValue[any](value); err != nil {
+		return nil, err
+	}
+
+	return plainResult(result, value), nil
 }
 
 func (p *Plugin) Config() (err error) {
