@@ -166,6 +166,11 @@ type Config struct {
 	// the content is in a second file whose name ends with "-wal".
 	SQLiteJournalMode string `json:"sqlite_journal_mode"`
 
+	// SQLiteCacheSize is how many megabytes of a SQLite database each connection can
+	// keep in memory. 0 means the default of SQLite, which is 2. More makes lists
+	// faster that read much of a big file.
+	SQLiteCacheSize int `json:"sqlite_cache_size"`
+
 	// MigrationDropUnmanaged makes the tables of the schemas exactly like the
 	// schemas: indexes, foreign keys and checks that are not declared are dropped,
 	// and other column types are changed back. By default, a migration only does
@@ -210,6 +215,7 @@ func (c *Config) Clone() *Config {
 		Hooks:                  c.Hooks,
 		SSLMode:                c.SSLMode,
 		SQLiteJournalMode:      c.SQLiteJournalMode,
+		SQLiteCacheSize:        c.SQLiteCacheSize,
 		MigrationDropUnmanaged: c.MigrationDropUnmanaged,
 		MaxOpenConns:           c.MaxOpenConns,
 		MaxIdleConns:           c.MaxIdleConns,
