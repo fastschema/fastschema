@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -44,6 +45,19 @@ const roles = async c => {
 	return { items, ids: items.map(item => item.Get('id')), args: c.Args() };
 };
 
+const copies = async c => {
+	const role = await $db().Builder('role').Where({ name: 'copied' }).First(c);
+	return {
+		added: { ...role, extra: 1 },
+		replaced: { ...role, name: 'new' },
+		defaults: { name: 'default', description: 'default', ...role },
+		nested: [{ items: [{ ...role, tags: [{ ...role }] }] }],
+		fromMap: { ...role.ToMap(), extra: 1 },
+		other: { ...$db(), extra: 1 },
+		record: role,
+	};
+};
+
 const PreDBCreate = async (c, schema, data) => {
 	await sleep(1);
 	if (data.Get('name') === 'forbidden') {
@@ -56,12 +70,13 @@ const Init = plugin => plugin.resources.Find('api').Group('pool').
 	Add(echo, { get: '/echo', public: true }).
 	Add(nothing, { get: '/nothing', public: true }).
 	Add(roles, { get: '/roles', public: true }).
+	Add(copies, { get: '/copies', public: true }).
 	Add(recurse, { get: '/recurse', public: true }).
 	Add(exit, { get: '/exit', public: true }).
 	Add(exitInResult, { get: '/exit-in-result', public: true }).
 	Add(throwInResult, { get: '/throw-in-result', public: true });
 
-export default { Config, Init, echo, nothing, roles, recurse, exit, exitInResult, throwInResult, PreDBCreate };
+export default { Config, Init, echo, nothing, roles, copies, recurse, exit, exitInResult, throwInResult, PreDBCreate };
 `
 
 func createPoolPlugin(t testing.TB) (db.Client, http.HandlerFunc) {
@@ -134,6 +149,36 @@ func TestPluginResultWithRecords(t *testing.T) {
 	assert.Equal(t, role.ID.String(), result.Data.Items[0]["id"])
 	assert.Equal(t, []string{role.ID.String()}, result.Data.IDs)
 	assert.Equal(t, map[string]string{"page": "1"}, result.Data.Args)
+}
+
+// A copy of a record has its fields and the changes of the script.
+func TestPluginResultWithCopies(t *testing.T) {
+	client, handler := createPoolPlugin(t)
+	role, err := db.Create[*fs.Role](t.Context(), client, entity.New().Set("name", "copied"))
+	require.NoError(t, err)
+
+	recorder := httptest.NewRecorder()
+	handler(recorder, httptest.NewRequest("GET", "/api/pool/copies", nil))
+	require.Equal(t, 200, recorder.Code, recorder.Body.String())
+	var result struct {
+		Data map[string]any `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &result))
+
+	record, ok := result.Data["record"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, role.ID.String(), record["id"])
+	with := func(changes map[string]any) map[string]any {
+		copied := maps.Clone(record)
+		maps.Copy(copied, changes)
+		return copied
+	}
+	assert.Equal(t, with(map[string]any{"extra": 1.0}), result.Data["added"])
+	assert.Equal(t, with(map[string]any{"name": "new"}), result.Data["replaced"])
+	assert.Equal(t, with(map[string]any{"description": "default"}), result.Data["defaults"])
+	assert.Equal(t, []any{map[string]any{"items": []any{with(map[string]any{"tags": []any{record}})}}}, result.Data["nested"])
+	assert.Equal(t, with(map[string]any{"extra": 1.0}), result.Data["fromMap"])
+	assert.Equal(t, map[string]any{"extra": 1.0}, result.Data["other"])
 }
 
 func TestPluginResourceWithoutResult(t *testing.T) {
