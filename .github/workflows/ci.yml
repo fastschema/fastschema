@@ -26,6 +26,10 @@ jobs:
           args: --verbose
       - name: Build for a 32-bit platform of the release
         run: GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build ./...
+      - name: Test the compressed dash of the release
+        run: |
+          go run ./internal/gzipdash
+          go test -tags gzipdash -run Dash .
 
   # The service containers of the other job need Linux, so this job leaves out
   # the tests of the database servers.
