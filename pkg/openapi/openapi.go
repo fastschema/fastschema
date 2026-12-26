@@ -190,6 +190,10 @@ func (oas *OpenAPISpec) CreateResourcesForSchemas() {
 			Type:        fs.TypeUint,
 			Description: "The number of items per page",
 		},
+		"count": {
+			Type:        fs.TypeBool,
+			Description: "Set it to false for a faster response without the number of all records: total and last_page are 0",
+		},
 	}
 
 	for _, s := range schemas {

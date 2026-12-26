@@ -55,6 +55,44 @@ func TestContentServiceListPages(t *testing.T) {
 	}
 }
 
+// Without counting, a page has the same records and no total.
+func TestContentServiceListWithoutCount(t *testing.T) {
+	service, server := createContentService(t)
+	model := utils.Must(service.DB().Model("blog"))
+	for i := range 12 {
+		utils.Must(model.Create(t.Context(), entity.New().Set("name", fmt.Sprintf("blog %d", i))))
+	}
+
+	list := func(query string) (int, map[string]any) {
+		resp := utils.Must(server.Test(httptest.NewRequest("GET", "/content/blog?"+query, nil)))
+		defer func() { require.NoError(t, resp.Body.Close()) }()
+		var result struct {
+			Data map[string]any `json:"data"`
+		}
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&result), query)
+		return resp.StatusCode, result.Data
+	}
+
+	for _, query := range []string{
+		"limit=5", "limit=5&page=3", "limit=5&page=4", "limit=0", "sort=name",
+		"filter=" + url.QueryEscape(`{"name":{"$like":"blog 1%"}}`),
+	} {
+		_, counted := list(query)
+		status, same := list(query + "&count=true")
+		assert.Equal(t, 200, status, query)
+		assert.Equal(t, counted, same, query)
+		assert.NotZero(t, counted["total"], query)
+
+		status, uncounted := list(query + "&count=false")
+		assert.Equal(t, 200, status, query)
+		counted["total"], counted["last_page"] = float64(0), float64(0)
+		assert.Equal(t, counted, uncounted, query)
+	}
+
+	status, _ := list("count=no")
+	assert.Equal(t, 400, status)
+}
+
 // Requests that are not valid are errors of the client.
 func TestContentServiceInvalidBody(t *testing.T) {
 	service, server := createContentService(t)

@@ -2,6 +2,7 @@ package contentservice
 
 import (
 	"math"
+	"strconv"
 	"strings"
 
 	"github.com/fastschema/fastschema/db"
@@ -11,7 +12,8 @@ import (
 	"github.com/fastschema/fastschema/pkg/relationaccess"
 )
 
-// Pagination is a struct that contains pagination info and the data.
+// Pagination is a struct that contains pagination info and the data. Total and
+// LastPage are 0 if the request asked not to count the records.
 type Pagination struct {
 	Total       uint             `json:"total"`
 	PerPage     uint             `json:"per_page"`
@@ -49,6 +51,16 @@ func pageAndLimit(c fs.Context) (page, limit uint, err error) {
 	}
 
 	return uint(pageArg), uint(limitArg), nil
+}
+
+// withCount returns whether the response needs the number of all matching records.
+func withCount(c fs.Context) (bool, error) {
+	count, err := strconv.ParseBool(c.Arg("count", "true"))
+	if err != nil {
+		return false, errors.BadRequest("count must be true or false")
+	}
+
+	return count, nil
 }
 
 func (cs *ContentService) List(c fs.Context, _ any) (*Pagination, error) {
@@ -106,9 +118,16 @@ func (cs *ContentService) List(c fs.Context, _ any) (*Pagination, error) {
 		return nil, err
 	}
 
-	total, err := model.Query(predicates...).Count(c, &db.QueryOption{})
+	count, err := withCount(c)
 	if err != nil {
-		return nil, errors.BadRequest().Wrap(err)
+		return nil, err
+	}
+
+	total := 0
+	if count {
+		if total, err = model.Query(predicates...).Count(c, &db.QueryOption{}); err != nil {
+			return nil, errors.BadRequest().Wrap(err)
+		}
 	}
 
 	query := model.Query(predicates...).
