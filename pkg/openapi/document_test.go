@@ -95,7 +95,7 @@ func TestDocumentIDs(t *testing.T) {
 func TestDocumentParameters(t *testing.T) {
 	spec := utils.Must(ogen.Parse(utils.Must(openapi.NewSpec(newDocument(t))).Spec()))
 	for path, expected := range map[string][]string{
-		"/api/content/post/":     {"filter", "limit", "page", "select", "select_options", "sort"},
+		"/api/content/post/":     {"count", "filter", "limit", "page", "select", "select_options", "sort"},
 		"/api/content/post/{id}": {"id", "select", "select_options"},
 	} {
 		require.NotNil(t, spec.Paths[path], path)

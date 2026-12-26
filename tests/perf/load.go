@@ -82,6 +82,7 @@ var scenarios = []scenario{
 	{name: "ping", build: get("/api/config/brand")},
 	{name: "me", build: get("/api/auth/me")},
 	{name: "list", build: get("/api/content/post", "limit", "20")},
+	{name: "list-no-count", build: get("/api/content/post", "limit", "20", "count", "false")},
 	{name: "list-100", build: get("/api/content/post", "limit", "100")},
 	{name: "list-as-user", build: func(l *loader, req *fasthttp.Request, _ int) {
 		l.request(req, "GET", "/api/content/post?limit=20", l.editor, nil)
