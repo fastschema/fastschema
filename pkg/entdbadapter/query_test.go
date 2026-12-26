@@ -324,7 +324,7 @@ func TestCount(t *testing.T) {
 			Name:   "Count_with_no_filter",
 			Schema: "user",
 			Expect: func(mock sqlmock.Sqlmock) {
-				mock.ExpectQuery(utils.EscapeQuery("SELECT COUNT(`users`.`id`) FROM `users`")).
+				mock.ExpectQuery(utils.EscapeQuery("SELECT COUNT(*) FROM `users`")).
 					WillReturnRows(mock.NewRows([]string{"count"}).AddRow(2))
 			},
 			ExpectCount: 2,
@@ -338,7 +338,7 @@ func TestCount(t *testing.T) {
 				}
 			}`,
 			Expect: func(mock sqlmock.Sqlmock) {
-				mock.ExpectQuery(utils.EscapeQuery("SELECT COUNT(`users`.`id`) FROM `users` WHERE `users`.`age` > ?")).
+				mock.ExpectQuery(utils.EscapeQuery("SELECT COUNT(*) FROM `users` WHERE `users`.`age` > ?")).
 					WithArgs(float64(1)).
 					WillReturnRows(mock.NewRows([]string{"count"}).AddRow(11))
 			},

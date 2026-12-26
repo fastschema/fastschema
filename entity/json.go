@@ -2,12 +2,15 @@ package entity
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/buger/jsonparser"
+	"github.com/google/uuid"
 )
 
 // maxJSONDepth limits how deep the values of an entity can be nested. Parsing takes
@@ -65,6 +68,13 @@ func appendJSONValue(data []byte, value any) ([]byte, error) {
 			data = append(data, v...)
 			return append(data, '"'), nil
 		}
+	case uuid.UUID:
+		return appendUUID(data, v), nil
+	case time.Time:
+		// The format of json.Marshal, which reports the times that it does not support.
+		if text, err := v.AppendText(append(data, '"')); err == nil {
+			return append(text, '"'), nil
+		}
 	case *Entity:
 		return v.appendJSON(data)
 	case []*Entity:
@@ -87,6 +97,19 @@ func appendJSONValue(data []byte, value any) ([]byte, error) {
 
 	encoded, err := json.Marshal(value)
 	return append(data, encoded...), err
+}
+
+// appendUUID writes the text of uuid.UUID.String without an allocation.
+func appendUUID(data []byte, id uuid.UUID) []byte {
+	data = append(data, '"')
+	for i, part := range [][]byte{id[:4], id[4:6], id[6:8], id[8:10], id[10:]} {
+		if i > 0 {
+			data = append(data, '-')
+		}
+		data = hex.AppendEncode(data, part)
+	}
+
+	return append(data, '"')
 }
 
 // isPlainText reports if the encoder would not escape anything in the text.

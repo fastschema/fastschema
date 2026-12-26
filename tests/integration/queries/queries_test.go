@@ -156,6 +156,7 @@ func runTests(t *testing.T, create createClient) {
 		"invalid columns":   testInvalidColumns,
 		"relation filters":  testRelationFilters,
 		"null values":       testNullValues,
+		"boolean filters":   testBooleanFilters,
 		"times":             testTimes,
 		"large integers":    testLargeIntegers,
 		"selected columns":  testSelectedColumns,
@@ -287,6 +288,31 @@ func testNullValues(t *testing.T, d *database) {
 	require.NoError(t, err)
 	for _, field := range []string{"status", "meta", "public", "size", "hash", "published_at", "ref", "category_id"} {
 		assert.Nil(t, post.Get(field), field)
+	}
+}
+
+func testBooleanFilters(t *testing.T, d *database) {
+	// post1 is public, and post2 has no value.
+	d.create("post", `{"title": "post3", "public": false}`)
+
+	for name, test := range map[string]struct {
+		predicate *db.Predicate
+		titles    []any
+	}{
+		"true":              {db.EQ("public", true), []any{"post1"}},
+		"false":             {db.EQ("public", false), []any{"post3"}},
+		"not true":          {db.NEQ("public", true), []any{"post3"}},
+		"not false":         {db.NEQ("public", false), []any{"post1"}},
+		"without a value":   {db.Null("public", true), []any{"post2"}},
+		"with an or":        {db.Or(db.EQ("public", true), db.Null("public", true)), []any{"post1", "post2"}},
+		"with another one":  {db.And(db.EQ("public", false), db.EQ("title", "post1")), []any{}},
+		"in a list of both": {db.In("public", []any{true, false}), []any{"post1", "post3"}},
+	} {
+		posts := d.get(d.model("post").Query(test.predicate).Order("title"))
+		assert.Equal(t, test.titles, names(posts, "title"), name)
+		count, err := d.model("post").Query(test.predicate).Count(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, len(test.titles), count, name)
 	}
 }
 

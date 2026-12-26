@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	"github.com/fastschema/fastschema/db"
@@ -115,6 +116,9 @@ func createEntPredicates(
 			var err error
 			if field != nil && field.Type == schema.TypeTime {
 				predicateFn, err = createTimePredicate(entAdapter.Dialect(), p)
+			}
+			if field != nil && field.Type == schema.TypeBool {
+				predicateFn = createBoolPredicate(entAdapter.Dialect(), p)
 			}
 			if err == nil && predicateFn == nil {
 				predicateFn, err = CreateFieldPredicate(p)
@@ -341,6 +345,30 @@ var simplePredicateMap = map[db.OperatorType]simplePredicateBuilder{
 // =============================================================================
 // CreateFieldPredicate
 // =============================================================================
+
+// createBoolPredicate compares a boolean column with a number. The predicate of ent is
+// only the column, or NOT and the column, and SQLite cannot search an index with that.
+// It returns nil if the predicate needs no special handling.
+func createBoolPredicate(dialectName string, predicate *db.Predicate) PredicateFN {
+	value, ok := predicate.Value.(bool)
+	if !ok || dialectName == dialect.Postgres {
+		return nil
+	}
+
+	switch predicate.Operator {
+	case db.OpEQ:
+	case db.OpNEQ:
+		value = !value
+	default:
+		return nil
+	}
+
+	return func(s *sql.Selector) *sql.Predicate {
+		return sql.P(func(b *sql.Builder) {
+			b.Ident(s.C(predicate.Field)).WriteString(utils.If(value, " = 1", " = 0"))
+		})
+	}
+}
 
 // CreateFieldPredicate convert a predicate to ent predicate
 func CreateFieldPredicate(predicate *db.Predicate) (PredicateFN, error) {

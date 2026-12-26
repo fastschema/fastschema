@@ -1,0 +1,10 @@
+{
+  "name": "category",
+  "namespace": "categories",
+  "label_field": "name",
+  "fields": [
+    {"name": "name", "label": "Name", "type": "string", "sortable": true, "filterable": true},
+    {"name": "posts", "label": "Posts", "type": "relation", "optional": true,
+      "relation": {"type": "o2m", "schema": "post", "field": "category", "owner": true}}
+  ]
+}

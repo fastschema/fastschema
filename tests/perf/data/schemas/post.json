@@ -1,0 +1,24 @@
+{
+  "name": "post",
+  "namespace": "posts",
+  "label_field": "title",
+  "fields": [
+    {"name": "title", "label": "Title", "type": "string", "sortable": true, "filterable": true},
+    {"name": "slug", "label": "Slug", "type": "string", "unique": true, "sortable": true, "filterable": true},
+    {"name": "body", "label": "Body", "type": "text", "optional": true},
+    {"name": "views", "label": "Views", "type": "int", "default": 0, "sortable": true, "filterable": true},
+    {"name": "rating", "label": "Rating", "type": "float64", "optional": true, "sortable": true, "filterable": true},
+    {"name": "published", "label": "Published", "type": "bool", "default": false, "filterable": true},
+    {"name": "status", "label": "Status", "type": "enum", "filterable": true, "enums": [
+      {"value": "draft", "label": "Draft"},
+      {"value": "review", "label": "Review"},
+      {"value": "done", "label": "Done"}
+    ]},
+    {"name": "meta", "label": "Meta", "type": "json", "optional": true},
+    {"name": "published_at", "label": "Published at", "type": "time", "optional": true, "sortable": true, "filterable": true},
+    {"name": "category", "label": "Category", "type": "relation", "optional": true,
+      "relation": {"type": "o2m", "schema": "category", "field": "posts", "owner": false}},
+    {"name": "tags", "label": "Tags", "type": "relation", "optional": true,
+      "relation": {"type": "m2m", "schema": "tag", "field": "posts", "owner": true}}
+  ]
+}
