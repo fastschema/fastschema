@@ -8,6 +8,7 @@ import (
 	authservice "github.com/fastschema/fastschema/services/auth"
 	contentservice "github.com/fastschema/fastschema/services/content"
 	fileservice "github.com/fastschema/fastschema/services/file"
+	jobservice "github.com/fastschema/fastschema/services/job"
 	realtimeservice "github.com/fastschema/fastschema/services/realtime"
 	roleservice "github.com/fastschema/fastschema/services/role"
 	schemaservice "github.com/fastschema/fastschema/services/schema"
@@ -24,6 +25,7 @@ type Auth = authservice.AuthService
 type Realtime = realtimeservice.RealtimeService
 type Activity = activityservice.ActivityService
 type Webhook = webhookservice.WebhookService
+type Job = jobservice.JobService
 
 type Services struct {
 	file     *File
@@ -35,10 +37,11 @@ type Services struct {
 	realtime *Realtime
 	activity *Activity
 	webhook  *Webhook
+	job      *Job
 }
 
 type ServiceType interface {
-	File | Role | Schema | Content | Tool | Auth | Realtime | Activity | Webhook
+	File | Role | Schema | Content | Tool | Auth | Realtime | Activity | Webhook | Job
 }
 
 type ServicesProvider interface {
@@ -73,6 +76,8 @@ func Get[T ServiceType](app any) (*T, error) {
 		return any(services.Activity()).(*T), nil
 	case *webhookservice.WebhookService:
 		return any(services.Webhook()).(*T), nil
+	case *jobservice.JobService:
+		return any(services.Job()).(*T), nil
 	}
 
 	return nil, errors.New("service not found")
@@ -89,6 +94,7 @@ func New(app fs.App) *Services {
 		realtime: realtimeservice.New(app),
 		activity: activityservice.New(app),
 		webhook:  webhookservice.New(app),
+		job:      jobservice.New(app),
 	}
 }
 
@@ -126,4 +132,8 @@ func (s *Services) Activity() *activityservice.ActivityService {
 
 func (s *Services) Webhook() *webhookservice.WebhookService {
 	return s.webhook
+}
+
+func (s *Services) Job() *jobservice.JobService {
+	return s.job
 }

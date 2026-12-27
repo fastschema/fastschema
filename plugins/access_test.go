@@ -176,7 +176,7 @@ func TestGlobalsDoNotExposeMore(t *testing.T) {
 		};
 		let configNames;
 		const Config = config => { configNames = names(config).filter(name => !name.startsWith('On')); };
-		const Init = () => { if (configNames.join() !== 'AddSchemas,Set') throw new Error(configNames.join()); };
+		const Init = () => { if (configNames.join() !== 'AddJob,AddSchemas,Set') throw new Error(configNames.join()); };
 		const inspect = () => ({
 			mailer: names($mailer()),
 			context: names($context()),

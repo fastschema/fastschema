@@ -1,6 +1,8 @@
 package plugins
 
 import (
+	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -42,6 +44,8 @@ type Plugin struct {
 	outbound         *outbound.Client
 	places           chan struct{} // see call.places
 	pool             *runtimePool
+	newRuntime       func(limit time.Duration, ctx context.Context) (*pluginRuntime, error)
+	jobs             []*Job
 	hooks            fs.Hooks
 	exportedNames    []string
 	runtimeSetupFunc func(rt *qjs.Runtime, inPool bool) error
@@ -188,23 +192,26 @@ func NewPlugin(
 	}
 
 	// Create pool
-	p.pool = newRuntimePool(func() (*pluginRuntime, error) {
+	p.newRuntime = func(limit time.Duration, ctx context.Context) (*pluginRuntime, error) {
 		rt, err := qjs.New(qjs.Option{
 			CWD:              app.Dir(),
 			QuickJSWasmBytes: qjsWasmBytes,
-			MaxExecutionTime: int(p.timeout().Milliseconds()),
+			MaxExecutionTime: int(limit.Milliseconds()),
 		})
 		if err != nil {
 			return nil, err
 		}
 
-		result := &pluginRuntime{Runtime: rt, plugin: p}
+		result := &pluginRuntime{Runtime: rt, plugin: p, context: ctx}
 		if err := p.evalPluginFile(result, true); err != nil {
 			rt.Close()
 			return nil, err
 		}
 
 		return result, nil
+	}
+	p.pool = newRuntimePool(func() (*pluginRuntime, error) {
+		return p.newRuntime(p.timeout(), context.Background())
 	})
 
 	// Eval to get exported names
@@ -370,5 +377,7 @@ func (p *Plugin) Config() (err error) {
 
 	p.appConfig = NewAppConfig(p, p.app, nil)
 	_, err = defaultExports.Invoke("Config", p.appConfig)
-	return err
+	p.appConfig.closed = true
+
+	return cmp.Or(err, p.appConfig.jobError)
 }

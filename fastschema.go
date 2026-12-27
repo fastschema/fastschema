@@ -602,8 +602,8 @@ func (a *App) shutdownOnSignal() func() {
 	}
 }
 
-// startCleanup removes old data in the background until the app is shut down. The
-// caller holds serverMu.
+// startCleanup removes old data and runs the jobs of plugins in the background until the
+// app is shut down. The caller holds serverMu.
 func (a *App) startCleanup() {
 	if a.stopSessionCleanup != nil || a.stopping.Load() {
 		return
@@ -618,6 +618,7 @@ func (a *App) startCleanup() {
 
 	a.services.Webhook().Start()
 	a.stopWebhookCleanup = a.services.Webhook().StartCleanup()
+	a.services.Job().Start()
 }
 
 // HTTPAdaptor returns a handler that serves the app with the server of the caller.
@@ -705,6 +706,7 @@ func (a *App) shutdown() (err error) {
 
 	if a.services != nil {
 		a.services.Webhook().StopClaiming()
+		a.services.Job().StopScheduling()
 	}
 
 	if a.restResolver != nil {
@@ -714,6 +716,7 @@ func (a *App) shutdown() (err error) {
 	}
 
 	if a.services != nil {
+		a.services.Job().Stop(ctx)
 		a.services.Webhook().Stop(ctx)
 		a.services.Auth().StopAPIKeyUses()
 	}

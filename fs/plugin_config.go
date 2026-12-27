@@ -9,10 +9,12 @@ const (
 	DefaultPluginFetchMaxSize = 5 << 20
 	// DefaultPluginMaxExternalCalls is for the whole app.
 	DefaultPluginMaxExternalCalls = 50
+	// DefaultPluginMaxJobs is for one instance of the app.
+	DefaultPluginMaxJobs = 4
 )
 
-// PluginConfig is what plugins can use outside of the app. Everything is off by
-// default. Plugins can not change it.
+// PluginConfig is what plugins can use outside of the app, which is off by default, and
+// whether their jobs run. Plugins can not change it.
 type PluginConfig struct {
 	// FetchHosts are the hosts that fetch can call: api.example.com, *.example.com for
 	// all subdomains, or * for all hosts. A host without a port allows the default
@@ -29,6 +31,16 @@ type PluginConfig struct {
 	// Secrets are the names of the environment variables that plugins can read. The
 	// variables of FastSchema are refused.
 	Secrets []string `json:"secrets"`
+	// Jobs can be set to false, so that this instance of the app runs no jobs of plugins.
+	Jobs *bool `json:"jobs,omitempty"`
+	// MaxJobs is how many jobs of plugins run at the same time in this instance of the
+	// app. The others wait. 0 for the default.
+	MaxJobs int `json:"max_jobs"`
+}
+
+// JobsEnabled returns whether this instance of the app runs the jobs of plugins.
+func (c *PluginConfig) JobsEnabled() bool {
+	return c == nil || c.Jobs == nil || *c.Jobs
 }
 
 // Clone returns a deep copy of the plugin config.
@@ -40,6 +52,10 @@ func (c *PluginConfig) Clone() *PluginConfig {
 	clone := *c
 	clone.FetchHosts = slices.Clone(c.FetchHosts)
 	clone.Secrets = slices.Clone(c.Secrets)
+	if c.Jobs != nil {
+		jobs := *c.Jobs
+		clone.Jobs = &jobs
+	}
 
 	return &clone
 }

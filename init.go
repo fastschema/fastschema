@@ -86,6 +86,8 @@ func (a *App) init() (err error) {
 
 	a.createServices()
 
+	a.configureJobs()
+
 	a.createResources()
 
 	if err = a.createDBClient(); err != nil {

@@ -11,6 +11,7 @@ import { FsAppConfig as _FsAppConfig } from './config';
 import { FsLogger as _FsLogger } from './logger';
 import { FsFetchOptions, FsFetchResponse } from './fetch';
 import { FsMailer as _FsMailer } from './mailer';
+import { FsJob as _FsJob, FsJobContext as _FsJobContext } from './job';
 import {
   SchemaRawData as _SchemaRawData,
   FsEntity as _FsEntity,
@@ -33,6 +34,8 @@ declare global {
   interface FsEntity extends _FsEntity {}
   interface FsLogger extends _FsLogger {}
   interface FsMailer extends _FsMailer {}
+  interface FsJob extends _FsJob {}
+  type FsJobContext = _FsJobContext;
 
   const $db: () => FsDb;
   const $context: () => FsContext;

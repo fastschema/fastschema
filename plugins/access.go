@@ -25,6 +25,8 @@ type access struct {
 	maxCalls     int
 	mail         bool
 	secrets      []string
+	jobs         bool
+	maxJobs      int
 }
 
 // hostPattern is an entry of PluginConfig.FetchHosts.
@@ -67,6 +69,8 @@ func newAccess(config *fs.PluginConfig) (*access, error) {
 		maxCalls:     config.MaxExternalCalls,
 		mail:         config.Mail,
 		secrets:      slices.Clone(config.Secrets),
+		jobs:         config.JobsEnabled(),
+		maxJobs:      config.MaxJobs,
 	}
 	if a.fetchTimeout <= 0 {
 		a.fetchTimeout = fs.DefaultPluginFetchTimeout * time.Second
@@ -76,6 +80,9 @@ func newAccess(config *fs.PluginConfig) (*access, error) {
 	}
 	if a.maxCalls <= 0 {
 		a.maxCalls = fs.DefaultPluginMaxExternalCalls
+	}
+	if a.maxJobs <= 0 {
+		a.maxJobs = fs.DefaultPluginMaxJobs
 	}
 
 	for _, value := range config.FetchHosts {
