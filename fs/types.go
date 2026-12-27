@@ -35,6 +35,8 @@ var SystemSchemaTypes = []any{
 	Migration{},
 	Activity{},
 	APIKey{},
+	Webhook{},
+	WebhookDelivery{},
 }
 
 type Arg struct {

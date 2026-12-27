@@ -65,6 +65,9 @@ type Config struct {
 
 	// OutboundConfig limits the requests to addresses that are not trusted.
 	OutboundConfig *OutboundConfig `json:"outbound_config"`
+
+	// WebhookConfig controls the webhooks, which are off by default.
+	WebhookConfig *WebhookConfig `json:"webhook_config"`
 }
 
 func (ac *Config) Clone() *Config {
@@ -96,6 +99,7 @@ func (ac *Config) Clone() *Config {
 		PluginTimeout:         ac.PluginTimeout,
 		PluginConfig:          ac.PluginConfig.Clone(),
 		OutboundConfig:        ac.OutboundConfig.Clone(),
+		WebhookConfig:         ac.WebhookConfig.Clone(),
 	}
 
 	if ac.DBConfig != nil {

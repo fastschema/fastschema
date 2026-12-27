@@ -15,10 +15,10 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
-	"github.com/fastschema/fastschema/pkg/apikey"
 	"github.com/fastschema/fastschema/pkg/auth"
 	"github.com/fastschema/fastschema/pkg/entdbadapter"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/hiddenschema"
 	"github.com/fastschema/fastschema/pkg/mailer"
 	"github.com/fastschema/fastschema/pkg/rclonefs"
 	"github.com/fastschema/fastschema/pkg/restfulresolver"
@@ -80,12 +80,21 @@ func (a *App) init() (err error) {
 
 	a.createAuditConfig()
 
+	if err = a.prepareWebhooks(); err != nil {
+		return err
+	}
+
 	a.createServices()
 
 	a.createResources()
 
 	if err = a.createDBClient(); err != nil {
 		return err
+	}
+
+	// An app that is not started with Start can also change content.
+	if !a.migrationsNeeded {
+		a.services.Webhook().Refresh(context.Background())
 	}
 
 	if err := a.createMailClients(); err != nil {
@@ -881,7 +890,7 @@ func (a *App) newSchemaBuilder() (*schema.Builder, error) {
 		return nil, err
 	}
 
-	if err := apikey.CheckSchemas(builder); err != nil {
+	if err := hiddenschema.CheckSchemas(builder); err != nil {
 		return nil, err
 	}
 

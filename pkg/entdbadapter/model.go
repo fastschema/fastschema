@@ -102,7 +102,7 @@ func (m *Model) applyGetters(ctx context.Context, entAdapter EntAdapter, entitie
 func (m *Model) Query(predicates ...*db.Predicate) db.Querier {
 	defaultPredicates := []*db.Predicate{}
 
-	if m.client != nil && m.client.Config().UseSoftDeletes {
+	if m.usesSoftDeletes() {
 		defaultPredicates = append(defaultPredicates, db.Null("deleted_at", true))
 	}
 

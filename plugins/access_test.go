@@ -60,6 +60,7 @@ func TestValidateConfig(t *testing.T) {
 		"", "*", "A B", "A=B", "1A", "APP_KEY", "app_key", "App_Key", "APP_ANYTHING", "DB_PASS", "AUTH", "AUTH_ADMIN_EMAILS", "MAIL",
 		"MAIL_RECOVERY_BODY", "STORAGE", "AUDIT", "FASTSCHEMA_MAIL", "FASTSCHEMA_ANYTHING", "LOG_LEVEL", "CORS_MAX_AGE",
 		"MAX_REQUEST_BODY_SIZE", "ROLE_PERMISSION_SETTINGS", "OUTBOUND_ALLOWED_NETWORKS",
+		"WEBHOOK_ENABLED", "webhook_timeout",
 		"PGPASSWORD", "PGSSLROOTCERT", "pgservice",
 	} {
 		err := plugins.ValidateConfig(&fs.PluginConfig{Secrets: []string{"STRIPE_KEY", name}})

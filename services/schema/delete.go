@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 
 	"github.com/fastschema/fastschema/fs"
-	"github.com/fastschema/fastschema/pkg/apikey"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/hiddenschema"
 )
 
 func (ss *SchemaService) Delete(c fs.Context, _ any) (fs.Map, error) {
@@ -19,7 +19,7 @@ func (ss *SchemaService) Delete(c fs.Context, _ any) (fs.Map, error) {
 		return nil, errors.NotFound(err.Error())
 	}
 
-	if apikey.IsSchema(schemaName) {
+	if hiddenschema.Is(schemaName) {
 		return nil, errors.NotFound("schema %s not found", schemaName)
 	}
 

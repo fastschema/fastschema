@@ -84,6 +84,7 @@ type App struct {
 	shutdownErr        error
 	closeLogger        func() error // set if the app created the logger
 	stopSessionCleanup func()
+	stopWebhookCleanup func()
 	stopping           atomic.Bool
 	readiness          *readiness
 }
@@ -614,6 +615,9 @@ func (a *App) startCleanup() {
 	if a.config.AuditConfig.IsEnabled() {
 		a.services.Activity().StartRetentionCleanup(a.config.AuditConfig.RetentionDays)
 	}
+
+	a.services.Webhook().Start()
+	a.stopWebhookCleanup = a.services.Webhook().StartCleanup()
 }
 
 // HTTPAdaptor returns a handler that serves the app with the server of the caller.
@@ -686,23 +690,31 @@ func (a *App) shutdown() (err error) {
 	if a.stopSessionCleanup != nil {
 		a.stopSessionCleanup()
 	}
+	if a.stopWebhookCleanup != nil {
+		a.stopWebhookCleanup()
+	}
+
+	ctx, cancel := context.Background(), func() {}
+	if timeout := a.config.ShutdownTimeout; timeout >= 0 {
+		if timeout == 0 {
+			timeout = defaultShutdownTimeout
+		}
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+	}
+	defer cancel()
+
+	if a.services != nil {
+		a.services.Webhook().StopClaiming()
+	}
 
 	if a.restResolver != nil {
-		ctx, cancel := context.Background(), func() {}
-		if timeout := a.config.ShutdownTimeout; timeout >= 0 {
-			if timeout == 0 {
-				timeout = defaultShutdownTimeout
-			}
-			ctx, cancel = context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
-		}
-		defer cancel()
-
 		if err = a.restResolver.ShutdownWithContext(ctx); err != nil {
 			err = fmt.Errorf("shutdown server: %w", err)
 		}
 	}
 
 	if a.services != nil {
+		a.services.Webhook().Stop(ctx)
 		a.services.Auth().StopAPIKeyUses()
 	}
 

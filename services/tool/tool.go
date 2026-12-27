@@ -8,7 +8,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
-	"github.com/fastschema/fastschema/pkg/apikey"
+	"github.com/fastschema/fastschema/pkg/hiddenschema"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 )
@@ -56,7 +56,7 @@ type StatsData struct {
 
 func (s *ToolService) Stats(c fs.Context, _ any) (_ *StatsData, err error) {
 	totalSchemas := len(utils.Filter(s.DB().SchemaBuilder().Schemas(), func(sch *schema.Schema) bool {
-		return !apikey.IsSchema(sch.Name)
+		return !hiddenschema.Is(sch.Name)
 	}))
 	totalUsers := 0
 	totalRoles := 0

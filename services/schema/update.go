@@ -10,8 +10,8 @@ import (
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
-	"github.com/fastschema/fastschema/pkg/apikey"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/hiddenschema"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 	"github.com/otiai10/copy"
@@ -56,13 +56,13 @@ func (ss *SchemaService) Update(
 		return nil, errors.NotFound(err.Error())
 	}
 
-	if apikey.IsSchema(su.currentSchema.Name) {
+	if hiddenschema.Is(su.currentSchema.Name) {
 		return nil, errors.NotFound("schema %s not found", su.currentSchema.Name)
 	}
 
 	for _, rename := range su.updateData.RenameTables {
-		if rename != nil && (apikey.IsTable(rename.From) || apikey.IsTable(rename.To)) {
-			return nil, errors.BadRequest("The table '%s' cannot be renamed", fs.APIKeyTable)
+		if rename != nil && (hiddenschema.IsTable(rename.From) || hiddenschema.IsTable(rename.To)) {
+			return nil, errors.BadRequest("The table '%s' cannot be renamed to '%s'", rename.From, rename.To)
 		}
 	}
 
@@ -155,7 +155,7 @@ func (su *SchemaUpdate) update() (err error) {
 		return err
 	}
 
-	if err := apikey.CheckSchemas(su.newSchemaBuilder); err != nil {
+	if err := hiddenschema.CheckSchemas(su.newSchemaBuilder); err != nil {
 		return err
 	}
 

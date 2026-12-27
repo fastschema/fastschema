@@ -4,6 +4,7 @@ import (
 	"sort"
 
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/hiddenschema"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 )
@@ -15,7 +16,6 @@ var ignoreContentSchemas = []string{
 	// Audit trail: hidden from the content UI and not editable there, like
 	// session/migration. Queried only via GET /api/tool/activity.
 	"_activity",
-	fs.APIKeySchema,
 }
 
 func (ss *SchemaService) List(c fs.Context, _ any) ([]*schema.Schema, error) {
@@ -35,7 +35,7 @@ func (ss *SchemaService) List(c fs.Context, _ any) ([]*schema.Schema, error) {
 	// Clone schemas to filter out auto-generated fields
 	clonedSchemas := make([]*schema.Schema, 0, len(schemas))
 	for _, s := range schemas {
-		if utils.Contains(ignoreContentSchemas, s.Name) || s.IsJunctionSchema {
+		if utils.Contains(ignoreContentSchemas, s.Name) || hiddenschema.Is(s.Name) || s.IsJunctionSchema {
 			continue
 		}
 

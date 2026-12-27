@@ -7,8 +7,8 @@ import (
 	"regexp"
 
 	"github.com/fastschema/fastschema/fs"
-	"github.com/fastschema/fastschema/pkg/apikey"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/hiddenschema"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 	"golang.org/x/text/cases"
@@ -19,8 +19,8 @@ import (
 var validSchemaName = regexp.MustCompile(`^[\p{L}\p{N}_][\p{L}\p{N}_ -]*$`)
 
 func checkSchemaName(name string) error {
-	// Every system schema has a file as soon as it is changed, but this one must not.
-	if apikey.IsSchema(name) {
+	// A system schema has a file as soon as it is changed, but these must not have one.
+	if hiddenschema.Is(name) {
 		return errors.BadRequest("schema already exists")
 	}
 
@@ -68,7 +68,7 @@ func (ss *SchemaService) change(c fs.Context, edit func(dir string) error) (err 
 	if err != nil {
 		return err
 	}
-	if err = apikey.CheckSchemas(builder); err != nil {
+	if err = hiddenschema.CheckSchemas(builder); err != nil {
 		return err
 	}
 	if err = checkJunctionTables(ss.app.SchemaBuilder(), builder); err != nil {

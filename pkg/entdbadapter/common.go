@@ -6,7 +6,6 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"reflect"
-	"strings"
 	"time"
 
 	atlasMigrate "ariga.io/atlas/sql/migrate"
@@ -22,6 +21,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/hiddenschema"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 	"github.com/google/uuid"
@@ -117,7 +117,7 @@ func createEntColumn(f *schema.Field) *entSchema.Column {
 
 func CreateDebugFN(config *db.Config) func(ctx context.Context, args ...any) {
 	return func(ctx context.Context, args ...any) {
-		msg := withoutAPIKeyHash(fmt.Sprintf("%v", args))
+		msg := hiddenschema.WithoutArgs(fmt.Sprintf("%v", args))
 		args = []any{msg}
 		traceable, ok := ctx.(fs.Traceable)
 		if ok {
@@ -141,17 +141,6 @@ func CreateDebugFN(config *db.Config) func(ctx context.Context, args ...any) {
 			fmt.Println(args...)
 		}
 	}
-}
-
-// withoutAPIKeyHash removes the arguments of a statement that uses the API keys. They
-// contain the hash of a new key.
-func withoutAPIKeyHash(msg string) string {
-	if !strings.Contains(msg, fs.APIKeyTable) {
-		return msg
-	}
-
-	statement, _, _ := strings.Cut(msg, " args=")
-	return statement + " args=[REDACTED]"
 }
 
 func GetEntDialect(config *db.Config) (string, error) {

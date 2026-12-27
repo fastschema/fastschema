@@ -5,13 +5,15 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"slices"
 
+	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
+	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/expr"
 	"github.com/fastschema/fastschema/pkg/utils"
-	"github.com/fastschema/fastschema/schema"
 )
 
 // Update updates the entity and returns the updated entity
@@ -35,10 +37,13 @@ func (m *Mutation) Update(ctx context.Context, e *entity.Entity) (affected int, 
 	}
 	values.settersApplied(e)
 
+	action := utils.If(m.softDelete, db.MutationDelete, db.MutationUpdate)
+	recorders := m.recorders(action)
+
 	var originalEntities []*entity.Entity
 	if m.client != nil {
 		hooks := m.client.Hooks()
-		if len(hooks.PostDBUpdate) > 0 {
+		if len(hooks.PostDBUpdate) > 0 || len(recorders) > 0 {
 			originalEntities, err = m.model.Query(*m.predicates...).Get(ctx)
 			if err != nil {
 				return 0, err
@@ -46,17 +51,18 @@ func (m *Mutation) Update(ctx context.Context, e *entity.Entity) (affected int, 
 		}
 	}
 
+	before := slices.Clone(*m.predicates)
 	if err := runPreDBUpdateHooks(ctx, m.client, m.model.schema, m.predicates, e); err != nil {
 		return 0, err
 	}
-
-	invalid := values.check(e)
-	added, err := values.addedFields(e)
+	recordedOriginals, err := m.recordedOriginals(ctx, recorders, before, originalEntities)
 	if err != nil {
 		return 0, err
 	}
-	if len(invalid) > 0 && len(added) == 0 {
-		return 0, schema.NewValidationError(invalid)
+
+	invalid, added, err := values.checkUpdate(e)
+	if err != nil {
+		return 0, err
 	}
 
 	m.updateSpec = &sqlgraph.UpdateSpec{
@@ -133,11 +139,16 @@ func (m *Mutation) Update(ctx context.Context, e *entity.Entity) (affected int, 
 		})
 	}
 
-	if len(added) > 0 {
-		affected, err = m.updateChecked(ctx, entAdapter.Driver(), e, added, invalid)
-	} else {
-		affected, err = sqlgraph.UpdateNodes(ctx, entAdapter.Driver(), m.updateSpec)
-	}
+	affected, err = m.record(ctx, recorders, &db.RecordedMutation{
+		Action:    action,
+		Data:      e,
+		Originals: recordedOriginals,
+	}, func(driver dialect.Driver) (int, error) {
+		if len(added) > 0 {
+			return m.updateChecked(ctx, driver, e, added, invalid)
+		}
+		return sqlgraph.UpdateNodes(ctx, driver, m.updateSpec)
+	})
 	if err != nil {
 		return 0, err
 	}

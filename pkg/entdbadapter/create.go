@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 
+	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/sql/sqlgraph"
+	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/expr"
 	"github.com/fastschema/fastschema/schema"
@@ -110,29 +112,20 @@ func (m *Mutation) Create(ctx context.Context, e *entity.Entity) (_ any, err err
 		}
 	}
 
-	if err = sqlgraph.CreateNode(ctx, entAdapter.Driver(), createSpec); err != nil {
+	mutation := &db.RecordedMutation{Action: db.MutationCreate, Data: e}
+	_, err = m.record(ctx, m.recorders(db.MutationCreate), mutation, func(driver dialect.Driver) (int, error) {
+		if err := sqlgraph.CreateNode(ctx, driver, createSpec); err != nil {
+			return 0, err
+		}
+
+		var err error
+		mutation.ID, err = m.insertedID(createSpec, e)
+		return 1, err
+	})
+	if err != nil {
 		return nil, err
 	}
-
-	insertedID := createSpec.ID.Value
-	if insertedID == nil && pkField != nil {
-		insertedID = e.Get(pkField.Name)
-	}
-	if insertedID == nil {
-		insertedID = e.Get(entity.FieldID)
-	}
-
-	if insertedID == nil {
-		return nil, fmt.Errorf("create mutation for %s returned no ID", m.model.name)
-	}
-
-	if pkField != nil {
-		normalizedID, err := normalizeIDValue(pkField, insertedID)
-		if err != nil {
-			return nil, err
-		}
-		insertedID = normalizedID
-	}
+	insertedID := mutation.ID
 
 	primaryFieldName := entity.FieldID
 	if pkField != nil && pkField.Name != "" {
@@ -155,6 +148,28 @@ func (m *Mutation) Create(ctx context.Context, e *entity.Entity) (_ any, err err
 	}
 
 	return insertedID, nil
+}
+
+// insertedID returns the primary key of a record that was created with the spec.
+func (m *Mutation) insertedID(createSpec *sqlgraph.CreateSpec, e *entity.Entity) (any, error) {
+	pkField := m.model.schema.PrimaryField()
+	insertedID := createSpec.ID.Value
+	if insertedID == nil && pkField != nil {
+		insertedID = e.Get(pkField.Name)
+	}
+	if insertedID == nil {
+		insertedID = e.Get(entity.FieldID)
+	}
+
+	if insertedID == nil {
+		return nil, fmt.Errorf("create mutation for %s returned no ID", m.model.name)
+	}
+
+	if pkField == nil {
+		return insertedID, nil
+	}
+
+	return normalizeIDValue(pkField, insertedID)
 }
 
 // autoGenerateUUID generates a UUID v7 for the primary key field if:

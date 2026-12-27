@@ -4,8 +4,8 @@ import (
 	"net/http"
 
 	"github.com/fastschema/fastschema/fs"
-	"github.com/fastschema/fastschema/pkg/apikey"
 	"github.com/fastschema/fastschema/pkg/auth"
+	"github.com/fastschema/fastschema/pkg/hiddenschema"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 	"github.com/fastschema/fastschema/services"
@@ -15,6 +15,8 @@ type AppConfig struct {
 	Version   string           `json:"version"`
 	Schemas   []*schema.Schema `json:"schemas"`
 	Resources []*fs.Resource   `json:"resources"`
+	// Webhooks tells a root user that webhooks are on.
+	Webhooks bool `json:"webhooks,omitempty"`
 }
 
 // Brand is the public white-label payload served to guests so the login and
@@ -85,6 +87,12 @@ func (a *App) createServices() {
 			activityService.CaptureDeleteHook,
 		)
 	}
+
+	if a.config.WebhookConfig.IsEnabled() {
+		a.services.Webhook().Configure(a.config.WebhookConfig, a.outboundClient)
+		a.config.Hooks.DBHooks.Recorders = append(a.config.Hooks.DBHooks.Recorders, a.services.Webhook())
+	}
+
 	a.config.Hooks.PreResolve = append(
 		a.config.Hooks.PreResolve,
 		a.services.Auth().Authorize,
@@ -119,6 +127,7 @@ func (a *App) createResources() {
 	a.services.Role().CreateResource(a.api)
 	a.services.File().CreateResource(a.api)
 	a.services.Tool().CreateResource(a.api)
+	a.services.Webhook().CreateResource(a.api)
 
 	a.api.Add(fs.Get("config", func(c fs.Context, _ any) (*AppConfig, error) {
 		schemas, err := a.services.Schema().List(c, nil)
@@ -129,6 +138,7 @@ func (a *App) createResources() {
 			Version:   Version,
 			Schemas:   schemas,
 			Resources: a.ResourcesList(),
+			Webhooks:  a.config.WebhookConfig.IsEnabled() && c.User() != nil && c.User().IsRoot(),
 		}, nil
 	}))
 
@@ -173,13 +183,14 @@ func (a *App) ResourcesList() []*fs.Resource {
 	contentResource := apiGroup.Find("api.content")
 	apiGroup.Remove("content")
 	apiGroup.Remove("realtime")
-	// This list is for the permissions of roles, and only root users can manage keys.
+	// This list is for the permissions of roles, and only root users can manage these.
 	apiGroup.Remove("api-key")
+	apiGroup.Remove("webhook")
 
 	contentGroup := apiGroup.Group("content")
 	realtimeContentGroup := apiGroup.Group("realtime").Group("content")
 	for _, schema := range schemas {
-		if apikey.IsSchema(schema.Name) {
+		if hiddenschema.Is(schema.Name) {
 			continue
 		}
 

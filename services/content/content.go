@@ -5,8 +5,8 @@ import (
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
-	"github.com/fastschema/fastschema/pkg/apikey"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/hiddenschema"
 	"github.com/fastschema/fastschema/schema"
 )
 
@@ -63,7 +63,7 @@ func (cs *ContentService) CreateResource(api *fs.Resource) {
 
 // model returns the model of a schema in the URL.
 func (cs *ContentService) model(name string) (db.Model, error) {
-	if apikey.IsSchema(name) {
+	if hiddenschema.Is(name) {
 		return nil, fmt.Errorf("model %s not found", name)
 	}
 

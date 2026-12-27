@@ -106,6 +106,20 @@ func (c *ruleChecker) addedFields(e *entity.Entity) (fields []*schema.Field, err
 	return fields, nil
 }
 
+// checkUpdate returns the fields with rules that $add changes, and the rules that other
+// values break. Without such fields, broken rules are an error.
+func (c *ruleChecker) checkUpdate(e *entity.Entity) (invalid []*schema.InvalidField, added []*schema.Field, err error) {
+	invalid = c.check(e)
+	if added, err = c.addedFields(e); err != nil {
+		return nil, nil, err
+	}
+	if len(invalid) > 0 && len(added) == 0 {
+		return nil, nil, schema.NewValidationError(invalid)
+	}
+
+	return invalid, added, nil
+}
+
 func blockHas(e *entity.Entity, block, field string) bool {
 	fields := updateBlock(e, block)
 	return fields != nil && getValue(fields, field).exists
