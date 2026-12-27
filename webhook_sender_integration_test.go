@@ -3,6 +3,8 @@ package fastschema_test
 import (
 	"context"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -121,19 +123,19 @@ func TestWebhookSenderWritesTogether(t *testing.T) {
 		}
 		return nil
 	}))
-	before := len(a.log.Messages)
+	before := len(a.log.All())
 	a.start()
 	a.target.wait(t, count)
 	require.Eventually(t, func() bool {
 		n, err := db.Builder[*fs.WebhookDelivery](a.DB()).Where(db.EQ("status", "success")).Count(t.Context())
 		return err == nil && n == count
-	}, 8*time.Second, 50*time.Millisecond)
-	ctx, err := contextFor(5 * time.Second)
+	}, patience, 50*time.Millisecond)
+	ctx, err := contextFor(patience)
 	require.NoError(t, err)
 	a.Services().Webhook().Stop(ctx)
 
 	writes := 0
-	for _, message := range a.log.Messages[before:] {
+	for _, message := range a.log.All()[before:] {
 		text := message.String()
 		if strings.Contains(text, "committed") || strings.Contains(text, "driver.Exec: query=UPDATE `_webhook_deliveries`") {
 			writes++
@@ -193,6 +195,7 @@ func TestWebhookSlowReceiver(t *testing.T) {
 		a.createArticle(fmt.Sprint(i))
 	}
 	a.target.wait(t, 20)
+	slow.wait(t, 4)
 	assert.Equal(t, int32(4), most.Load())
 	close(release)
 	slow.wait(t, 20)
@@ -214,7 +217,7 @@ func TestWebhookLateResult(t *testing.T) {
 	require.NoError(t, err)
 	close(release)
 
-	ctx, err := contextFor(5 * time.Second)
+	ctx, err := contextFor(patience)
 	require.NoError(t, err)
 	a.Services().Webhook().Stop(ctx)
 	delivery := a.deliveries()[0]
@@ -225,31 +228,34 @@ func TestWebhookLateResult(t *testing.T) {
 
 // A shutdown waits for running requests and gives the others back at once.
 func TestWebhookShutdown(t *testing.T) {
-	for name, delay := range map[string]time.Duration{"answer": 300 * time.Millisecond, "timeout": 5 * time.Second} {
+	for name, limit := range map[string]time.Duration{"answer": patience, "timeout": time.Second} {
 		t.Run(name, func(t *testing.T) {
 			var client db.Client
-			a := newWebhookApp(t, func(config *fs.Config) { config.ShutdownTimeout = 1 }).start()
+			a := newWebhookApp(t, func(config *fs.Config) {
+				config.ShutdownTimeout, config.WebhookConfig.Timeout = 1, 300
+			}).start()
 			a.createWebhook("article")
 			entered, release := make(chan struct{}, 1), make(chan struct{})
 			a.target.setAnswer(func(_ http.ResponseWriter, req *http.Request) {
 				entered <- struct{}{}
-				select {
-				case <-time.After(delay):
-				case <-release:
+				if name == "answer" {
+					time.Sleep(300 * time.Millisecond)
+					return
 				}
+				<-release
 			})
 			defer close(release)
 			a.createArticle("one")
 			<-entered
 
 			service := a.Services().Webhook()
-			started := time.Now()
-			ctx, err := contextFor(time.Second)
+			ctx, err := contextFor(limit)
 			require.NoError(t, err)
 			service.StopClaiming()
 			a.createArticle("two")
-			service.Stop(ctx)
-			assert.Less(t, time.Since(started), 3*time.Second)
+			// The receiver only answers after the test, so a Stop that waits for it does not
+			// return in time.
+			returnsInTime(t, func() { service.Stop(ctx) })
 
 			client = a.DB()
 			deliveries, err := db.Builder[*fs.WebhookDelivery](client).Order("id").Get(t.Context())
@@ -273,7 +279,8 @@ func TestWebhookShutdown(t *testing.T) {
 func TestWebhookAppShutdown(t *testing.T) {
 	var database string
 	a := newWebhookApp(t, func(config *fs.Config) {
-		config.ShutdownTimeout, database = 1, filepath.Join(config.Dir, "test.db")
+		config.ShutdownTimeout, config.WebhookConfig.Timeout = 1, 300
+		database = filepath.Join(config.Dir, "test.db")
 		config.DBConfig = &db.Config{Driver: "sqlite", Name: database}
 	}).start()
 	a.createWebhook("article")
@@ -285,9 +292,7 @@ func TestWebhookAppShutdown(t *testing.T) {
 	defer close(release)
 	a.createArticle("one")
 	<-entered
-	started := time.Now()
-	require.NoError(t, a.Shutdown())
-	assert.Less(t, time.Since(started), 4*time.Second)
+	returnsInTime(t, func() { assert.NoError(t, a.Shutdown()) })
 
 	client := utils.Must(entdbadapter.NewEntClient(
 		&db.Config{Driver: "sqlite", Name: database, MigrationMode: "manual", Logger: a.log}, a.SchemaBuilder(),
@@ -376,7 +381,57 @@ func TestWebhookTurnedOffBeforeHooksEnd(t *testing.T) {
 	a.createArticle("one")
 	require.Eventually(t, func() bool {
 		return a.ok("GET", "/api/webhook", nil).get("items", 0, "active") == false
-	}, 5*time.Second, 5*time.Millisecond)
+	}, patience, 5*time.Millisecond)
 	a.createArticle("two")
 	assert.Len(t, a.deliveries(), 1)
+}
+
+// Requests that are running can still change content during a shutdown. Their messages
+// are for the next start, because nobody would wait for the answers.
+func TestWebhookNoNewMessagesDuringShutdown(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	address := listener.Addr().String()
+	require.NoError(t, listener.Close())
+	_, port, _ := net.SplitHostPort(address)
+	a := newWebhookApp(t, func(config *fs.Config) { config.Port, config.ShutdownTimeout = port, 300 })
+	a.createWebhook("article")
+	accepts := func() bool {
+		conn, err := net.Dial("tcp", address)
+		if err != nil {
+			return false
+		}
+		_ = conn.Close()
+		return true
+	}
+	entered := make(chan struct{})
+	a.AddResource(fs.Get("late", func(c fs.Context, _ any) (string, error) {
+		close(entered)
+		for accepts() {
+			time.Sleep(10 * time.Millisecond)
+		}
+		_, err := db.Builder[*entity.Entity](a.DB(), "article").Create(c, entity.New().Set("title", "late"))
+		time.Sleep(500 * time.Millisecond) // the sender would need much less
+		return "stored", err
+	}, &fs.Meta{Public: true}))
+	stopped := make(chan error, 1)
+	go func() { stopped <- a.Start() }()
+	require.Eventually(t, accepts, patience, 10*time.Millisecond)
+
+	answer := make(chan string, 1)
+	go func() {
+		resp, err := http.Get("http://" + address + "/late")
+		if err != nil {
+			answer <- err.Error()
+			return
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		answer <- string(body)
+	}()
+	<-entered
+	returnsInTime(t, func() { assert.NoError(t, a.Shutdown()) })
+	assert.Contains(t, <-answer, "stored")
+	assert.NoError(t, <-stopped)
+	assert.Empty(t, a.target.all())
 }

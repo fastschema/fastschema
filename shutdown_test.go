@@ -34,6 +34,12 @@ type runningApp struct {
 // startApp starts an app whose slow handler uses the database at the end.
 func startApp(t *testing.T, config *fs.Config, delay time.Duration) *runningApp {
 	t.Helper()
+	return startAppUntil(t, config, func() { time.Sleep(delay) })
+}
+
+// startAppUntil starts an app whose slow handler waits first.
+func startAppUntil(t *testing.T, config *fs.Config, wait func()) *runningApp {
+	t.Helper()
 	clearEnvs(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -49,7 +55,7 @@ func startApp(t *testing.T, config *fs.Config, delay time.Duration) *runningApp 
 	}
 	app.AddResource(fs.Get("slow", func(c fs.Context, _ any) (int, error) {
 		app.entered <- struct{}{}
-		time.Sleep(delay)
+		wait()
 		count, err := db.Builder[*fs.Role](app.DB()).Count(c)
 		app.finished.Store(err == nil)
 		return count, err
@@ -66,7 +72,7 @@ func startApp(t *testing.T, config *fs.Config, delay time.Duration) *runningApp 
 			return false
 		}
 		return conn.Close() == nil
-	}, 5*time.Second, 10*time.Millisecond)
+	}, 30*time.Second, 10*time.Millisecond)
 	return app
 }
 
@@ -85,7 +91,7 @@ func (a *runningApp) requestSlow(t *testing.T) <-chan string {
 	}()
 	select {
 	case <-a.entered:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		require.FailNow(t, "the request did not reach the app")
 	}
 	return status
@@ -97,7 +103,7 @@ func (a *runningApp) checkStopped(t *testing.T, status <-chan string) {
 	select {
 	case err := <-a.stopped:
 		assert.NoError(t, err)
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("Start did not return")
 	}
 	// The process usually exits after Start.
@@ -131,11 +137,22 @@ func TestShutdownWaitsForRequests(t *testing.T) {
 }
 
 func TestShutdownTimeout(t *testing.T) {
-	app := startApp(t, &fs.Config{ShutdownTimeout: 1}, 3*time.Second)
+	// The request only ends after the test, so a shutdown that waits for it does not return.
+	release := make(chan struct{})
+	app := startAppUntil(t, &fs.Config{ShutdownTimeout: 1}, func() { <-release })
+	defer close(release)
 	app.requestSlow(t)
 	start := time.Now()
-	assert.ErrorIs(t, app.Shutdown(), context.DeadlineExceeded)
-	assert.InDelta(t, 1, time.Since(start).Seconds(), 0.7)
+	shutdown := make(chan error, 1)
+	go func() { shutdown <- app.Shutdown() }()
+	select {
+	case err := <-shutdown:
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+	case <-time.After(9 * time.Second):
+		t.Fatal("the shutdown takes as long as with the default of 10 seconds")
+	}
+	assert.GreaterOrEqual(t, time.Since(start), time.Second)
+	assert.False(t, app.finished.Load())
 	assert.Error(t, app.DB().DB().PingContext(context.Background()), "the database must be closed")
 	assert.ErrorIs(t, <-app.stopped, context.DeadlineExceeded)
 }

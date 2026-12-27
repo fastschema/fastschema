@@ -40,7 +40,7 @@ func (ws *WebhookService) deliver(
 
 	// The process has ended during the last attempt.
 	if delivery.Attempts > maxAttempts {
-		store(result{delivery, func(update *sql.UpdateBuilder) {
+		store(result{delivery: delivery, set: func(update *sql.UpdateBuilder) {
 			update.Set("status", statusFailed).Set("finished_at", time.Now().UnixMilli()).
 				Set("attempts", maxAttempts).Set("error", "the result of the last attempt is not known")
 		}})
@@ -50,22 +50,23 @@ func (ws *WebhookService) deliver(
 	a := ws.request(ctx, webhook, delivery)
 	if a.err != "" && ctx.Err() != nil {
 		// The app is shutting down, that is not the fault of the receiver.
-		store(result{delivery, giveBack})
+		store(result{delivery: delivery, set: giveBack})
 		return false
 	}
 
 	now := time.Now()
-	gone := a.status == http.StatusGone
-	store(result{delivery, func(update *sql.UpdateBuilder) {
+	failed := a.status == http.StatusGone || delivery.Attempts >= maxAttempts
+	next := now.Add(retryDelay(delivery.Attempts, a.retryAfter)).UnixMilli()
+	store(result{delivery: delivery, set: func(update *sql.UpdateBuilder) {
 		update.Set("response_status", a.status).Set("duration_ms", a.duration.Milliseconds()).
 			Set("error", a.err).Set("response_body", a.body)
 		switch {
 		case a.err == "":
 			update.Set("status", statusSuccess).Set("finished_at", now.UnixMilli())
-		case gone || delivery.Attempts >= maxAttempts:
+		case failed:
 			update.Set("status", statusFailed).Set("finished_at", now.UnixMilli())
 		default:
-			update.Set("next_attempt_at", now.Add(retryDelay(delivery.Attempts, a.retryAfter)).UnixMilli())
+			update.Set("next_attempt_at", next)
 		}
 	}})
 

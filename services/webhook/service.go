@@ -41,7 +41,7 @@ type WebhookService struct {
 	changes      atomic.Int64 // counts the changes of webhooks by this instance
 
 	maxPending int
-	pace       pacer // of the sender
+	pace       *pacer // of the sender
 
 	senderMu sync.Mutex // protects sender
 	sender   *sender
@@ -61,7 +61,9 @@ func (s *subscription) wants(schemaName, event string) bool {
 }
 
 func New(app AppLike) *WebhookService {
-	return &WebhookService{app: app, tests: make(chan struct{}, maxTests), maxPending: defaultMaxPending}
+	return &WebhookService{
+		app: app, tests: make(chan struct{}, maxTests), maxPending: defaultMaxPending, pace: newPacer(),
+	}
 }
 
 // Configure turns the webhooks on, if the config says so.

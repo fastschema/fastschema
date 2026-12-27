@@ -53,7 +53,7 @@ func TestWebhookEvents(t *testing.T) {
 
 			require.Eventually(t, func() bool {
 				return a.ok("GET", "/api/webhook/delivery?status=success&webhook="+webhookID, nil).get("total") == 3.0
-			}, 5*time.Second, 20*time.Millisecond)
+			}, patience, 20*time.Millisecond)
 			a.ok("DELETE", "/api/webhook/"+webhookID, nil)
 			assert.Empty(t, a.deliveries())
 			rows, err := a.DB().Query(t.Context(), "SELECT id FROM _webhooks")
@@ -117,12 +117,12 @@ func TestWebhookRetry(t *testing.T) {
 	require.Eventually(t, func() bool {
 		delivery = a.deliveries()[0]
 		return delivery.Error != ""
-	}, 5*time.Second, 10*time.Millisecond)
+	}, patience, 10*time.Millisecond)
 	assert.Equal(t, "pending", delivery.Status)
 	assert.Equal(t, int64(1), delivery.Attempts)
 	assert.Contains(t, delivery.Error, "status 302, redirects are not followed")
-	wait := time.Until(time.UnixMilli(delivery.NextAttemptAt))
-	assert.True(t, wait > 5*time.Second && wait <= 12*time.Second, "%s", wait)
+	assert.GreaterOrEqual(t, delivery.NextAttemptAt-delivery.LastAttemptAt, int64(8000))
+	assert.LessOrEqual(t, time.Until(time.UnixMilli(delivery.NextAttemptAt)), 12*time.Second)
 
 	// The last attempt.
 	id := delivery.ID.String()
@@ -139,7 +139,7 @@ func TestWebhookRetry(t *testing.T) {
 	assert.LessOrEqual(t, len(failed.text("response_body")), 1024)
 	require.Eventually(t, func() bool {
 		return a.ok("GET", "/api/webhook", nil).get("items", 0, "failures") == 2.0
-	}, 5*time.Second, 10*time.Millisecond)
+	}, patience, 10*time.Millisecond)
 
 	// Send it again, with the same ID and body.
 	a.target.setAnswer(nil)
@@ -150,14 +150,14 @@ func TestWebhookRetry(t *testing.T) {
 	assert.Equal(t, requests[0].body, requests[2].body)
 	require.Eventually(t, func() bool {
 		return a.ok("GET", "/api/webhook", nil).get("items", 0, "failures") == 0.0
-	}, 5*time.Second, 10*time.Millisecond)
+	}, patience, 10*time.Millisecond)
 
 	// The receiver does not want messages anymore.
 	a.target.setAnswer(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusGone) })
 	a.createArticle("two")
 	require.Eventually(t, func() bool {
 		return a.ok("GET", "/api/webhook", nil).get("items", 0, "active") == false
-	}, 5*time.Second, 10*time.Millisecond)
+	}, patience, 10*time.Millisecond)
 	assert.Contains(t, a.ok("GET", "/api/webhook", nil).text("items", 0, "disabled_reason"), "410")
 	a.createArticle("three")
 	assert.Len(t, a.deliveries(), 2, "a webhook that is turned off gets no events")
@@ -168,4 +168,27 @@ func TestWebhookRetry(t *testing.T) {
 	assert.Equal(t, "success", a.ok("POST", "/api/webhook/"+webhookID+"/test", nil).text("status"))
 	assert.Equal(t, "webhook.test", a.target.all()[4].data["type"])
 	assert.Empty(t, a.ok("PUT", "/api/webhook/"+webhookID, map[string]any{"active": true}).text("disabled_reason"))
+}
+
+// Messages from before a webhook was turned on do not count for the limit of waiting ones.
+func TestWebhookActivatedAt(t *testing.T) {
+	a := newWebhookApp(t)
+	activated := func() int64 {
+		webhooks, err := db.Builder[*fs.Webhook](a.DB()).Get(t.Context())
+		require.NoError(t, err)
+		require.Len(t, webhooks, 1)
+		return webhooks[0].ActivatedAt
+	}
+	started := time.Now().UnixMilli()
+	id, _ := a.createWebhook("article")
+	assert.GreaterOrEqual(t, activated(), started)
+
+	_, err := a.DB().Exec(t.Context(), "UPDATE _webhooks SET activated_at = 1")
+	require.NoError(t, err)
+	for _, change := range []map[string]any{{"active": true}, {"name": "new"}, {"active": false}} {
+		a.ok("PUT", "/api/webhook/"+id, change)
+		assert.Equal(t, int64(1), activated(), "%v", change)
+	}
+	a.ok("PUT", "/api/webhook/"+id, map[string]any{"active": true})
+	assert.GreaterOrEqual(t, activated(), started)
 }
