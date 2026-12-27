@@ -1,7 +1,10 @@
 package plugins_test
 
 import (
+	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -107,6 +110,46 @@ func TestMailerIsOffOrMissing(t *testing.T) {
 	_, err = plugin.InvokeJsFunc("send", mail)
 	require.ErrorContains(t, err, "the mail could not be sent")
 	assert.NotContains(t, err.Error(), "127.0.0.1")
+}
+
+// A plugin can keep everything that it got in an earlier call.
+func TestValuesAreKeptBetweenCalls(t *testing.T) {
+	server, err := mailer.CreateMockSMTPServer()
+	require.NoError(t, err)
+	api := httptest.NewServer(http.HandlerFunc(echoHandler))
+	defer api.Close()
+	t.Setenv("PLUGIN_TEST_KEY", "value")
+	config := mailConfig(server.Host, server.Port)
+	config.PluginConfig.FetchHosts, config.PluginConfig.Secrets = []string{"*"}, []string{"PLUGIN_TEST_KEY"}
+	_, plugin := newAccessPlugin(t, config, `
+		let kept;
+		const run = async base => {
+			const mail = { to: 'a@site.local', subject: 's', body: 'b' };
+			if (!kept) {
+				const controller = new AbortController(), mailer = $mailer();
+				kept = {
+					calls: 0, controller, mailer, send: mailer.Send, fetch, secret: $secret, signal: AbortSignal.timeout(60000),
+					response: await fetch(base + '/first', { signal: controller.signal }), promise: fetch(base + '/promise'),
+				};
+				await kept.promise;
+			}
+			kept.calls++;
+			kept.mailer.Send(mail);
+			kept.send(mail);
+			const { path } = await (await kept.fetch(base + '/next', { signal: kept.signal })).json();
+			const first = (await kept.response.json()).path + kept.response.headers.get('x-list') + (await kept.promise).status;
+			if (kept.calls === 3) kept.controller.abort();
+			const aborted = await kept.fetch(base, { signal: kept.controller.signal }).then(() => 'response', e => e.name);
+			return [kept.calls, path, first, kept.secret('PLUGIN_TEST_KEY'), aborted].join(' ');
+		};
+		export default { run };
+	`)
+	for i, expected := range []string{"response", "response", "AbortError"} {
+		result, err := plugin.InvokeJsFunc("run", api.URL)
+		require.NoError(t, err, "call %d", i+1)
+		assert.Equal(t, fmt.Sprintf("%d /next /firsta, b201 value %s", i+1, expected), result)
+	}
+	assert.Len(t, server.Backend.Messages, 6)
 }
 
 // The mail client has a longer time limit than the function.

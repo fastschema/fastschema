@@ -18,8 +18,8 @@ const maxMailRecipients = 50
 // Mailer sends mails for a plugin. It hides the mail client, whose Send can also
 // change the sender.
 type Mailer struct {
-	plugin *Plugin
-	call   *call
+	// The call is read in Send, because a plugin can keep the mailer for the next calls.
+	runtime *pluginRuntime
 }
 
 // Send sends a mail with the default client. The fields are to, cc, bcc, subject and
@@ -30,7 +30,8 @@ func (m *Mailer) Send(fields map[string]any) error {
 		return fmt.Errorf("$mailer: %w", err)
 	}
 
-	app, ok := m.plugin.app.(interface {
+	plugin, call := m.runtime.plugin, m.runtime.call.Load()
+	app, ok := plugin.app.(interface {
 		Mailer(names ...string) fs.Mailer
 	})
 	if !ok || app.Mailer() == nil {
@@ -38,10 +39,10 @@ func (m *Mailer) Send(fields map[string]any) error {
 	}
 
 	send := func() error { return app.Mailer().Send(content) }
-	if m.call == nil {
+	if call == nil {
 		err = send()
 	} else {
-		err = m.call.wait(send)
+		err = call.wait(send)
 	}
 
 	switch {
@@ -52,8 +53,8 @@ func (m *Mailer) Send(fields map[string]any) error {
 	}
 
 	// The error can have the address of the mail server, and this one may reach a user.
-	if logger := m.plugin.app.Logger(); logger != nil {
-		logger.Errorf("plugin %s: send mail: %v", m.plugin.name, err)
+	if logger := plugin.app.Logger(); logger != nil {
+		logger.Errorf("plugin %s: send mail: %v", plugin.name, err)
 	}
 
 	return errors.New("$mailer: the mail could not be sent, see the log")

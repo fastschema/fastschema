@@ -37,7 +37,7 @@ func (r *pluginRuntime) setGlobals() error {
 		if !r.plugin.access.mail {
 			return nil, errMailOff
 		}
-		return qjs.ToJsValue(ctx, &Mailer{plugin: r.plugin, call: r.call.Load()})
+		return qjs.ToJsValue(ctx, &Mailer{runtime: r})
 	})
 
 	ctx.SetFunc("$secret", func(this *qjs.This) (*qjs.Value, error) {
