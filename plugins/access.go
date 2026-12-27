@@ -44,7 +44,7 @@ var (
 	reservedVariables = []string{
 		"AUDIT", "AUTH", "MAIL", "MAX_REQUEST_BODY_SIZE", "ROLE_PERMISSION_SETTINGS", "STORAGE",
 	}
-	reservedPrefixes = []string{"APP_", "AUDIT_", "AUTH_", "CORS_", "DB_", "FASTSCHEMA_", "LOG_", "MAIL_", "OUTBOUND_", "PG"}
+	reservedPrefixes = []string{"APP_", "AUDIT_", "AUTH_", "CORS_", "DB_", "FASTSCHEMA_", "LOG_", "MAIL_", "OUTBOUND_", "PG", "STORAGE_"}
 )
 
 // ValidateConfig returns an error if the config has a host or a secret that is not

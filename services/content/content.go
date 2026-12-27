@@ -4,10 +4,12 @@ import (
 	"fmt"
 
 	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/apikey"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/schema"
+	fileservice "github.com/fastschema/fastschema/services/file"
 )
 
 type AppLike interface {
@@ -18,13 +20,30 @@ type AppLike interface {
 type ContentService struct {
 	DB   func() db.Client
 	Disk func(names ...string) fs.Disk
+
+	files *fileservice.FileService
 }
 
 func New(app AppLike) *ContentService {
 	return &ContentService{
 		DB:   app.DB,
 		Disk: app.Disk,
+
+		files: fileservice.New(app),
 	}
+}
+
+// addFileLinks completes the private files of an answer. The access to the records and
+// to their relations must be checked.
+func (cs *ContentService) addFileLinks(s *schema.Schema, records ...*entity.Entity) error {
+	if cs.files == nil {
+		return nil
+	}
+	if err := cs.files.AddLinks(cs.DB().SchemaBuilder(), s, records...); err != nil {
+		return errors.InternalServerError().Wrap(err)
+	}
+
+	return nil
 }
 
 var schemaArgs = fs.Args{

@@ -321,8 +321,17 @@ func (oas *OpenAPISpec) CreatePathItem(r *ResourceInfo) (map[string]*ogen.PathIt
 			responseTypeName = signature.Name
 		}
 
-		responseSchema := oas.TypeToOgenSchema(responseType, &TypeToOgenConfig{structName: responseTypeName})
-		if responseSchema != nil {
+		if _, ok := responseType.(*fs.HTTPResponse); ok {
+			// The resource writes the response itself, so its content can be anything.
+			operation.Responses["200"] = &ogen.Response{
+				Description: "Successful response",
+				Content: map[string]ogen.Media{
+					mimeBinary: {Schema: ogen.NewSchema().SetType("string").SetFormat("binary")},
+				},
+			}
+		} else if responseSchema := oas.TypeToOgenSchema(
+			responseType, &TypeToOgenConfig{structName: responseTypeName},
+		); responseSchema != nil {
 			dataSchema := ogen.NewSchema()
 			dataSchema.AddRequiredProperties(responseSchema.ToProperty("data"))
 			operation.Responses["200"] = &ogen.Response{

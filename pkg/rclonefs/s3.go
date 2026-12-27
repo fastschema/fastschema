@@ -30,6 +30,8 @@ type RcloneS3Config struct {
 	BaseURL         string              `json:"base_url"`
 	ACL             string              `json:"acl"`
 	BucketACL       string              `json:"bucket_acl"`
+	Private         bool                `json:"private"`
+	Proxy           bool                `json:"proxy"`
 }
 
 type RcloneS3 struct {
@@ -124,7 +126,12 @@ func (r *RcloneS3) LocalPublicPath() string {
 	return ""
 }
 
+// URL returns the URL of a file. Private files have none.
 func (r *RcloneS3) URL(filepath string) string {
+	if r.config.Private {
+		return ""
+	}
+
 	endpointURL, err := url.Parse(r.config.BaseURL)
 	if err != nil {
 		return ""

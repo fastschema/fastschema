@@ -373,6 +373,10 @@ func httpResourceHandler(r *fs.Resource, hooks *fs.Hooks, methodHandler MethodDa
 				return sendFile(c.ctx, httpResponse.File)
 			}
 
+			if httpResponse.Content != nil {
+				return sendContent(c, httpResponse.Content)
+			}
+
 			if httpResponse.Stream != nil {
 				return c.ctx.SendStream(httpResponse.Stream)
 			}

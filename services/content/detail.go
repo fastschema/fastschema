@@ -55,6 +55,10 @@ func (cs *ContentService) Detail(c fs.Context, _ any) (*entity.Entity, error) {
 		return nil, queryError(err)
 	}
 
+	if err := cs.addFileLinks(model.Schema(), entity); err != nil {
+		return nil, err
+	}
+
 	if schemaName == "user" {
 		entity.Delete("password")
 	}

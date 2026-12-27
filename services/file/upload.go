@@ -34,6 +34,11 @@ func (m *FileService) Upload(c fs.Context, _ any) (_ fs.Map, err error) {
 		return nil, err
 	}
 
+	disk, err := m.uploadDisk(c)
+	if err != nil {
+		return nil, err
+	}
+
 	files, err := c.Files()
 	if err != nil {
 		return nil, err
@@ -58,7 +63,7 @@ func (m *FileService) Upload(c fs.Context, _ any) (_ fs.Map, err error) {
 			continue
 		}
 
-		if _, err := m.Disk().Put(c, file); err != nil {
+		if _, err := disk.Put(c, file); err != nil {
 			c.Logger().Errorf("Error uploading file: %s", err)
 			fail(file, "The file could not be stored")
 			continue
@@ -70,12 +75,19 @@ func (m *FileService) Upload(c fs.Context, _ any) (_ fs.Map, err error) {
 			fail(file, "The file could not be saved")
 
 			// Nothing refers to the stored file.
-			if err := m.Disk().Delete(c, file.Path); err != nil {
+			if err := disk.Delete(c, file.Path); err != nil {
 				c.Logger().Errorf("Error deleting file that is not saved: %s", err)
 			}
-		} else {
-			uploadedFiles = append(uploadedFiles, savedFile)
+			continue
 		}
+
+		if fs.IsPrivateDisk(disk) {
+			// The file is stored, so an error only means that the answer has no link.
+			if savedFile.URL, err = m.URL(savedFile, false); err != nil {
+				c.Logger().Errorf("Error creating the link to a file: %s", err)
+			}
+		}
+		uploadedFiles = append(uploadedFiles, savedFile)
 	}
 
 	return fs.Map{
