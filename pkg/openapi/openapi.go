@@ -37,7 +37,7 @@ type OpenAPISpec struct {
 	config             *OpenAPISpecConfig
 	spec               []byte
 	ogenSpec           *ogen.Spec
-	referenceSchemas   map[string]ReferenceSchemaType
+	referenceSchemas   []ReferenceSchemaType // referenced, but maybe not defined yet
 	unnamedSchemaIndex int
 	mu                 sync.Mutex
 }
@@ -74,7 +74,6 @@ func NewSpec(config *OpenAPISpecConfig) (*OpenAPISpec, error) {
 			SchemaBuilder: config.SchemaBuilder,
 			BaseURL:       config.BaseURL,
 		},
-		referenceSchemas: map[string]ReferenceSchemaType{},
 		ogenSpec: &ogen.Spec{
 			OpenAPI: "3.1.0",
 			Info:    CreateInfoObject(),

@@ -99,7 +99,7 @@ func testUpgrade(t *testing.T, create createClient) {
 		status, _ := send("GET", "/api/content/user", token, nil)
 		assert.Equal(t, 200, status)
 		status, _ = send("GET", "/api/api-key", token, nil)
-		assert.Equal(t, 500, status)
+		assert.Equal(t, 503, status)
 		status, _ = send("GET", "/api/config/brand", unknown, nil)
 		assert.Equal(t, 500, status)
 	})
