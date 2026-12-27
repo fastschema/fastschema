@@ -11,7 +11,10 @@ import (
 // others wait, because all responses are kept in memory.
 const maxParallelFetches = 10
 
-var errNoCall = errors.New("fetch can only be used in Init, hooks and resources")
+var (
+	errNoCall       = errors.New("fetch can only be used in Init, hooks and resources")
+	errTooManyCalls = errors.New("too many plugin calls use fetch or $mailer at the same time, see APP_PLUGIN_MAX_EXTERNAL_CALLS")
+)
 
 // call is one call of a plugin function. Requests run in other goroutines, but never
 // longer than the call, because the next call uses the same runtime.
@@ -20,8 +23,12 @@ type call struct {
 	cancel context.CancelFunc
 	slots  chan struct{}
 	parent context.Context // of the request, or nil
+	// places is shared by all plugins of the app. A call that uses something outside of
+	// the app has one until its end.
+	places chan struct{}
 
 	mu      sync.Mutex
+	placed  bool
 	ended   bool
 	watched bool
 	running sync.WaitGroup
@@ -29,7 +36,7 @@ type call struct {
 }
 
 // newCall starts a call. The first context of the arguments cancels it.
-func newCall(timeout time.Duration, args ...any) *call {
+func newCall(places chan struct{}, timeout time.Duration, args ...any) *call {
 	// The context of a request must not be used after the request, but a connection can
 	// keep the context that it was made for. So the parent is not the real parent.
 	ctx, cancel := context.WithCancel(context.Background())
@@ -40,6 +47,7 @@ func newCall(timeout time.Duration, args ...any) *call {
 	return &call{
 		ctx:     ctx,
 		cancel:  cancel,
+		places:  places,
 		slots:   make(chan struct{}, maxParallelFetches),
 		fetches: map[int64]context.CancelFunc{},
 		parent:  firstContext(args),
@@ -75,6 +83,22 @@ func (c *call) watch() {
 	}()
 }
 
+// takePlace never waits. A call that waits would hold its runtime as well, and it could
+// wait for the call whose hook it is.
+func (c *call) takePlace() error {
+	if c.placed {
+		return nil
+	}
+
+	select {
+	case c.places <- struct{}{}:
+		c.placed = true
+		return nil
+	default:
+		return errTooManyCalls
+	}
+}
+
 // start runs the function in another goroutine, which the end of the call cancels and
 // waits for. It belongs to the call until finish.
 func (c *call) start(id int64, run func(ctx context.Context)) error {
@@ -83,6 +107,9 @@ func (c *call) start(id int64, run func(ctx context.Context)) error {
 
 	if c.ended {
 		return errNoCall
+	}
+	if err := c.takePlace(); err != nil {
+		return err
 	}
 
 	c.watch()
@@ -119,8 +146,12 @@ func (c *call) finish(id int64) {
 // the function goes on without it.
 func (c *call) wait(run func() error) error {
 	c.mu.Lock()
+	err := c.takePlace()
 	c.watch()
 	c.mu.Unlock()
+	if err != nil {
+		return err
+	}
 
 	result := make(chan error, 1)
 	go func() { result <- run() }()
@@ -142,6 +173,9 @@ func (c *call) end() bool {
 
 	c.cancel()
 	c.running.Wait()
+	if c.placed {
+		<-c.places
+	}
 
 	return unfinished
 }

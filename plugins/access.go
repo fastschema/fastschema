@@ -22,6 +22,7 @@ type access struct {
 	fetchHosts   []hostPattern
 	fetchTimeout time.Duration
 	fetchMaxSize int64
+	maxCalls     int
 	mail         bool
 	secrets      []string
 }
@@ -60,6 +61,7 @@ func newAccess(config *fs.PluginConfig) (*access, error) {
 	a := &access{
 		fetchTimeout: time.Duration(config.FetchTimeout) * time.Second,
 		fetchMaxSize: int64(config.FetchMaxSize),
+		maxCalls:     config.MaxExternalCalls,
 		mail:         config.Mail,
 		secrets:      slices.Clone(config.Secrets),
 	}
@@ -68,6 +70,9 @@ func newAccess(config *fs.PluginConfig) (*access, error) {
 	}
 	if a.fetchMaxSize <= 0 {
 		a.fetchMaxSize = fs.DefaultPluginFetchMaxSize
+	}
+	if a.maxCalls <= 0 {
+		a.maxCalls = fs.DefaultPluginMaxExternalCalls
 	}
 
 	for _, value := range config.FetchHosts {

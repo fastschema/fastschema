@@ -20,11 +20,11 @@ func TestPluginConfig(t *testing.T) {
 	t.Setenv("PLUGIN_TEST_KEY", "hidden-value")
 	app, err = newEnvApp(t, map[string]string{
 		"APP_PLUGIN_FETCH_HOSTS": "api.example.com, *.example.org:8443", "APP_PLUGIN_FETCH_TIMEOUT": "3",
-		"APP_PLUGIN_FETCH_MAX_SIZE": "1000", "APP_PLUGIN_MAIL": "true", "APP_PLUGIN_SECRETS": "PLUGIN_TEST_KEY, OTHER_KEY",
+		"APP_PLUGIN_FETCH_MAX_SIZE": "1000", "APP_PLUGIN_MAX_EXTERNAL_CALLS": "7", "APP_PLUGIN_MAIL": "true", "APP_PLUGIN_SECRETS": "PLUGIN_TEST_KEY, OTHER_KEY",
 	})
 	require.NoError(t, err)
 	assert.Equal(t, &fs.PluginConfig{
-		FetchHosts: []string{"api.example.com", "*.example.org:8443"}, FetchTimeout: 3, FetchMaxSize: 1000,
+		FetchHosts: []string{"api.example.com", "*.example.org:8443"}, FetchTimeout: 3, FetchMaxSize: 1000, MaxExternalCalls: 7,
 		Mail: true, Secrets: []string{"PLUGIN_TEST_KEY", "OTHER_KEY"},
 	}, app.Config().PluginConfig)
 	config, err := json.Marshal(app.Config())

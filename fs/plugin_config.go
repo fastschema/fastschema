@@ -7,6 +7,8 @@ const (
 	DefaultPluginFetchTimeout = 10
 	// DefaultPluginFetchMaxSize is in bytes.
 	DefaultPluginFetchMaxSize = 5 << 20
+	// DefaultPluginMaxExternalCalls is for the whole app.
+	DefaultPluginMaxExternalCalls = 50
 )
 
 // PluginConfig is what plugins can use outside of the app. Everything is off by
@@ -18,6 +20,10 @@ type PluginConfig struct {
 	FetchHosts   []string `json:"fetch_hosts"`
 	FetchTimeout int      `json:"fetch_timeout"`  // Seconds for a request with its response, 0 for the default
 	FetchMaxSize int      `json:"fetch_max_size"` // Bytes of a response, 0 for the default
+	// MaxExternalCalls is how many calls of plugin functions can use fetch or $mailer at
+	// the same time, in the whole app. Each of them holds a JavaScript runtime while it
+	// waits. 0 for the default.
+	MaxExternalCalls int `json:"max_external_calls"`
 	// Mail lets plugins send mails with the default mail client.
 	Mail bool `json:"mail"`
 	// Secrets are the names of the environment variables that plugins can read. The

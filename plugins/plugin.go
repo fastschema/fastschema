@@ -40,6 +40,7 @@ type Plugin struct {
 	limitInit        *qjs.Value // see limitScript
 	access           *access
 	outbound         *outbound.Client
+	places           chan struct{} // see call.places
 	pool             *runtimePool
 	hooks            fs.Hooks
 	exportedNames    []string
@@ -50,6 +51,7 @@ type Manager struct {
 	app              AppLike
 	pluginsDir       string
 	plugins          map[string]*Plugin
+	places           chan struct{} // of all plugins
 	runtimeSetupFunc func(rt *qjs.Runtime, inPool bool) error
 }
 
@@ -63,10 +65,10 @@ func NewManager(
 	}
 
 	return (&Manager{
-		app,
-		dir,
-		map[string]*Plugin{},
-		runtimeSetupFunc,
+		app:              app,
+		pluginsDir:       dir,
+		plugins:          map[string]*Plugin{},
+		runtimeSetupFunc: runtimeSetupFunc,
 	}).load()
 }
 
@@ -92,6 +94,11 @@ func (m *Manager) load() (*Manager, error) {
 			return nil, err
 		}
 
+		// All plugins have the same config, so the places of the first one are enough.
+		if m.places == nil {
+			m.places = plugin.places
+		}
+		plugin.places = m.places
 		m.plugins[plugin.name] = plugin
 	}
 
@@ -156,6 +163,8 @@ func NewPlugin(
 	if p.access, err = newAccess(app.Config().PluginConfig); err != nil {
 		return nil, err
 	}
+
+	p.places = make(chan struct{}, p.access.maxCalls)
 
 	if owner, ok := app.(interface{ OutboundClient() *outbound.Client }); ok {
 		p.outbound = owner.OutboundClient()
@@ -275,7 +284,7 @@ func (p *Plugin) InvokeJsFunc(jsFuncName string, args ...any) (result any, err e
 	}
 
 	start := time.Now()
-	call := newCall(p.timeout(), args...)
+	call := newCall(p.places, p.timeout(), args...)
 	rt.call.Store(call)
 	defer func() {
 		// Requests that still run must not settle promises in the next call.

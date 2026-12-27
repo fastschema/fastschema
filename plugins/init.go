@@ -41,7 +41,7 @@ func (p *Plugin) Init() (err error) {
 		return fmt.Errorf("%s/plugin.js Plugin export 'Init' is not a function", p.name)
 	}
 
-	call := newCall(0)
+	call := newCall(p.places, 0)
 	p.runtime.call.Store(call)
 	defer func() {
 		if call.end() && err == nil {

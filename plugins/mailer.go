@@ -50,6 +50,8 @@ func (m *Mailer) Send(fields map[string]any) error {
 		return nil
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return errors.New("$mailer: the time limit of the function ended before the mail was sent")
+	case errors.Is(err, errTooManyCalls):
+		return fmt.Errorf("$mailer: %w", err)
 	}
 
 	// The error can have the address of the mail server, and this one may reach a user.
