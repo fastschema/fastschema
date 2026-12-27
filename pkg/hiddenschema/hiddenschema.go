@@ -1,9 +1,10 @@
 // Package hiddenschema knows the system schemas that the API must treat as if they did
-// not exist, also for root users, because their records have secrets or copies of other
-// content. They have their own routes.
+// not exist, also for root users, because their records have secrets, hashes of secrets or
+// copies of other content. They have their own routes.
 package hiddenschema
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/fastschema/fastschema/fs"
@@ -13,6 +14,7 @@ import (
 
 // tables has the table of every hidden schema.
 var tables = map[string]string{
+	fs.APIKeySchema:          fs.APIKeyTable,
 	fs.WebhookSchema:         fs.WebhookTable,
 	fs.WebhookDeliverySchema: fs.WebhookDeliveryTable,
 }
@@ -21,17 +23,6 @@ var tables = map[string]string{
 func Is(name string) bool {
 	_, ok := tables[name]
 	return ok
-}
-
-// isName is like Is, but upper and lower case are the same.
-func isName(name string) bool {
-	for hidden := range tables {
-		if strings.EqualFold(name, hidden) {
-			return true
-		}
-	}
-
-	return false
 }
 
 // IsTable reports whether the table belongs to a hidden schema. Not every database
@@ -44,6 +35,19 @@ func IsTable(name string) bool {
 	}
 
 	return false
+}
+
+// usedBy returns the hidden schema with this name or table, or an empty string.
+func usedBy(names ...string) string {
+	for hidden, table := range tables {
+		for _, name := range names {
+			if strings.EqualFold(name, hidden) || strings.EqualFold(name, table) {
+				return hidden
+			}
+		}
+	}
+
+	return ""
 }
 
 // WithoutArgs removes the arguments of a logged statement that uses a hidden schema.
@@ -63,7 +67,10 @@ func WithoutArgs(msg string) string {
 func CheckSchemas(builder *schema.Builder) error {
 	for _, s := range builder.Schemas() {
 		if Is(s.Name) {
-			if s.Namespace != tables[s.Name] {
+			// A schema file with this name adds its fields to those of the system. It
+			// belongs to an app that already had such a schema for something else.
+			ownField := func(field *schema.Field) bool { return !field.IsSystemField }
+			if s.Namespace != tables[s.Name] || slices.ContainsFunc(s.Fields, ownField) {
 				return errors.BadRequest("The system schema '%s' cannot be changed", s.Name)
 			}
 		} else if IsTable(s.Namespace) {
@@ -75,10 +82,15 @@ func CheckSchemas(builder *schema.Builder) error {
 				continue
 			}
 
-			// The builder uses the schema with the name of a junction table, if there is one.
-			target, junction := field.Relation.TargetSchemaName, field.Relation.JunctionTable
-			if Is(s.Name) || Is(target) || isName(junction) || IsTable(junction) {
-				return errors.BadRequest("Relation '%s.%s' cannot use a system schema that is not available", s.Name, field.Name)
+			// The schema builder looks for a schema with the name of the junction table.
+			hidden := usedBy(field.Relation.JunctionTable)
+			if Is(s.Name) {
+				hidden = s.Name
+			} else if Is(field.Relation.TargetSchemaName) {
+				hidden = field.Relation.TargetSchemaName
+			}
+			if hidden != "" {
+				return errors.BadRequest("Relation '%s.%s' cannot use the schema '%s'", s.Name, field.Name, hidden)
 			}
 		}
 	}

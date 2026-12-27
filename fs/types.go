@@ -34,6 +34,7 @@ var SystemSchemaTypes = []any{
 	Session{},
 	Migration{},
 	Activity{},
+	APIKey{},
 	Webhook{},
 	WebhookDelivery{},
 }

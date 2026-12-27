@@ -43,6 +43,7 @@ type SchemaCount struct {
 
 type StatsData struct {
 	// TotalSchemas counts ALL schemas (including system schemas) for backward compatibility.
+	// Only the schema of the API keys is left out, as in the list of schemas.
 	TotalSchemas int `json:"totalSchemas"`
 	TotalUsers   int `json:"totalUsers"`
 	TotalRoles   int `json:"totalRoles"`

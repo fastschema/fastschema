@@ -194,6 +194,20 @@ Logs are written to the console and to `data/logs/app.log`. Set `LOG_LEVEL` to `
 `error`. A new file is started after `LOG_MAX_SIZE` MB (default 100), and the last `LOG_MAX_BACKUPS` files (default 10)
 are kept. `-1` turns a limit off.
 
+## Health endpoints
+
+Load balancers and orchestrators can check the app without a login:
+
+- `GET /health/live` answers with status 200 as long as the process runs. It never uses the database.
+- `GET /health/ready` answers with status 200 if the app can serve requests, and with 503 if the database does not answer
+  within 2 seconds or the app shuts down.
+
+The body is `{"status":"ok"}` or `{"status":"unavailable"}`. The reason is only written to the log. If your app has its own
+route or file at one of these paths, it is used instead.
+
+Middlewares of your app run before these endpoints. One that rejects guests or reads the database affects the checks, so it
+has to skip both paths.
+
 ## Names of the environment variables
 
 `AUTH`, `MAIL`, `STORAGE` and `AUDIT` contain a JSON value. Other programs use these names as well, so you can write
@@ -285,9 +299,16 @@ core functionality. Some of the key dependencies include:
 - [Ent](https://entgo.io/)
 - [Rclone](https://rclone.org/)
 - [Zap](https://pkg.go.dev/go.uber.org/zap)
-- [Next.js](https://nextjs.org/)
+
+The dashboard is a single-page application that is embedded in the binary. Its source code is in
+[fastschema/js](https://github.com/fastschema/js). It is built with:
+
+- [React](https://react.dev/)
+- [Vite](https://vite.dev/)
+- [TanStack Router](https://tanstack.com/router)
+- [Tailwind CSS](https://tailwindcss.com/)
 - [Shadcn](https://ui.shadcn.com/)
-- [TipTap](https://www.tiptap.dev/)
+- [Tiptap](https://tiptap.dev/)
 
 ## Contributing
 

@@ -56,8 +56,12 @@ type Config struct {
 
 	// PluginTimeout is how many seconds a function of a plugin can run when a request
 	// or a hook calls it. The time of its database queries counts. Config and Init of
-	// a plugin have no limit. The default is 0, which means no limit.
+	// a plugin have no limit, but the app waits at most a minute for an async Init.
+	// The default is 0, which means no limit.
 	PluginTimeout int `json:"plugin_timeout"`
+
+	// PluginConfig is what plugins can use outside of the app.
+	PluginConfig *PluginConfig `json:"plugin_config"`
 
 	// OutboundConfig limits the requests to addresses that are not trusted.
 	OutboundConfig *OutboundConfig `json:"outbound_config"`
@@ -93,6 +97,7 @@ func (ac *Config) Clone() *Config {
 		ShutdownTimeout:       ac.ShutdownTimeout,
 		DisableSignalHandling: ac.DisableSignalHandling,
 		PluginTimeout:         ac.PluginTimeout,
+		PluginConfig:          ac.PluginConfig.Clone(),
 		OutboundConfig:        ac.OutboundConfig.Clone(),
 		WebhookConfig:         ac.WebhookConfig.Clone(),
 	}

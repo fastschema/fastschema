@@ -177,6 +177,10 @@ func (c *Context) Resource() *fs.Resource {
 // AuthToken returns the token of the request. A token that the client sets itself
 // is preferred to the cookie, which browsers send with any request.
 func (c *Context) AuthToken() string {
+	if c.ctx.Locals(localProbe) != nil {
+		return "" // See markProbe.
+	}
+
 	if token := c.explicitToken(); token != "" {
 		return token
 	}

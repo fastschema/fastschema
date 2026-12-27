@@ -49,13 +49,17 @@ func newRedactor(fields []string) *redactor {
 }
 
 // forSchema returns the redactor for the records of a schema. No configuration makes the
-// secrets of webhooks readable, and their URLs often have a token in the path.
+// secrets of webhooks and the hashes of API keys readable. The URLs of webhooks often
+// have a token in the path.
 func (r *redactor) forSchema(name string) *redactor {
-	if name != fs.WebhookSchema {
+	switch name {
+	case fs.APIKeySchema:
+		return &redactor{fields: append(slices.Clone(r.fields), "key_hash")}
+	case fs.WebhookSchema:
+		return &redactor{fields: append(slices.Clone(r.fields), "secret"), urls: []string{"url"}}
+	default:
 		return r
 	}
-
-	return &redactor{fields: append(slices.Clone(r.fields), "secret"), urls: []string{"url"}}
 }
 
 // withoutPath returns the scheme and the host of a URL.

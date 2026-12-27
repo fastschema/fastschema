@@ -21,6 +21,7 @@ import (
 type RestfulResolver struct {
 	config *ResolverConfig
 	server *Server
+	probes map[string]bool // see markProbe
 }
 
 type ResolverConfig struct {
@@ -34,6 +35,10 @@ type ResolverConfig struct {
 
 	WebSocketOrigins        []string // See Config
 	MaxWebSocketConnections int      // See Config
+
+	// Ready reports whether the app can serve requests. The health addresses are only
+	// served if it is set.
+	Ready func() bool
 }
 
 func NewRestfulResolver(config *ResolverConfig) *RestfulResolver {
@@ -64,6 +69,7 @@ func (r *RestfulResolver) init(logger logger.Logger) *RestfulResolver {
 		MiddlewareCookie,
 		CreateMiddlewareRequestLog(r.config.StaticFSs),
 		MiddlewareRecover, // The log needs the response of a panic, too.
+		r.markProbe,
 	}, TransformMiddlewares(r.config.ResourceManager.Middlewares)...)...)
 
 	var getHooks = func() *fs.Hooks {
@@ -82,8 +88,9 @@ func (r *RestfulResolver) init(logger logger.Logger) *RestfulResolver {
 	// wise shadow an API route sharing its URL. Being last also means a static that
 	// misses hands the request straight to fiber's not-found handler: no route
 	// downstream can inherit the 404 status that filesystem.New sets before it
-	// calls Next.
+	// calls Next. Only the health addresses follow, which always set their status.
 	r.registerStatics()
+	r.registerHealth()
 
 	return r
 }

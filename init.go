@@ -41,6 +41,10 @@ func (a *App) init() (err error) {
 		return err
 	}
 
+	if err = a.preparePlugins(); err != nil {
+		return err
+	}
+
 	if a.pluginsManager, err = plugins.NewManager(a, a.pluginsDir, nil); err != nil {
 		return err
 	}
@@ -733,6 +737,8 @@ func (a *App) createAuthConfig() error {
 	if emails := splitCSVEnv("AUTH_ADMIN_EMAILS"); len(emails) > 0 {
 		a.config.AuthConfig.AdminEmails = emails
 	}
+
+	a.applyAPIKeyConfig()
 
 	if a.config.AuthConfig.EnabledProviders == nil {
 		a.config.AuthConfig.EnabledProviders = []string{}

@@ -92,7 +92,7 @@ func NewSpec(config *OpenAPISpecConfig) (*OpenAPISpec, error) {
 					bearerAuth: {
 						Type:        "http",
 						Scheme:      "bearer",
-						Description: "The access token of a login",
+						Description: "The access token of a login or an API key",
 					},
 				},
 				Responses: ogen.Responses{

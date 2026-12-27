@@ -86,6 +86,7 @@ type App struct {
 	stopSessionCleanup func()
 	stopWebhookCleanup func()
 	stopping           atomic.Bool
+	readiness          *readiness
 }
 
 func New(config *fs.Config) (_ *App, err error) {
@@ -96,6 +97,7 @@ func New(config *fs.Config) (_ *App, err error) {
 		authProviders: map[string]fs.AuthProvider{},
 		shutdownDone:  make(chan struct{}),
 	}
+	a.readiness = &readiness{client: a.DB, report: a.reportReadiness}
 
 	defer func() {
 		if err != nil {
@@ -567,6 +569,8 @@ func (a *App) prepareServer() error {
 
 		WebSocketOrigins:        a.webSocketOrigins,
 		MaxWebSocketConnections: a.config.MaxWebSocketConnections,
+
+		Ready: a.isReady,
 	})
 
 	fmt.Printf("\n")
@@ -646,6 +650,8 @@ func (a *App) HTTPAdaptor() (http.HandlerFunc, error) {
 
 		WebSocketOrigins:        a.webSocketOrigins,
 		MaxWebSocketConnections: a.config.MaxWebSocketConnections,
+
+		Ready: a.isReady,
 	})
 
 	fmt.Printf("\n")
@@ -709,6 +715,7 @@ func (a *App) shutdown() (err error) {
 
 	if a.services != nil {
 		a.services.Webhook().Stop(ctx)
+		a.services.Auth().StopAPIKeyUses()
 	}
 
 	if a.outboundClient != nil {

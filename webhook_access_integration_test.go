@@ -286,6 +286,8 @@ func TestWebhookSchemasCannotBeChangedByFiles(t *testing.T) {
 	for name, content := range map[string]string{
 		"table":    `{"name": "note", "namespace": "_webhook_deliveries", "label_field": "title", "fields": [{"type": "string", "name": "title", "label": "Title"}]}`,
 		"_webhook": `{"name": "_webhook", "namespace": "other", "label_field": "name", "fields": []}`,
+		// An app that already had its own schema with this name.
+		"own fields": `{"name": "_webhook", "namespace": "_webhooks", "label_field": "title", "fields": [{"type": "string", "name": "title", "label": "Title"}]}`,
 	} {
 		clearEnvs(t)
 		dir := tempDir(t)

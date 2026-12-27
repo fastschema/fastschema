@@ -24,7 +24,7 @@ const actorContextKey = "fastschema.audit.actor"
 // ActorContext is the request-scoped "who did it / from where" snapshot.
 type ActorContext struct {
 	UserID   *uuid.UUID
-	UserType string // fs.ActivityActor{User,Guest,System}
+	UserType string // fs.ActivityActor{User,APIKey,Guest,System}
 	IP       string
 	Method   string
 	Path     string
@@ -56,6 +56,9 @@ func ActorFromRequest(c fs.Context) *ActorContext {
 		id := user.ID
 		actor.UserID = &id
 		actor.UserType = fs.ActivityActorUser
+		if user.IsAPIKey() {
+			actor.UserType = fs.ActivityActorAPIKey
+		}
 	}
 
 	if req, ok := c.(requestInfo); ok {
