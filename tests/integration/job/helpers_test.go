@@ -80,13 +80,15 @@ func (w *world) idle(t *testing.T, d *database, running ...any) {
 // waiting returns whether each instance has seen the time and only waits for a later one.
 func (w *world) waiting() bool {
 	w.add(0)
-	time.Sleep(5 * time.Millisecond)
-	for _, c := range w.clocks {
-		if c.waiting.Load() < c.idle.Load() {
-			return false
+	// Each change of the time also renews the leases. On a busy machine, the statement for
+	// that takes longer than one step.
+	for range 200 {
+		time.Sleep(5 * time.Millisecond)
+		if !slices.ContainsFunc(w.clocks, func(c clock) bool { return c.waiting.Load() < c.idle.Load() }) {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 // settle gives the instances time to do something wrong.
