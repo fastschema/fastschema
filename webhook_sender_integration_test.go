@@ -3,6 +3,7 @@ package fastschema_test
 import (
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/entdbadapter"
 	"github.com/fastschema/fastschema/pkg/utils"
 	webhookservice "github.com/fastschema/fastschema/services/webhook"
 	"github.com/stretchr/testify/assert"
@@ -181,6 +183,57 @@ func TestWebhookShutdown(t *testing.T) {
 			assert.LessOrEqual(t, deliveries[0].NextAttemptAt, time.Now().UnixMilli())
 		})
 	}
+}
+
+// The app itself gives the deliveries back whose receiver does not answer.
+func TestWebhookAppShutdown(t *testing.T) {
+	var database string
+	a := newWebhookApp(t, func(config *fs.Config) {
+		config.ShutdownTimeout, database = 1, filepath.Join(config.Dir, "test.db")
+		config.DBConfig = &db.Config{Driver: "sqlite", Name: database}
+	}).start()
+	a.createWebhook("article")
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	a.target.setAnswer(func(http.ResponseWriter, *http.Request) {
+		entered <- struct{}{}
+		<-release
+	})
+	defer close(release)
+	a.createArticle("one")
+	<-entered
+	started := time.Now()
+	require.NoError(t, a.Shutdown())
+	assert.Less(t, time.Since(started), 4*time.Second)
+
+	client := utils.Must(entdbadapter.NewEntClient(
+		&db.Config{Driver: "sqlite", Name: database, MigrationMode: "manual", Logger: a.log}, a.SchemaBuilder(),
+	))
+	defer func() { require.NoError(t, client.Close()) }()
+	rows, err := client.Query(t.Context(), "SELECT status, attempts, lease FROM _webhook_deliveries")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "pending", rows[0].Get("status"))
+	assert.EqualValues(t, 0, rows[0].Get("attempts"))
+	assert.Empty(t, rows[0].Get("lease"))
+}
+
+// A test does not count for the webhook, neither as a failure nor as a success.
+func TestWebhookTestEventDoesNotCount(t *testing.T) {
+	a := newWebhookApp(t)
+	id, _ := a.createWebhook("article")
+	failures := func() any { return a.ok("GET", "/api/webhook", nil).get("items", 0, "failures") }
+	for _, status := range []int{500, 410} {
+		a.target.setAnswer(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
+		assert.Equal(t, "failed", a.ok("POST", "/api/webhook/"+id+"/test", nil).text("status"))
+	}
+	assert.Equal(t, 0.0, failures())
+	assert.Equal(t, true, a.ok("GET", "/api/webhook", nil).get("items", 0, "active"))
+
+	_, err := a.DB().Exec(t.Context(), "UPDATE _webhooks SET failures = 7")
+	require.NoError(t, err)
+	a.target.setAnswer(nil)
+	assert.Equal(t, "success", a.ok("POST", "/api/webhook/"+id+"/test", nil).text("status"))
+	assert.Equal(t, 7.0, failures())
 }
 
 // A change of the schemas replaces the client of the database.
