@@ -22,7 +22,9 @@ const Init = (plugin) => {
 		.Add(update, { get: '/update', public: true })
 		.Add(inTx, { get: '/tx', public: true })
 		.Add(handled, { get: '/handled', public: true })
-		.Add(other, { get: '/other', public: true });
+		.Add(other, { get: '/other', public: true })
+		.Add(remember, { get: '/remember', public: true })
+		.Add(again, { get: '/again', public: true });
 };
 
 const data = { name: 'x', description: 'too long' };
@@ -50,7 +52,13 @@ const other = (ctx) => {
 	throw new Error('something else');
 };
 
-export default { Init, create, createAsync, build, update, inTx, handled, other };
+let last = '';
+const remember = (ctx) => (last = handled(ctx).caught);
+const again = (ctx) => {
+	throw new Error(last);
+};
+
+export default { Init, create, createAsync, build, update, inTx, handled, other, remember, again };
 `
 
 func TestPluginBrokenRules(t *testing.T) {
@@ -76,6 +84,9 @@ func TestPluginBrokenRules(t *testing.T) {
 		{"tx", 422, invalid},
 		{"handled", 200, "[VALIDATION_FAILED] Description must have at most 3 characters"},
 		{"other", 500, "something else"},
+		{"remember", 200, "[VALIDATION_FAILED] Description must have at most 3 characters"},
+		// The database refused nothing in this call.
+		{"again", 500, "Description must have at most 3 characters"},
 	} {
 		resp := utils.Must(server.Test(httptest.NewRequest("GET", "/api/plugin/"+test.path, nil), 10000))
 		body := utils.Must(utils.ReadCloserToString(resp.Body))
