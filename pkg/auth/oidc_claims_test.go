@@ -79,8 +79,8 @@ func TestOIDCClaims(t *testing.T) {
 			idp := oidctest.New(t)
 			idp.Claims(tt.claims)
 			idp.UserInfo(map[string]any{"sub": "user-1"})
-			tt.want.Provider, tt.want.ProviderID, tt.want.ProviderIssuer, tt.want.Active = "corp", "user-1", idp.URL, true
-			want := *tt.want
+			want := *tt.want // other cases have the same one
+			want.Provider, want.ProviderID, want.ProviderIssuer, want.Active = "corp", "user-1", idp.URL, true
 			browser := newOIDCBrowser()
 			user, err := browser.signIn(t, newOIDCProvider(t, idp, tt.settings), idp)
 			require.NoError(t, err, browser.logs())
