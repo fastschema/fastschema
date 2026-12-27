@@ -205,6 +205,9 @@ Load balancers and orchestrators can check the app without a login:
 The body is `{"status":"ok"}` or `{"status":"unavailable"}`. The reason is only written to the log. If your app has its own
 route or file at one of these paths, it is used instead.
 
+Middlewares of your app run before these endpoints. One that rejects guests or reads the database affects the checks, so it
+has to skip both paths.
+
 ## Names of the environment variables
 
 `AUTH`, `MAIL`, `STORAGE` and `AUDIT` contain a JSON value. Other programs use these names as well, so you can write
