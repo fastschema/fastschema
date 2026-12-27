@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"path/filepath"
 	"sync"
@@ -57,6 +58,8 @@ func runTests(t *testing.T, create createClient) {
 	t.Run("failed delete", func(t *testing.T) { testFailedDelete(t, newApp(t, create, false)) })
 	t.Run("default roles", func(t *testing.T) { testDefaultRoles(t, newApp(t, create, false)) })
 	t.Run("deletes at the same time", func(t *testing.T) { testConcurrentDeletes(t, newApp(t, create, false)) })
+	t.Run("new permission at the same time", func(t *testing.T) { testNewPermission(t, newApp(t, create, false)) })
+	t.Run("failed update of the cache", func(t *testing.T) { testFailedCacheUpdate(t, newApp(t, create, false)) })
 }
 
 // testApp has the roles "reader", who may list users, and "librarian", who may list files
@@ -284,5 +287,41 @@ func testConcurrentDeletes(t *testing.T, a *testApp) {
 	assert.Contains(t, statuses, 200)
 	roles, permissions := a.stored(a.librarian)
 	assert.Zero(t, roles+permissions)
+	assert.Equal(t, []int{403, 403}, a.statuses("/api/content/file"))
+}
+
+// The delete does not see a permission that another request adds meanwhile, so the
+// request has to wait.
+func testNewPermission(t *testing.T, a *testApp) {
+	for i := range 20 {
+		role := a.createRole(fmt.Sprint("role", i), "api.content.file.list")
+		var requests sync.WaitGroup
+		requests.Go(func() { assert.Equal(t, 200, a.deleteRole(role)) })
+		requests.Go(func() {
+			// It fails if the role is gone already.
+			_, _ = db.Create[*fs.Permission](t.Context(), a.DB(), entity.New().
+				Set("role_id", role.ID).Set("resource", "api.content.file.detail").Set("value", "allow"))
+		})
+		requests.Wait()
+		roles, permissions := a.stored(role)
+		assert.Zero(t, roles+permissions)
+	}
+}
+
+// An API key has the IDs of its roles, so it has the access of a role in the cache.
+func testFailedCacheUpdate(t *testing.T, a *testApp) {
+	setRule := func(rule string) {
+		_, err := a.DB().Exec(t.Context(), "UPDATE roles SET rule = '"+rule+"' WHERE name = 'reader'")
+		require.NoError(t, err)
+	}
+	setRule("not valid {{{")
+	require.Equal(t, 500, a.deleteRole(a.librarian))
+	roles, _ := a.stored(a.librarian)
+	require.Zero(t, roles)
+	assert.Equal(t, 500, a.deleteRole(a.librarian), "the cache is still old")
+
+	setRule("")
+	assert.Equal(t, 404, a.deleteRole(a.librarian))
+	assert.Nil(t, a.cached("librarian"))
 	assert.Equal(t, []int{403, 403}, a.statuses("/api/content/file"))
 }

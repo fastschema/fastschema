@@ -3,11 +3,11 @@ package roleservice
 import (
 	"context"
 
+	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/sql"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
-	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/google/uuid"
 )
 
@@ -20,9 +20,16 @@ func (rs *RoleService) Delete(c fs.Context, _ any) (any, error) {
 
 	// Fetch the role first to check if it's a system role
 	role, err := db.Builder[*fs.Role](rs.DB()).Where(db.EQ("id", id)).First(c)
+	if db.IsNotFound(err) {
+		// An earlier request can have deleted the role without a new cache. API keys would
+		// keep its access.
+		if cacheErr := rs.UpdateCache(c); cacheErr != nil {
+			return nil, cacheErr
+		}
+		return nil, errors.NotFound().Wrap(err)
+	}
 	if err != nil {
-		e := utils.If(db.IsNotFound(err), errors.NotFound, errors.InternalServerError)
-		return nil, e().Wrap(err)
+		return nil, errors.InternalServerError().Wrap(err)
 	}
 
 	if role.System {
@@ -62,10 +69,16 @@ func lockRole(ctx context.Context, tx db.Client, id uuid.UUID) error {
 	}
 
 	// SQLite has no SELECT ... FOR UPDATE, but every database locks an updated row.
-	query, args := sql.Dialect(tx.Dialect()).Update(roleSchema.Namespace).
+	builder := sql.Dialect(tx.Dialect())
+	query, args := builder.Update(roleSchema.Namespace).
 		Set("name", sql.ExprFunc(func(b *sql.Builder) { b.Ident("name") })).
 		Where(sql.EQ("id", id)).
 		Query()
+	if tx.Dialect() == dialect.Postgres {
+		// The lock of an update does not hold back new permissions here.
+		query, args = builder.Select("id").From(sql.Table(roleSchema.Namespace)).
+			Where(sql.EQ("id", id)).ForUpdate().Query()
+	}
 	_, err = tx.Exec(ctx, query, args...)
 
 	return err
