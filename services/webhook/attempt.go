@@ -139,21 +139,28 @@ func (ws *WebhookService) countResult(ctx context.Context, webhook *fs.Webhook, 
 
 // turnOff deactivates a webhook, unless that has already happened.
 func (ws *WebhookService) turnOff(ctx context.Context, webhook *fs.Webhook, reason string) error {
-	model, err := ws.app.DB().Model(fs.WebhookSchema)
-	if err != nil {
-		return err
-	}
+	// The hooks of an update, such as that of the audit log, take time. In a transaction,
+	// they end before the commit, and no messages are stored meanwhile for a webhook that
+	// is already off.
+	return db.WithTx(ws.app.DB(), ctx, func(tx db.Client) error {
+		model, err := tx.Model(fs.WebhookSchema)
+		if err != nil {
+			return err
+		}
 
-	affected, err := model.Mutation().
-		Where(db.EQ("id", webhook.ID), db.IsTrue("active")).
-		Update(ctx, entity.New().Set("active", false).Set("disabled_reason", reason))
-	if err != nil {
-		return err
-	}
-	if affected > 0 {
-		ws.app.Logger().Warn(fmt.Sprintf("webhook: '%s' (%s) is turned off. %s", webhook.Name, webhook.ID, reason))
-	}
+		affected, err := model.Mutation().
+			Where(db.EQ("id", webhook.ID), db.IsTrue("active")).
+			Update(ctx, entity.New().Set("active", false).Set("disabled_reason", reason))
+		if err != nil {
+			return err
+		}
 
-	ws.changed(ctx)
-	return nil
+		db.AfterCommit(db.ContextWithTx(ctx, tx), func() {
+			ws.changed(ctx)
+			if affected > 0 {
+				ws.app.Logger().Warn(fmt.Sprintf("webhook: '%s' (%s) is turned off. %s", webhook.Name, webhook.ID, reason))
+			}
+		})
+		return nil
+	})
 }

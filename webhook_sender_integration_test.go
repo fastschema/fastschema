@@ -1,6 +1,7 @@
 package fastschema_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/entdbadapter"
 	"github.com/fastschema/fastschema/pkg/utils"
+	"github.com/fastschema/fastschema/schema"
 	webhookservice "github.com/fastschema/fastschema/services/webhook"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -354,4 +356,27 @@ func TestWebhookAbandonedDelivery(t *testing.T) {
 	assert.Contains(t, failed.text("error"), "not known")
 	assert.Len(t, a.target.all(), 1, "the third one is being sent by another instance")
 	assert.Equal(t, 422, a.send("POST", "/api/webhook/delivery/"+ids[2]+"/resend", a.root, nil).status)
+}
+
+// A hook can take long, as the audit log does. Messages must not be stored meanwhile for
+// a webhook that everybody already sees as turned off.
+func TestWebhookTurnedOffBeforeHooksEnd(t *testing.T) {
+	a := newWebhookApp(t)
+	a.createWebhook("article")
+	a.OnPostDBUpdate(func(
+		_ context.Context, s *schema.Schema, _ *[]*db.Predicate, _ *entity.Entity, _ []*entity.Entity, _ int,
+	) error {
+		if s.Name == "_webhook" {
+			time.Sleep(500 * time.Millisecond)
+		}
+		return nil
+	})
+	a.start()
+	a.target.setAnswer(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusGone) })
+	a.createArticle("one")
+	require.Eventually(t, func() bool {
+		return a.ok("GET", "/api/webhook", nil).get("items", 0, "active") == false
+	}, 5*time.Second, 5*time.Millisecond)
+	a.createArticle("two")
+	assert.Len(t, a.deliveries(), 1)
 }
