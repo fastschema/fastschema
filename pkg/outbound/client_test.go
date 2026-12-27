@@ -194,18 +194,10 @@ func TestCheckURL(t *testing.T) {
 	}
 }
 
+// Go reads the proxy variables only once in a process, so a test that sets them would
+// pass after any other request.
 func TestProxyOfEnvironmentIsIgnored(t *testing.T) {
-	var proxied atomic.Bool
-	proxy := startServer(t, func(http.ResponseWriter, *http.Request) { proxied.Store(true) })
-	for _, name := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "ALL_PROXY"} {
-		t.Setenv(name, proxy.URL)
-	}
-	client := outbound.New(outbound.Config{})
-	client.SetResolver(newDNSServer(t, map[string][]string{"internal.example": {"10.0.0.1"}}).resolver())
-
-	_, _, err := get(client, "http://internal.example/", outbound.Options{})
-	assert.ErrorIs(t, err, outbound.ErrAddressNotAllowed)
-	assert.False(t, proxied.Load())
+	assert.False(t, outbound.New(outbound.Config{}).UsesProxy())
 }
 
 func TestTimeout(t *testing.T) {
