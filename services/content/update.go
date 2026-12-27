@@ -61,7 +61,7 @@ func checkEmptyRelations(c fs.Context, s *schema.Schema) error {
 
 func (cs *ContentService) Update(c fs.Context, _ any) (*entity.Entity, error) {
 	schemaName := c.Arg("schema")
-	model, err := cs.DB().Model(schemaName)
+	model, err := cs.model(schemaName)
 	if err != nil {
 		return nil, errors.BadRequest(err.Error())
 	}
@@ -116,7 +116,7 @@ func (cs *ContentService) Update(c fs.Context, _ any) (*entity.Entity, error) {
 }
 
 func (cs *ContentService) BulkUpdate(c fs.Context, _ any) (int, error) {
-	model, err := cs.DB().Model(c.Arg("schema"))
+	model, err := cs.model(c.Arg("schema"))
 	if err != nil {
 		return 0, errors.BadRequest(err.Error())
 	}

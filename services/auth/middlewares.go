@@ -6,6 +6,7 @@ import (
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/apikey"
 	"github.com/fastschema/fastschema/pkg/auditlog"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/relationaccess"
@@ -15,6 +16,10 @@ import (
 )
 
 func (as *AuthService) ParseUser(c fs.Context) error {
+	if key := apiKeyToken(c); key != "" {
+		return as.useAPIKey(c, key)
+	}
+
 	authToken := c.AuthToken()
 	jwtToken, err := jwt.ParseWithClaims(
 		authToken,
@@ -76,6 +81,11 @@ func (as *AuthService) Authorize(c fs.Context) error {
 // access token may expire and be refreshed in the meantime, but the login must not
 // end.
 func (as *AuthService) keepAuthorized(c fs.Context) error {
+	if key, ok := c.Local(localAPIKey).(apikey.Key); ok {
+		as.keepAPIKeyAuthorized(c, key)
+		return nil
+	}
+
 	key, hasToken := c.Local(localTokenKey).(tokenCheckKey)
 	if hasToken && key.sessionID != uuid.Nil {
 		key.login = true
@@ -147,6 +157,11 @@ func (as *AuthService) authorize(c fs.Context) error {
 			Username: "",
 			Roles:    guestRoles,
 		}
+	}
+
+	// An API key has no password, no sessions and no email.
+	if user.IsAPIKey() && as.isAuthRoute(resource.ID()) {
+		return errors.Forbidden("API keys cannot use this route")
 	}
 
 	// Allow root user to access all routes.

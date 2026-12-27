@@ -46,10 +46,15 @@ type AuthService struct {
 	otcStore *otcStore
 
 	tokenChecks *tokenChecks
+
+	apiKeys    *apiKeyStore
+	apiKeyUses *apiKeyUses
+	apiKeyLog  *logLimit
+	authGroups []string // the IDs of the resources with the routes of CreateResource
 }
 
 func New(app AppLike) *AuthService {
-	return &AuthService{
+	as := &AuthService{
 		DB:                  app.DB,
 		AppKey:              app.Key,
 		AppConfig:           app.Config,
@@ -59,7 +64,13 @@ func New(app AppLike) *AuthService {
 		Mailer:              app.Mailer,
 		otcStore:            newOTCStore(),
 		tokenChecks:         &tokenChecks{},
+		apiKeyLog:           &logLimit{},
+		authGroups:          []string{"api.auth"},
 	}
+	as.apiKeys = &apiKeyStore{load: as.loadAPIKeys}
+	as.apiKeyUses = &apiKeyUses{save: as.saveAPIKeyUse}
+
+	return as
 }
 
 // GetAccessTokenExpiration returns the access token expiration duration
@@ -109,6 +120,8 @@ func (as *AuthService) CreateResource(api *fs.Resource, authProviders map[string
 		// Redeems a one-time code minted by the web social callback or the cli
 		// flow; ungated since codes only exist once minted (gate is at mint time).
 		Add(fs.Post("exchange", as.Exchange, &fs.Meta{Public: true}))
+
+	as.authGroups = append(as.authGroups, authGroup.ID())
 
 	localGroup := authGroup.Group(auth.ProviderLocal)
 	localGroup.Add(

@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/apikey"
 	"github.com/fastschema/fastschema/pkg/auth"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
@@ -111,6 +112,7 @@ func (a *App) createResources() {
 
 	a.api = a.resources.Group("api", &fs.Meta{Prefix: a.config.APIBaseName})
 	a.services.Auth().CreateResource(a.api, a.authProviders)
+	a.services.Auth().CreateAPIKeyResource(a.api)
 	a.services.Schema().CreateResource(a.api)
 	a.services.Content().CreateResource(a.api)
 	a.services.Realtime().CreateResource(a.api)
@@ -171,10 +173,16 @@ func (a *App) ResourcesList() []*fs.Resource {
 	contentResource := apiGroup.Find("api.content")
 	apiGroup.Remove("content")
 	apiGroup.Remove("realtime")
+	// This list is for the permissions of roles, and only root users can manage keys.
+	apiGroup.Remove("api-key")
 
 	contentGroup := apiGroup.Group("content")
 	realtimeContentGroup := apiGroup.Group("realtime").Group("content")
 	for _, schema := range schemas {
+		if apikey.IsSchema(schema.Name) {
+			continue
+		}
+
 		schemaContentGroup := contentGroup.Group(schema.Name)
 		for _, r := range contentResource.Resources() {
 			schemaContentGroup.AddResource(r.Name(), nil, r.Meta().Clone())

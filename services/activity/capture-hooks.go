@@ -22,7 +22,7 @@ func (s *ActivityService) CaptureCreateHook(
 		return nil
 	}
 
-	changes := s.redactor.snapshot(dataCreate)
+	changes := s.redactor.forSchema(sch.Name).snapshot(dataCreate)
 	s.writeActivity(ctx, fs.ActivityActionCreate, sch.Name, fmt.Sprint(id), changes, nil)
 
 	return nil
@@ -43,7 +43,7 @@ func (s *ActivityService) CaptureUpdateHook(
 	}
 
 	for _, original := range originalEntities {
-		changes, changedKeys := s.redactor.computeDelta(original, updateData)
+		changes, changedKeys := s.redactor.forSchema(sch.Name).computeDelta(original, updateData)
 		if len(changedKeys) == 0 {
 			continue
 		}
@@ -75,7 +75,7 @@ func (s *ActivityService) CaptureDeleteHook(
 	}
 
 	for _, original := range originalEntities {
-		changes := s.redactor.snapshot(original)
+		changes := s.redactor.forSchema(sch.Name).snapshot(original)
 		s.writeActivity(ctx, fs.ActivityActionDelete, sch.Name, recordID(sch, original), changes, nil)
 	}
 

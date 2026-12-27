@@ -15,6 +15,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
+	"github.com/fastschema/fastschema/pkg/apikey"
 	"github.com/fastschema/fastschema/pkg/auth"
 	"github.com/fastschema/fastschema/pkg/entdbadapter"
 	"github.com/fastschema/fastschema/pkg/errors"
@@ -720,6 +721,8 @@ func (a *App) createAuthConfig() error {
 		a.config.AuthConfig.AdminEmails = emails
 	}
 
+	a.applyAPIKeyConfig()
+
 	if a.config.AuthConfig.EnabledProviders == nil {
 		a.config.AuthConfig.EnabledProviders = []string{}
 	}
@@ -865,7 +868,16 @@ func (a *App) createSchemaBuilder() (err error) {
 }
 
 func (a *App) newSchemaBuilder() (*schema.Builder, error) {
-	return schema.NewBuilderFromDir(a.schemasDir, a.SystemSchemas()...)
+	builder, err := schema.NewBuilderFromDir(a.schemasDir, a.SystemSchemas()...)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := apikey.CheckSchemas(builder); err != nil {
+		return nil, err
+	}
+
+	return builder, nil
 }
 
 func (a *App) createDBClient() (err error) {

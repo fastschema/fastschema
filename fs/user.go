@@ -37,6 +37,10 @@ type User struct {
 	CreatedAt *time.Time `json:"created_at,omitempty"`
 	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 	DeletedAt *time.Time `json:"deleted_at,omitempty"`
+
+	// Set by NewAPIKeyUser only. No data of a client or of the database can set them.
+	isAPIKeyUser bool      `json:"-"`
+	apiKeyOwner  uuid.UUID `json:"-"`
 }
 
 func (u User) Schema() *schema.Schema {

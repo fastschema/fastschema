@@ -11,6 +11,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/apikey"
 	"github.com/fastschema/fastschema/pkg/relationaccess"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
@@ -334,7 +335,7 @@ func (rs *RealtimeService) createContentSerializer(c fs.Context) (*WSContentSeri
 	}
 
 	contentSchema, err := rs.DB().SchemaBuilder().Schema(schemaName)
-	if err != nil {
+	if err != nil || apikey.IsSchema(schemaName) {
 		return nil, fmt.Errorf("realtime.content: schema not found: %v", schemaName)
 	}
 

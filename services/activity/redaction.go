@@ -1,9 +1,11 @@
 package activityservice
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/fastschema/fastschema/entity"
+	"github.com/fastschema/fastschema/pkg/apikey"
 	"github.com/fastschema/fastschema/pkg/utils"
 )
 
@@ -42,6 +44,16 @@ func newRedactor(fields []string) *redactor {
 	}
 
 	return &redactor{fields: lower}
+}
+
+// forSchema returns the redactor for the records of a schema. No configuration makes the
+// hashes of API keys readable.
+func (r *redactor) forSchema(name string) *redactor {
+	if !apikey.IsSchema(name) {
+		return r
+	}
+
+	return &redactor{fields: append(slices.Clone(r.fields), "key_hash")}
 }
 
 // shouldRedact reports whether a field name matches the sensitive list.

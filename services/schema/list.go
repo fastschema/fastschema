@@ -15,6 +15,7 @@ var ignoreContentSchemas = []string{
 	// Audit trail: hidden from the content UI and not editable there, like
 	// session/migration. Queried only via GET /api/tool/activity.
 	"_activity",
+	fs.APIKeySchema,
 }
 
 func (ss *SchemaService) List(c fs.Context, _ any) ([]*schema.Schema, error) {
