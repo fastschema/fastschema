@@ -163,7 +163,20 @@ func TestAPIKeyAuthentication(t *testing.T) {
 		}
 	}
 	assert.Len(t, answers, 1, "%v", answers)
-	assert.Equal(t, 401, a.send("GET", "/api/whoami", "", nil, "Authorization", key, "Cookie", "token="+a.root).status)
+	// The wrong scheme is a mistake, also with a key that is valid.
+	for _, header := range []string{key, "Token " + key, "ApiKey  " + key, "Basic " + key, "Basic\t" + key, "Token " + bad, "Bearer Token " + key, "Bearer " + key + " x"} {
+		for _, cookie := range []string{"", "token=" + a.root} {
+			for _, path := range []string{posts, "/api/whoami", "/api/config/brand"} {
+				resp := a.send("GET", path, "", nil, "Authorization", header, "Cookie", cookie)
+				assert.Equal(t, 401, resp.status, "%s %q", path, header)
+			}
+		}
+	}
+	// Without a key, another scheme does not count.
+	for _, header := range []string{"Basic dTpw", "Token abc", "Basic", "Token xfsk_a"} {
+		assert.Equal(t, 200, a.send("GET", posts, "", nil, "Authorization", header, "Cookie", "token="+a.root).status, header)
+		assert.Equal(t, false, a.send("GET", "/api/whoami", "", nil, "Authorization", header).data, header)
+	}
 
 	// Not from a cookie or a URL.
 	for _, request := range [][]string{{posts, "Cookie", "token=" + key}, {posts + "?token=" + key + "&mine=" + key}} {
@@ -328,9 +341,18 @@ func TestAPIKeyAuditLog(t *testing.T) {
 	require.InDelta(t, 3, log.get("total"), 0, "create, revoke and the delete of the test, not the use: %s", log.body)
 	assert.Equal(t, "user", log.text("items", 2, "actor_type"))
 	assert.Contains(t, log.text("items", 1, "changed_keys"), "revoked_at")
-	all := a.send("GET", "/api/tool/activity?limit=100", a.root, nil)
-	assert.NotContains(t, all.body, hash)
-	assert.NotContains(t, all.body, key[17:])
+
+	assert.Contains(t, a.send("GET", "/api/tool/activity?schema=_api_key&action=create", a.root, nil).body, `\"key_hash\":\"[REDACTED]\"`)
+	reader, _ := a.createKey(a.createRole("auditor", "api.tool.activity"))
+	for name, token := range map[string]string{"root": a.root, "user": a.user, "key": reader} {
+		for _, query := range []string{"limit=100", "schema=_api_key", "schema=_api_key&action=create", "schema=_api_key&action=delete"} {
+			resp := a.send("GET", "/api/tool/activity?"+query, token, nil)
+			require.Equal(t, 200, resp.status, "%s: %s", name, resp.body)
+			assert.Contains(t, resp.body, key[4:16], "the public part")
+			assert.NotContains(t, resp.body, hash)
+			assert.NotContains(t, resp.body, key[17:])
+		}
+	}
 }
 
 func TestAPIKeysTurnedOff(t *testing.T) {

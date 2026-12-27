@@ -2,6 +2,7 @@ package authservice
 
 import (
 	"crypto/subtle"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -29,15 +30,14 @@ func apiKeyToken(c fs.Context) string {
 		return token
 	}
 
-	authorization := strings.TrimSpace(c.Header("Authorization"))
-	if scheme, token, ok := strings.Cut(authorization, " "); ok && strings.EqualFold(scheme, "Bearer") {
-		authorization = strings.TrimSpace(token)
-	} else if apikey.Is(authorization) {
-		// Without the scheme it is a mistake. The request must not continue as a guest.
+	authorization := strings.Fields(c.Header("Authorization"))
+	if slices.ContainsFunc(authorization, apikey.Is) {
+		if len(authorization) == 2 && strings.EqualFold(authorization[0], "Bearer") {
+			return authorization[1]
+		}
+		// Another scheme or none is a mistake. The request must not continue as a guest
+		// or with a cookie.
 		return apikey.Prefix
-	}
-	if apikey.Is(authorization) {
-		return authorization
 	}
 
 	for protocol := range strings.SplitSeq(c.Header("Sec-WebSocket-Protocol"), ",") {
