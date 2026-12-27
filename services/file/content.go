@@ -2,6 +2,7 @@ package file
 
 import (
 	"cmp"
+	"context"
 	stderrors "errors"
 	"fmt"
 	iofs "io/fs"
@@ -23,6 +24,9 @@ const (
 	storeLinkLifetime = time.Minute
 	// redirectMaxAge is shorter, because a browser can use a cached redirect until then.
 	redirectMaxAge = 30 * time.Second
+
+	// storeTimeout is for the questions to a store before the file is sent.
+	storeTimeout = 15 * time.Second
 
 	unknownContentType = "application/octet-stream"
 )
@@ -59,9 +63,12 @@ func (m *FileService) Content(c fs.Context, _ any) (*fs.HTTPResponse, error) {
 	header.Set("Content-Disposition", disposition)
 	header.Set("Cache-Control", cacheControl(left))
 
+	ctx, cancel := context.WithTimeout(c, storeTimeout)
+	defer cancel()
+
 	// A signed URL of the store is only for GET, so the app answers other requests.
 	if signer, ok := disk.(fs.FileURLSigner); ok && isGet(c) {
-		address, err := signer.SignFileURL(c, file.Path, fs.FileHeader{
+		address, err := signer.SignFileURL(ctx, file.Path, fs.FileHeader{
 			ContentType:        contentType,
 			ContentDisposition: disposition,
 			CacheControl:       cacheControl(left),
@@ -81,7 +88,7 @@ func (m *FileService) Content(c fs.Context, _ any) (*fs.HTTPResponse, error) {
 	if !ok {
 		return nil, contentError(c, file, stderrors.New("the disk cannot open files"))
 	}
-	content, err := opener.OpenFile(c, file.Path)
+	content, err := opener.OpenFile(ctx, file.Path)
 	if err != nil {
 		return nil, contentError(c, file, err)
 	}
