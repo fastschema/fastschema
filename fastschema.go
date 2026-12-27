@@ -705,7 +705,9 @@ func (a *App) shutdown() (err error) {
 	defer cancel()
 
 	if a.services != nil {
-		a.services.Webhook().StopClaiming()
+		// Nothing here waits for the database, which may not answer: the server has to stop
+		// in any case. Stop waits for both.
+		go a.services.Webhook().StopClaiming()
 		a.services.Job().StopScheduling()
 	}
 

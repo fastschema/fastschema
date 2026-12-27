@@ -47,24 +47,31 @@ func (s *JobService) reserve() bool {
 
 func (s *JobService) claimNow(c fs.Context, j *job, waiting bool) (*run, error) {
 	store := s.store()
-	row, err := store.row(c, j)
-	if err != nil {
-		return nil, s.failed(c, err)
+	for range maxDecisions {
+		row, err := store.row(c, j)
+		if err != nil {
+			return nil, s.failed(c, err)
+		}
+
+		now := s.options.Clock.Now()
+		if isLeased(row, now) {
+			break
+		}
+
+		r := newRun(j, now, now, row)
+		r.manual, r.waiting = true, waiting
+		claimed, err := store.claim(c, r, row, utils.If(waiting, stateWaiting, stateRunning), now)
+		if err != nil {
+			return nil, s.failed(c, err)
+		}
+		if claimed {
+			s.warnAboutInterruption(j, row)
+			return r, nil
+		}
+		// Another run has begun since the row was read, and can have ended, too.
 	}
 
-	now := s.options.Clock.Now()
-	r := newRun(j, now, now, row)
-	r.manual, r.waiting = true, waiting
-	claimed, err := store.claim(c, r, utils.If(waiting, stateWaiting, stateRunning), now)
-	if err != nil {
-		return nil, s.failed(c, err)
-	}
-	if !claimed {
-		return nil, conflict("The job runs already")
-	}
-
-	s.warnAboutInterruption(j, row)
-	return r, nil
+	return nil, conflict("The job runs already")
 }
 
 // row describes the begin of a run.

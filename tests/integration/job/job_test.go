@@ -28,6 +28,11 @@ var tests = map[string]func(t *testing.T, d *database){
 	"stop":                            testStop,
 	"stop-without-database":           testStopWithoutDatabase,
 	"change-after-the-query":          testChangeAfterTheQuery,
+	"start-while-a-run-ends":          testStartWhileARunEnds,
+	"hooks":                           testHooks,
+	"no-more-times":                   testNoMoreTimes,
+	"without-jobs":                    testWithoutJobs,
+	"database-does-not-answer":        testDatabaseDoesNotAnswer,
 }
 
 func testMigration(t *testing.T, d *database) {
@@ -35,7 +40,8 @@ func testMigration(t *testing.T, d *database) {
 	i := startInstance(t, d.first, w.clock(0), 1, job)
 	for range 3 {
 		w.add(time.Minute)
-		w.settle()
+		// The first statements open a connection, which can take longer than settle.
+		w.until(t, func() bool { return w.waiting() && w.waiting() }, "the instance is busy")
 	}
 	assert.Empty(t, job.all())
 	require.Len(t, i.log.with(""), 1, "one warning")

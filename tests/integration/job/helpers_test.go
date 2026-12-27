@@ -67,18 +67,26 @@ func (w *world) until(t *testing.T, condition func() bool, message string, args 
 func (w *world) idle(t *testing.T, d *database, running ...any) {
 	t.Helper()
 	isIdle := func() bool {
-		w.add(0)
-		time.Sleep(5 * time.Millisecond)
-		for _, c := range w.clocks {
-			if c.waiting.Load() < c.idle.Load() {
-				return false
-			}
+		if !w.waiting() {
+			return false
 		}
 		rows, err := db.Builder[*fs.PluginJob](d.first).Where(db.EQ("plugin", d.plugin), db.GT("lease_until", 0)).Get(context.Background())
 		return err == nil && !slices.ContainsFunc(rows, func(row *fs.PluginJob) bool { return !slices.Contains(running, any(row.Name)) })
 	}
 	// In the first round, the lease of a run that ends can look like a waiting job.
 	w.until(t, func() bool { return isIdle() && isIdle() }, "the instances are busy")
+}
+
+// waiting returns whether each instance has seen the time and only waits for a later one.
+func (w *world) waiting() bool {
+	w.add(0)
+	time.Sleep(5 * time.Millisecond)
+	for _, c := range w.clocks {
+		if c.waiting.Load() < c.idle.Load() {
+			return false
+		}
+	}
+	return true
 }
 
 // settle gives the instances time to do something wrong.

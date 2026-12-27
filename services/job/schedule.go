@@ -24,7 +24,12 @@ func (s *JobService) follow(ctx context.Context, j *job, after time.Time) {
 	clock := s.options.Clock
 	for {
 		at := j.Next(after)
-		if at.IsZero() || !s.sleepUntil(ctx, at) {
+		if at.IsZero() {
+			// The next February 29 on a certain day of the week can be too far away.
+			s.warnf(j, "it does not run anymore, because its schedule has no time in the next years")
+			return
+		}
+		if !s.sleepUntil(ctx, at) {
 			return
 		}
 
@@ -70,8 +75,8 @@ func (s *JobService) due(ctx context.Context, j *job, at, next time.Time) {
 		missingTable := s.reportError(ctx, j, err)
 		switch {
 		case r != nil:
-			// The run gives the place back. StopScheduling waits for this function, so the
-			// run always begins.
+			// The run gives the place back. Stop waits for this function before it waits
+			// for the runs.
 			hasPlace = false
 			s.runs.Go(func() { s.run(r) })
 			return
@@ -159,7 +164,7 @@ func (s *JobService) decide(ctx context.Context, j *job, at time.Time, hasPlace 
 			return nil, false, nil
 		default:
 			r := newRun(j, at, now, row)
-			claimed, err := store.claim(ctx, r, stateRunning, now)
+			claimed, err := store.claim(ctx, r, row, stateRunning, now)
 			if err != nil {
 				return nil, false, err
 			}

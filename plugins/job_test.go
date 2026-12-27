@@ -67,7 +67,7 @@ func TestAddJobErrors(t *testing.T) {
 		`{ name: 5 }`:            "the name must be",
 		`{ name: '' }`:           "the name must be",
 		`{ name: 'a b' }`:        "the name must be",
-		`{ name: '\u00e9' }`:          "the name must be",
+		`{ name: '\u00e9' }`:     "the name must be",
 		`{ name: 'a'.repeat(101), schedule: '@daily', run }`: "the name must be",
 		`{ name: 'clean', run }`:                             "five fields",
 		`{ name: 'clean', run, schedule: 5 }`:                "the schedule must be a string",
@@ -287,6 +287,49 @@ func TestJobMailAfterTheEnd(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	assert.Equal(t, sent, mails.count.Load())
 }
+
+// Run returns at the time limit in any case. The loop itself has to end, too, or it would
+// use a processor for ever.
+func TestJobLoopEndsAtTheTimeLimit(t *testing.T) {
+	t.Parallel()
+	app, _ := newAccessPlugin(t, &fs.Config{}, `
+		const run = () => {
+			for (;;) {
+				$logger().Info('still here');
+				for (const end = Date.now() + 5; Date.now() < end;);
+			}
+		};
+		const Config = config => { config.AddJob({ name: 'job', schedule: '@daily', run, timeout: 1 }); };
+		export default { Config, run };
+	`)
+	log := &countingLogger{Logger: app.Logger()}
+	manager, err := plugins.NewManager(&countingLogApp{app, log}, app.Dir()+"/data/plugins", nil)
+	require.NoError(t, err)
+	require.NoError(t, manager.Config())
+	require.ErrorContains(t, manager.Jobs()[0].Run(t.Context(), scheduledAt, time.Time{}), "the time limit of 1 seconds ended")
+	require.NotZero(t, log.count.Load())
+	assert.Eventually(t, func() bool {
+		count := log.count.Load()
+		time.Sleep(300 * time.Millisecond)
+		return count == log.count.Load()
+	}, 10*time.Second, time.Millisecond, "the loop goes on")
+}
+
+type countingLogApp struct {
+	*fastschema.App
+
+	log logger.Logger
+}
+
+func (a *countingLogApp) Logger() logger.Logger { return a.log }
+
+type countingLogger struct {
+	logger.Logger
+
+	count atomic.Int64
+}
+
+func (l *countingLogger) Info(...any) { l.count.Add(1) }
 
 type countingMailApp struct {
 	*fastschema.App

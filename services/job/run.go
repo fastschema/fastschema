@@ -29,6 +29,7 @@ type run struct {
 	lastSuccessAt time.Time
 }
 
+// newRun returns the run that follows the one in the row.
 func newRun(j *job, at, now time.Time, row *fs.PluginJob) *run {
 	r := &run{job: j, lease: uuid.NewString(), scheduledAt: at, startedAt: now}
 	if row.LastSuccessAt > 0 {
@@ -144,10 +145,15 @@ func (s *JobService) finish(r *run, err error) {
 	// Without the change, the job can only run again when the lease has ended.
 	var storeErr error
 	for try := range 3 {
-		if try > 0 && s.abortCtx.Err() != nil {
-			break // The shutdown does not wait longer.
+		if try > 0 {
+			if s.abortCtx.Err() != nil {
+				break // The shutdown does not wait longer.
+			}
+			select {
+			case <-s.abortCtx.Done(): // This is the last try.
+			case <-time.After(time.Duration(try) * time.Second):
+			}
 		}
-		time.Sleep(time.Duration(try) * time.Second)
 		var ok bool
 		if ok, storeErr = s.store().leased(context.Background(), r, set); storeErr == nil {
 			if !ok {

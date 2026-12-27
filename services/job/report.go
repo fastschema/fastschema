@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/missingtable"
 )
 
 const missingTable = "The table for jobs does not exist. Generate the migration for it and apply it, or set DB_MIGRATION_MODE=auto"
@@ -30,17 +31,9 @@ func (s *JobService) warnAboutInterruption(j *job, row *fs.PluginJob) {
 
 // checkTable warns once if the table does not exist, and returns whether that is so.
 func (s *JobService) checkTable(ctx context.Context) (missing bool) {
-	client, ok := s.app.DB().(interface {
-		HasTable(ctx context.Context, name string) (bool, error)
-	})
-	if !ok {
-		return false
-	}
-
-	ctx, cancel := queryContext(ctx)
+	ctx, cancel := s.store().context(ctx)
 	defer cancel()
-	exists, err := client.HasTable(ctx, fs.PluginJobTable)
-	missing = err == nil && !exists
+	missing = missingtable.Is(ctx, s.app.DB(), fs.PluginJobTable)
 
 	s.reports.mu.Lock()
 	defer s.reports.mu.Unlock()

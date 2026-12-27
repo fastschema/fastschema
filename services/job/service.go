@@ -50,6 +50,10 @@ type Options struct {
 
 var errShutdown = errors.New("canceled, because the app was shut down")
 
+// stopLimit is for the runs that a shutdown cancels: they have to end and to store that.
+// It is the longest time that Stop needs after the end of its context.
+const stopLimit = 3 * time.Second
+
 type JobService struct {
 	app     AppLike
 	jobs    []*job
@@ -60,12 +64,14 @@ type JobService struct {
 	started  bool
 	stopping bool
 
-	stop     context.CancelFunc      // of the schedules
-	abort    context.CancelCauseFunc // of the runs
-	stopCtx  context.Context
-	abortCtx context.Context
-	loops    sync.WaitGroup
-	runs     sync.WaitGroup
+	stop       context.CancelFunc      // of the schedules
+	abort      context.CancelCauseFunc // of the runs
+	endQueries context.CancelFunc      // of all statements
+	stopCtx    context.Context
+	abortCtx   context.Context
+	queryCtx   context.Context
+	loops      sync.WaitGroup
+	runs       sync.WaitGroup
 
 	reports reports
 }
@@ -77,7 +83,12 @@ type job struct {
 }
 
 func New(app AppLike) *JobService {
-	return &JobService{app: app}
+	s := &JobService{app: app}
+	s.stopCtx, s.stop = context.WithCancel(context.Background())
+	s.abortCtx, s.abort = context.WithCancelCause(context.Background())
+	s.queryCtx, s.endQueries = context.WithCancel(context.Background())
+
+	return s
 }
 
 // Configure sets the jobs. It must be called before Start.
@@ -108,33 +119,30 @@ func (s *JobService) Start() {
 	}
 
 	s.started = true
-	s.stopCtx, s.stop = context.WithCancel(context.Background())
-	s.abortCtx, s.abort = context.WithCancelCause(context.Background())
-	s.checkTable(s.stopCtx)
+	// The app does not wait for an answer of the database here.
+	s.loops.Go(func() { s.checkTable(s.stopCtx) })
 	now := s.options.Clock.Now()
 	for _, j := range s.jobs {
 		s.loops.Go(func() { s.follow(s.stopCtx, j, now) })
 	}
 }
 
-// StopScheduling begins no more runs. Those that are running go on.
+// StopScheduling begins no more runs. It does not wait for the statement of a schedule
+// that is on its way, because the database may not answer. If it still claims a job, Stop
+// waits for the run.
 func (s *JobService) StopScheduling() { s.stopScheduling() }
 
 func (s *JobService) stopScheduling() (started bool) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.stopping = true
-	started = s.started
-	s.mu.Unlock()
+	s.stop()
 
-	if started {
-		s.stop()
-		s.loops.Wait()
-	}
-
-	return started
+	return s.started
 }
 
-// Stop waits for the runs until the context ends, and cancels the other ones.
+// Stop waits for the runs until the context ends, and cancels the other ones. It returns
+// at most stopLimit after that, also if the database does not answer.
 func (s *JobService) Stop(ctx context.Context) {
 	if !s.stopScheduling() {
 		return
@@ -142,6 +150,7 @@ func (s *JobService) Stop(ctx context.Context) {
 
 	finished := make(chan struct{})
 	go func() {
+		s.loops.Wait() // They can begin a run.
 		s.runs.Wait()
 		close(finished)
 	}()
@@ -150,6 +159,11 @@ func (s *JobService) Stop(ctx context.Context) {
 	case <-finished:
 	case <-ctx.Done():
 	}
+
 	s.abort(errShutdown)
-	<-finished
+	select {
+	case <-finished:
+	case <-time.After(stopLimit):
+	}
+	s.endQueries()
 }

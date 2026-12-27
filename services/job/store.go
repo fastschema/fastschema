@@ -48,20 +48,36 @@ func jobID(plugin, name string) uuid.UUID {
 }
 
 // store has the queries of the jobs. Each change is one statement, whose condition
-// decides which instance makes it. The changes do not use the model, because hooks for
-// content and the audit log must not see them.
-type store struct{ client db.Client }
+// decides which instance makes it. Hooks and the audit log are for content. They must not
+// see the statements, because an error of a hook would stop all jobs.
+type store struct {
+	client db.Client
+	end    context.Context // of all statements, at the end of a shutdown
+}
 
-func (s *JobService) store() store { return store{s.app.DB()} }
+func (s *JobService) store() store {
+	client := s.app.DB()
+	if hooked, ok := client.(interface{ WithoutHooks() db.Client }); ok {
+		client = hooked.WithoutHooks()
+	}
 
-// queryContext is not canceled by a shutdown, because the answer to a statement that has
-// changed something must not be lost.
-func queryContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(ctx), queryTimeout)
+	return store{client: client, end: s.queryCtx}
+}
+
+// context is not canceled when a shutdown begins, because the answer to a statement that
+// has changed something must not be lost.
+func (s store) context(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), queryTimeout)
+	stop := context.AfterFunc(s.end, cancel)
+
+	return ctx, func() {
+		stop()
+		cancel()
+	}
 }
 
 func (s store) exec(ctx context.Context, builder sql.Querier) (changed bool, err error) {
-	ctx, cancel := queryContext(ctx)
+	ctx, cancel := s.context(ctx)
 	defer cancel()
 	query, args := builder.Query()
 	result, err := s.client.Exec(ctx, query, args...)
@@ -79,15 +95,21 @@ func (s store) update(id uuid.UUID) *sql.UpdateBuilder {
 
 // rows returns the stored rows of the jobs by their ID.
 func (s store) rows(ctx context.Context, ids ...any) (map[uuid.UUID]*fs.PluginJob, error) {
-	ctx, cancel := queryContext(ctx)
+	ctx, cancel := s.context(ctx)
 	defer cancel()
-	rows, err := db.Builder[*fs.PluginJob](s.client).Where(db.In("id", ids)).Get(ctx)
+	build := sql.Dialect(s.client.Dialect())
+	query, args := build.Select("plugin", "name", "due_at", "scheduled_at", "started_at", "finished_at", "duration_ms",
+		"state", "error", "last_success_at", "lease", "lease_until").
+		From(build.Table(fs.PluginJobTable)).Where(sql.In("id", ids...)).Query()
+	rows, err := db.Query[*fs.PluginJob](ctx, s.client, query, args...)
 	if err != nil {
 		return nil, err
 	}
 
 	result := make(map[uuid.UUID]*fs.PluginJob, len(rows))
 	for _, row := range rows {
+		// The databases return an ID in different types.
+		row.ID = jobID(row.Plugin, row.Name)
 		result[row.ID] = row
 	}
 
@@ -136,8 +158,9 @@ func (s store) skip(ctx context.Context, j *job, at, now time.Time) (bool, error
 }
 
 // claim takes the job, unless it runs or the scheduled time is decided. For a run that
-// somebody starts by hand, the time is the current one and decides nothing.
-func (s store) claim(ctx context.Context, r *run, state string, now time.Time) (bool, error) {
+// somebody starts by hand, the time is the current one and decides nothing. The last run
+// must still be the one of the row, because the new run knows its result from there.
+func (s store) claim(ctx context.Context, r *run, row *fs.PluginJob, state string, now time.Time) (bool, error) {
 	update := s.update(r.job.id).
 		Set("scheduled_at", r.scheduledAt.UnixMilli()).
 		Set("started_at", now.UnixMilli()).
@@ -147,7 +170,10 @@ func (s store) claim(ctx context.Context, r *run, state string, now time.Time) (
 		Set("error", "").
 		Set("lease", r.lease).
 		Set("lease_until", now.Add(leaseTime).UnixMilli()).
-		Where(sql.LT("lease_until", now.UnixMilli()))
+		Where(sql.And(
+			sql.LT("lease_until", now.UnixMilli()),
+			sql.EQ("started_at", row.StartedAt), sql.EQ("finished_at", row.FinishedAt),
+		))
 	if !r.manual {
 		update.Set("due_at", r.scheduledAt.UnixMilli()).Where(undecided(r.scheduledAt, now))
 	}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/missingtable"
 )
 
 // CreateResource adds the routes for the jobs, if there are any. Every handler checks
@@ -119,11 +120,7 @@ func (s *JobService) Run(c fs.Context, _ any) (*JobInfo, error) {
 }
 
 func (s *JobService) failed(c fs.Context, err error) error {
-	if s.checkTable(c) {
-		return errors.ServiceUnavailable(missingTable)
-	}
-
-	return errors.InternalServerError().Wrap(err)
+	return missingtable.Error(c, s.app.DB(), err, missingTable, fs.PluginJobTable)
 }
 
 // pathArg returns a part of the path, which is still encoded.
