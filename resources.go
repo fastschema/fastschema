@@ -17,6 +17,8 @@ type AppConfig struct {
 	Resources []*fs.Resource   `json:"resources"`
 	// Webhooks tells a root user that webhooks are on.
 	Webhooks bool `json:"webhooks,omitempty"`
+	// PluginJobs tells a root user that a plugin has a job.
+	PluginJobs bool `json:"plugin_jobs,omitempty"`
 }
 
 // Brand is the public white-label payload served to guests so the login and
@@ -128,17 +130,20 @@ func (a *App) createResources() {
 	a.services.File().CreateResource(a.api)
 	a.services.Tool().CreateResource(a.api)
 	a.services.Webhook().CreateResource(a.api)
+	a.services.Job().CreateResource(a.api)
 
 	a.api.Add(fs.Get("config", func(c fs.Context, _ any) (*AppConfig, error) {
 		schemas, err := a.services.Schema().List(c, nil)
 		if err != nil {
 			return nil, err
 		}
+		isRoot := c.User() != nil && c.User().IsRoot()
 		return &AppConfig{
-			Version:   Version,
-			Schemas:   schemas,
-			Resources: a.ResourcesList(),
-			Webhooks:  a.config.WebhookConfig.IsEnabled() && c.User() != nil && c.User().IsRoot(),
+			Version:    Version,
+			Schemas:    schemas,
+			Resources:  a.ResourcesList(),
+			Webhooks:   a.config.WebhookConfig.IsEnabled() && isRoot,
+			PluginJobs: a.services.Job().HasJobs() && isRoot,
 		}, nil
 	}))
 
@@ -186,6 +191,7 @@ func (a *App) ResourcesList() []*fs.Resource {
 	// This list is for the permissions of roles, and only root users can manage these.
 	apiGroup.Remove("api-key")
 	apiGroup.Remove("webhook")
+	apiGroup.Remove("plugin-job")
 
 	contentGroup := apiGroup.Group("content")
 	realtimeContentGroup := apiGroup.Group("realtime").Group("content")
