@@ -64,6 +64,88 @@ func TestWebhookLargeRecord(t *testing.T) {
 	assert.Contains(t, delivery.Payload, `"data":{"id":"`+delivery.RecordID+`"},"truncated":true`)
 }
 
+// A bulk change must not fill the database with copies of large records. No event is
+// lost, and the next change has its data again.
+func TestWebhookBulkChangeOfLargeRecords(t *testing.T) {
+	const count, limit = 60, 8 << 20
+	a := newWebhookApp(t)
+	articles := utils.Must(a.DB().Model("article"))
+	for i := range count {
+		_, err := articles.Create(t.Context(), entity.New().Set("title", fmt.Sprint(i)).Set("body", strings.Repeat("x", 200<<10)))
+		require.NoError(t, err)
+	}
+	a.createWebhook("article")
+	a.createWebhook("*")
+	for range 2 {
+		_, err := a.DB().Exec(t.Context(), "DELETE FROM _webhook_deliveries")
+		require.NoError(t, err)
+		_, err = articles.Mutation().Update(t.Context(), entity.New().Set("title", "changed"))
+		require.NoError(t, err)
+
+		size, full, records := 0, 0, map[string]int{}
+		for _, delivery := range a.deliveries() {
+			records[delivery.RecordID]++
+			size += len(delivery.Payload)
+			assert.Contains(t, delivery.Payload, `"changed":[`)
+			if strings.Contains(delivery.Payload, `"truncated":true`) {
+				assert.Contains(t, delivery.Payload, `"data":{"id":"`+delivery.RecordID+`"}`)
+			} else {
+				full++
+				assert.Contains(t, delivery.Payload, `"title":"changed"`)
+			}
+		}
+		require.Len(t, records, count)
+		for _, n := range records {
+			assert.Equal(t, 2, n)
+		}
+		assert.LessOrEqual(t, size, limit+2*count*1000)
+		assert.Equal(t, limit/(201<<10), full)
+	}
+}
+
+// SQLite has one writer at a time, so the sender must not have a transaction for every
+// message.
+func TestWebhookSenderWritesTogether(t *testing.T) {
+	const count = 600
+	a := newWebhookApp(t, func(config *fs.Config) {
+		config.DBConfig = &db.Config{Driver: "sqlite", Name: config.Dir + "/test.db", LogQueries: true, Logger: config.Logger}
+	})
+	a.createWebhook("article")
+	require.NoError(t, db.WithTx(a.DB(), t.Context(), func(tx db.Client) error {
+		for i := range count {
+			if _, err := db.Builder[*entity.Entity](tx, "article").Create(t.Context(), entity.New().Set("title", fmt.Sprint(i))); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	before := len(a.log.Messages)
+	a.start()
+	a.target.wait(t, count)
+	require.Eventually(t, func() bool {
+		n, err := db.Builder[*fs.WebhookDelivery](a.DB()).Where(db.EQ("status", "success")).Count(t.Context())
+		return err == nil && n == count
+	}, 8*time.Second, 50*time.Millisecond)
+	ctx, err := contextFor(5 * time.Second)
+	require.NoError(t, err)
+	a.Services().Webhook().Stop(ctx)
+
+	writes := 0
+	for _, message := range a.log.Messages[before:] {
+		text := message.String()
+		if strings.Contains(text, "committed") || strings.Contains(text, "driver.Exec: query=UPDATE `_webhook_deliveries`") {
+			writes++
+		}
+	}
+	t.Logf("%d writes for %d messages", writes, count)
+	assert.NotZero(t, writes)
+	assert.Less(t, writes, count/5)
+	assert.Len(t, a.target.all(), count)
+	for _, delivery := range a.deliveries() {
+		assert.Equal(t, int64(1), delivery.Attempts)
+	}
+}
+
 // Two instances share the database: every delivery is sent once.
 func TestWebhookTwoInstances(t *testing.T) {
 	a := newWebhookApp(t)

@@ -33,19 +33,24 @@ type sender struct {
 	service *WebhookService
 
 	wake     chan struct{}
+	ctx      context.Context    // ends when no more requests may begin
 	stop     context.CancelFunc // of the loop
 	stopped  chan struct{}
 	abort    context.CancelFunc // of the requests
 	abortCtx context.Context
 	requests sync.WaitGroup
+	results  *resultWriter
+	close    sync.Once // of the results
 
 	mu      sync.Mutex
 	running map[uuid.UUID]int
+	sizes   map[uuid.UUID]int // of the next batch
 	total   int
 
 	served  map[uuid.UUID]uint64 // when a webhook had its last turn
 	turn    uint64
 	refresh time.Time
+	backlog time.Time // when it was checked
 	lastErr string
 }
 
@@ -62,9 +67,9 @@ func (ws *WebhookService) Start() {
 	ctx, stop := context.WithCancel(context.Background())
 	abortCtx, abort := context.WithCancel(context.Background())
 	ws.sender = &sender{
-		service: ws, wake: make(chan struct{}, 1), stop: stop, stopped: make(chan struct{}),
-		abort: abort, abortCtx: abortCtx, refresh: time.Now(),
-		running: map[uuid.UUID]int{}, served: map[uuid.UUID]uint64{},
+		service: ws, wake: make(chan struct{}, 1), ctx: ctx, stop: stop, stopped: make(chan struct{}),
+		abort: abort, abortCtx: abortCtx, results: newResultWriter(ws), refresh: time.Now(),
+		running: map[uuid.UUID]int{}, sizes: map[uuid.UUID]int{}, served: map[uuid.UUID]uint64{},
 	}
 	go ws.sender.run(ctx)
 }
@@ -98,6 +103,7 @@ func (ws *WebhookService) Stop(ctx context.Context) {
 	}
 	s.abort()
 	<-finished
+	s.close.Do(s.results.close)
 }
 
 func (ws *WebhookService) currentSender() *sender {
@@ -129,7 +135,13 @@ func (s *sender) run(ctx context.Context) {
 			s.refresh = time.Now()
 		}
 
-		err := s.dispatch(ctx)
+		var backlogErr error
+		if time.Since(s.backlog) >= backlogInterval {
+			backlogErr = s.service.turnOffBacklogs(ctx)
+			s.backlog = time.Now()
+		}
+
+		err := errors.Join(backlogErr, s.dispatch(ctx))
 		switch {
 		case err == nil:
 			s.lastErr = ""
@@ -152,7 +164,7 @@ func (s *sender) dispatch(ctx context.Context) error {
 		return nil // the end of a request wakes the loop
 	}
 
-	client := s.service.app.DB()
+	client, changes := s.service.app.DB(), s.service.changes.Load()
 	webhooks, err := s.due(ctx, client)
 	if err != nil {
 		return err
@@ -167,7 +179,7 @@ func (s *sender) dispatch(ctx context.Context) error {
 			continue
 		}
 
-		deliveries, err := s.claim(ctx, client, webhook, limit)
+		deliveries, err := s.claim(ctx, client, webhook, limit*s.batchSize(webhook))
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -175,9 +187,12 @@ func (s *sender) dispatch(ctx context.Context) error {
 
 		s.turn++
 		s.served[webhook.ID] = s.turn
-		for _, delivery := range deliveries {
+		if len(deliveries) == 0 {
+			continue
+		}
+		for batch := range slices.Chunk(deliveries, (len(deliveries)+limit-1)/limit) {
 			s.begin(webhook.ID)
-			go s.send(webhook, delivery)
+			go s.send(webhook, batch, changes)
 		}
 	}
 
@@ -240,9 +255,4 @@ func (s *sender) end(webhook uuid.UUID) {
 
 	s.requests.Done()
 	s.service.wake()
-}
-
-func (s *sender) send(webhook *fs.Webhook, delivery *fs.WebhookDelivery) {
-	defer s.end(webhook.ID)
-	s.service.attempt(s.abortCtx, webhook, delivery)
 }

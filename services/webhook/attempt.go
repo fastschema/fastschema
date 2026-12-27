@@ -20,8 +20,19 @@ const (
 	storeAttempts = 3
 )
 
-// attempt sends a claimed delivery and stores the result.
+// attempt sends a claimed delivery and stores the result at once.
 func (ws *WebhookService) attempt(ctx context.Context, webhook *fs.Webhook, delivery *fs.WebhookDelivery) {
+	ws.deliver(ctx, webhook, delivery, func(r result) { ws.storeResults(r) })
+}
+
+// deliver sends a claimed delivery and calls store with the result. It returns whether
+// the receiver has accepted the message.
+func (ws *WebhookService) deliver(
+	ctx context.Context,
+	webhook *fs.Webhook,
+	delivery *fs.WebhookDelivery,
+	store func(result),
+) bool {
 	maxAttempts := int64(ws.config.Attempts())
 	if delivery.Event == testEvent {
 		maxAttempts = 1
@@ -29,46 +40,40 @@ func (ws *WebhookService) attempt(ctx context.Context, webhook *fs.Webhook, deli
 
 	// The process has ended during the last attempt.
 	if delivery.Attempts > maxAttempts {
-		ws.store(delivery, func(ctx context.Context) error {
-			return updateClaimed(ctx, ws.app.DB(), delivery, func(update *sql.UpdateBuilder) {
-				update.Set("status", statusFailed).Set("finished_at", time.Now().UnixMilli()).
-					Set("attempts", maxAttempts).Set("error", "the result of the last attempt is not known")
-			})
-		})
-		return
+		store(result{delivery, func(update *sql.UpdateBuilder) {
+			update.Set("status", statusFailed).Set("finished_at", time.Now().UnixMilli()).
+				Set("attempts", maxAttempts).Set("error", "the result of the last attempt is not known")
+		}})
+		return false
 	}
 
 	a := ws.request(ctx, webhook, delivery)
 	if a.err != "" && ctx.Err() != nil {
 		// The app is shutting down, that is not the fault of the receiver.
-		ws.store(delivery, func(ctx context.Context) error {
-			return updateClaimed(ctx, ws.app.DB(), delivery, func(update *sql.UpdateBuilder) {
-				update.Add("attempts", -1).Set("next_attempt_at", time.Now().UnixMilli())
-			})
-		})
-		return
+		store(result{delivery, giveBack})
+		return false
 	}
 
 	now := time.Now()
 	gone := a.status == http.StatusGone
-	ws.store(delivery, func(ctx context.Context) error {
-		return updateClaimed(ctx, ws.app.DB(), delivery, func(update *sql.UpdateBuilder) {
-			update.Set("response_status", a.status).Set("duration_ms", a.duration.Milliseconds()).
-				Set("error", a.err).Set("response_body", a.body)
-			switch {
-			case a.err == "":
-				update.Set("status", statusSuccess).Set("finished_at", now.UnixMilli())
-			case gone || delivery.Attempts >= maxAttempts:
-				update.Set("status", statusFailed).Set("finished_at", now.UnixMilli())
-			default:
-				update.Set("next_attempt_at", now.Add(retryDelay(delivery.Attempts, a.retryAfter)).UnixMilli())
-			}
-		})
-	})
+	store(result{delivery, func(update *sql.UpdateBuilder) {
+		update.Set("response_status", a.status).Set("duration_ms", a.duration.Milliseconds()).
+			Set("error", a.err).Set("response_body", a.body)
+		switch {
+		case a.err == "":
+			update.Set("status", statusSuccess).Set("finished_at", now.UnixMilli())
+		case gone || delivery.Attempts >= maxAttempts:
+			update.Set("status", statusFailed).Set("finished_at", now.UnixMilli())
+		default:
+			update.Set("next_attempt_at", now.Add(retryDelay(delivery.Attempts, a.retryAfter)).UnixMilli())
+		}
+	}})
 
 	if delivery.Event != testEvent {
 		ws.store(delivery, func(ctx context.Context) error { return ws.countResult(ctx, webhook, a, now) })
 	}
+
+	return a.err == ""
 }
 
 // store runs a query that nobody waits for, with some retries: if a result is not
@@ -149,6 +154,6 @@ func (ws *WebhookService) turnOff(ctx context.Context, webhook *fs.Webhook, reas
 		ws.app.Logger().Warn(fmt.Sprintf("webhook: '%s' (%s) is turned off. %s", webhook.Name, webhook.ID, reason))
 	}
 
-	ws.Refresh(ctx)
+	ws.changed(ctx)
 	return nil
 }

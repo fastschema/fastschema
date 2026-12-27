@@ -50,6 +50,9 @@ func (ws *WebhookService) Record(ctx context.Context, tx db.Client, mutation *db
 	writer := &deliveryWriter{ctx: ctx, tx: tx}
 	now := time.Now()
 	err := ws.eachRecord(ctx, tx, mutation, func(id any, data *entity.Entity, changed []string) error {
+		if writer.full {
+			data = nil
+		}
 		message, err := newMessage(event, mutation.Schema, now, id, data, changed)
 		if err != nil {
 			return err

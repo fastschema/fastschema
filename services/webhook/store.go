@@ -58,12 +58,14 @@ func insertDeliveries(ctx context.Context, client db.Client, deliveries ...*fs.W
 	return err
 }
 
-// deliveryWriter inserts deliveries in batches.
+// deliveryWriter inserts the deliveries of a mutation in batches.
 type deliveryWriter struct {
 	ctx     context.Context
 	tx      db.Client
 	pending []*fs.WebhookDelivery
-	size    int
+	size    int  // of the pending payloads
+	total   int  // of all payloads
+	full    bool // the payloads after that have only the ID of the record
 }
 
 func (w *deliveryWriter) add(webhook uuid.UUID, m *message) error {
@@ -72,11 +74,13 @@ func (w *deliveryWriter) add(webhook uuid.UUID, m *message) error {
 		return err
 	}
 
+	w.full = w.full || w.total+payloadSize(m.rest) > maxMutationSize
 	delivery := &fs.WebhookDelivery{
 		ID: id, WebhookID: webhook, Event: m.event, SchemaName: m.schema, RecordID: m.recordID,
-		Payload: m.payload(id), Status: statusPending, NextAttemptAt: time.Now().UnixMilli(),
+		Payload: payload(id, utils.If(w.full, m.short, m.rest)), Status: statusPending, NextAttemptAt: time.Now().UnixMilli(),
 	}
-	w.pending, w.size = append(w.pending, delivery), w.size+len(delivery.Payload)
+	size := len(delivery.Payload)
+	w.pending, w.size, w.total = append(w.pending, delivery), w.size+size, w.total+size
 	if len(w.pending) >= maxInsertRows || w.size >= maxInsertSize {
 		return w.flush()
 	}
@@ -141,7 +145,8 @@ func parseID(value any) (id uuid.UUID, err error) {
 	return id, id.Scan(value)
 }
 
-// claim takes up to limit due deliveries of a webhook. Until the lease ends, no other
+// claim takes up to limit due deliveries of a webhook, and returns their IDs and the
+// lease. Until the lease ends, no other
 // instance sends them. It counts as an attempt now, so that a delivery which ends the
 // process is not sent forever.
 //
@@ -191,6 +196,7 @@ func claim(
 		if claimed > 0 {
 			return db.Builder[*fs.WebhookDelivery](client).
 				Where(db.In("id", ids), db.EQ("lease", token)).
+				Select("id", "lease").
 				Get(ctx)
 		}
 	}

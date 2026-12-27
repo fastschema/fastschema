@@ -38,6 +38,9 @@ type WebhookService struct {
 	refreshMu    sync.Mutex // held while the subscriptions are loaded
 	refreshError string     // the last one, to report it once
 	active       atomic.Pointer[[]subscription]
+	changes      atomic.Int64 // counts the changes of webhooks by this instance
+
+	maxPending int
 
 	senderMu sync.Mutex // protects sender
 	sender   *sender
@@ -57,7 +60,7 @@ func (s *subscription) wants(schemaName, event string) bool {
 }
 
 func New(app AppLike) *WebhookService {
-	return &WebhookService{app: app, tests: make(chan struct{}, maxTests)}
+	return &WebhookService{app: app, tests: make(chan struct{}, maxTests), maxPending: defaultMaxPending}
 }
 
 // Configure turns the webhooks on, if the config says so.
@@ -96,6 +99,12 @@ func (ws *WebhookService) Refresh(ctx context.Context) {
 		subscriptions = append(subscriptions, subscription{webhook.ID, webhook.Schemas, webhook.Events})
 	}
 	ws.active.Store(&subscriptions)
+}
+
+// changed applies the change of a webhook. The sender must not use the old one anymore.
+func (ws *WebhookService) changed(ctx context.Context) {
+	ws.changes.Add(1)
+	ws.Refresh(ctx)
 }
 
 // subscribers returns the active webhooks that want the event.

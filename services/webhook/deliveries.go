@@ -162,15 +162,15 @@ func (ws *WebhookService) Test(c fs.Context, _ any) (*DeliveryInfo, error) {
 		return nil, ws.failed(c, err)
 	}
 	now := time.Now()
-	test := &message{event: testEvent}
-	if err := test.encode(messageBody{
+	content, err := encode(messageBody{
 		Type: testEvent, CreatedAt: now.UTC().Format(timeFormat), Data: map[string]any{"webhook_id": webhook.ID},
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, ws.failed(c, err)
 	}
 
 	delivery := &fs.WebhookDelivery{
-		ID: id, WebhookID: webhook.ID, Event: testEvent, Payload: test.payload(id), Status: statusPending,
+		ID: id, WebhookID: webhook.ID, Event: testEvent, Payload: payload(id, content), Status: statusPending,
 		Attempts: 1, Lease: uuid.NewString(), LastAttemptAt: now.UnixMilli(),
 		NextAttemptAt: now.Add(ws.lease()).UnixMilli(),
 	}

@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -73,7 +74,8 @@ func (ws *WebhookService) validate(input *WebhookInput, current *fs.Webhook) (*e
 	if input.Active != nil {
 		data.Set("active", *input.Active)
 		if *input.Active && current != nil && !current.Active {
-			data.Set("failures", 0).Set("failing_since", 0).Set("disabled_reason", "")
+			data.Set("failures", 0).Set("failing_since", 0).Set("disabled_reason", "").
+				Set("activated_at", time.Now().UnixMilli())
 		}
 	}
 

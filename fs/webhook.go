@@ -45,6 +45,9 @@ type Webhook struct {
 	FailingSince   int64  `json:"failing_since" fs:"default=0"`
 	DisabledReason string `json:"disabled_reason,omitempty" fs:"type=text;optional"`
 
+	// ActivatedAt is when it was turned on the last time, in milliseconds since 1970.
+	ActivatedAt int64 `json:"activated_at" fs:"default=0"`
+
 	CreatedAt *time.Time `json:"created_at,omitempty"`
 	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 	DeletedAt *time.Time `json:"deleted_at,omitempty"`

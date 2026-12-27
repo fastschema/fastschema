@@ -60,12 +60,12 @@ func (ws *WebhookService) Create(c fs.Context, input *WebhookInput) (*WebhookInf
 	if data.Get("active") == nil {
 		data.Set("active", true)
 	}
-	data.Set("secret", encrypted).Set("created_by", c.User().ID)
+	data.Set("secret", encrypted).Set("created_by", c.User().ID).Set("activated_at", time.Now().UnixMilli())
 	created, err := db.Create[*fs.Webhook](c, ws.app.DB(), data)
 	if err != nil {
 		return nil, ws.failed(c, err)
 	}
-	ws.Refresh(c)
+	ws.changed(c)
 
 	return ws.withSecret(c, created.ID, secret)
 }
@@ -85,7 +85,7 @@ func (ws *WebhookService) Update(c fs.Context, input *WebhookInput) (*WebhookInf
 		if _, err := db.Update[*fs.Webhook](c, ws.app.DB(), data, []*db.Predicate{db.EQ("id", current.ID)}); err != nil {
 			return nil, ws.failed(c, err)
 		}
-		ws.Refresh(c)
+		ws.changed(c)
 		ws.wake()
 	}
 
@@ -115,7 +115,7 @@ func (ws *WebhookService) Delete(c fs.Context, _ any) (*WebhookInfo, error) {
 	if err != nil {
 		return nil, ws.failed(c, err)
 	}
-	ws.Refresh(c)
+	ws.changed(c)
 
 	return describeWebhook(current), nil
 }
@@ -154,6 +154,7 @@ func (ws *WebhookService) Rotate(c fs.Context, _ any) (*WebhookInfo, error) {
 	if affected == 0 {
 		return nil, errors.UnprocessableEntity("The secret was rotated by another request at the same time")
 	}
+	ws.changed(c)
 
 	return ws.withSecret(c, current.ID, secret)
 }

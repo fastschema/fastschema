@@ -1,6 +1,7 @@
 package webhookservice
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -251,3 +252,95 @@ func TestEventOfUnreadableRecord(t *testing.T) {
 }
 
 func idText(id any) string { return id.(uuid.UUID).String() }
+
+// Too many waiting messages turn a webhook off, but only those since it was turned on.
+func TestTurnOffBacklogs(t *testing.T) {
+	ws, app := newTestService(t, fs.WebhookConfig{})
+	ws.maxPending = 3
+	hook, other := app.createWebhook(t, "https://a.example/"), app.createWebhook(t, "https://b.example/")
+	add := func(webhook uuid.UUID, created time.Time, status string) {
+		id := firstID(created)
+		copy(id[9:], utils.Must(uuid.New().MarshalBinary()))
+		require.NoError(t, insertDeliveries(t.Context(), app.client, &fs.WebhookDelivery{ID: id, WebhookID: webhook, Event: "content.create", Status: status}))
+	}
+	check := func(id uuid.UUID) *fs.Webhook {
+		require.NoError(t, ws.turnOffBacklogs(t.Context()))
+		return app.webhook(t, id)
+	}
+	now := time.Now()
+	for range 3 {
+		add(hook.ID, now, statusPending)
+		add(hook.ID, now, statusSuccess)
+	}
+	assert.True(t, check(hook.ID).Active, "the limit is not exceeded")
+	add(hook.ID, now, statusPending)
+	ws.Refresh(t.Context())
+	require.Len(t, ws.subscribers("note", contentEvents[0]), 2)
+	current := check(hook.ID)
+	assert.False(t, current.Active)
+	assert.Contains(t, current.DisabledReason, "More than 3 messages were waiting")
+	assert.Contains(t, app.log.Last().String(), "is turned off. More than 3 messages")
+	assert.Equal(t, []uuid.UUID{other.ID}, ws.subscribers("note", contentEvents[0]))
+	assert.True(t, app.webhook(t, other.ID).Active)
+
+	app.set(t, fs.WebhookTable, func(u *sql.UpdateBuilder) {
+		u.Set("active", true).Set("activated_at", now.Add(time.Second).UnixMilli())
+	})
+	assert.True(t, check(hook.ID).Active, "the old messages can be sent now")
+	for range 4 {
+		add(hook.ID, now.Add(2*time.Second), statusPending)
+	}
+	assert.False(t, check(hook.ID).Active)
+}
+
+// The rest of a batch is given back as if it had not been claimed.
+func TestBatchEndsWithFailure(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if requests++; requests == 2 {
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer server.Close()
+	ws, app := newTestService(t, fs.WebhookConfig{})
+	hook := app.createWebhook(t, server.URL)
+	ws.Refresh(t.Context())
+	for range 5 {
+		_, err := db.Builder[*entity.Entity](app.client, "note").Create(t.Context(), entity.New().Set("title", "one"))
+		require.NoError(t, err)
+	}
+	s := &sender{
+		service: ws, ctx: t.Context(), abortCtx: t.Context(), wake: make(chan struct{}, 1), results: newResultWriter(ws),
+		running: map[uuid.UUID]int{}, sizes: map[uuid.UUID]int{hook.ID: 50}, served: map[uuid.UUID]uint64{},
+	}
+	deliveries, err := claim(t.Context(), app.client, hook.ID, 5, time.Minute)
+	require.NoError(t, err)
+	require.Len(t, deliveries, 5)
+	s.begin(hook.ID)
+	s.send(hook, deliveries, 0)
+	s.results.close()
+
+	assert.Equal(t, 2, requests)
+	assert.Equal(t, 1, s.batchSize(hook))
+	counts := map[string]int{}
+	stored, err := db.Builder[*fs.WebhookDelivery](app.client).Get(t.Context())
+	require.NoError(t, err)
+	for _, delivery := range stored {
+		assert.Empty(t, delivery.Lease)
+		counts[fmt.Sprintf("%s %d", delivery.Status, delivery.Attempts)]++
+	}
+	assert.Equal(t, map[string]int{"success 1": 1, "pending 1": 1, "pending 0": 3}, counts)
+	assert.Equal(t, int64(1), app.webhook(t, hook.ID).Failures)
+
+	// A change of the webhook ends a batch, too.
+	hook = app.webhook(t, hook.ID)
+	deliveries, err = claim(t.Context(), app.client, hook.ID, 5, time.Minute)
+	require.NoError(t, err)
+	require.Len(t, deliveries, 3)
+	s.results = newResultWriter(ws)
+	ws.changed(t.Context())
+	s.begin(hook.ID)
+	s.send(hook, deliveries, 0)
+	s.results.close()
+	assert.Equal(t, 3, requests, "only the first one")
+}
