@@ -62,3 +62,23 @@ func TestResultsWaitTogether(t *testing.T) {
 		assert.Zero(t, delivery.Attempts)
 	}
 }
+
+// Messages that are given back can be sent at once, but only when that is stored.
+func TestReleaseWakesSender(t *testing.T) {
+	ws, app := newTestService(t, fs.WebhookConfig{})
+	hook := app.createWebhook(t, "https://a.example/")
+	ws.Refresh(t.Context())
+	pendingNotes(t, app, 2)
+	deliveries, err := claim(t.Context(), app.client, hook.ID, 2, time.Minute)
+	require.NoError(t, err)
+	require.Len(t, deliveries, 2)
+	end := beginBulkChange(ws)
+	s := newSender(ws)
+	ws.sender = s
+	s.release(deliveries)
+	time.Sleep(2 * resultDelay)
+	assert.Empty(t, s.wake, "they are not stored yet")
+	end()
+	s.results.close()
+	assert.Len(t, s.wake, 1)
+}

@@ -87,7 +87,7 @@ func (s *sender) sendOne(webhook *fs.Webhook, delivery *fs.WebhookDelivery) bool
 	}
 
 	return s.service.deliver(s.abortCtx, webhook, stored[0], func(r result) {
-		s.results.add(result{delivery, r.set}) // without the payload, because it may wait
+		s.results.add(result{delivery: delivery, set: r.set}) // without the payload, because it may wait
 	})
 }
 
@@ -95,7 +95,7 @@ func (s *sender) sendOne(webhook *fs.Webhook, delivery *fs.WebhookDelivery) bool
 // results, because every writer more would make the results wait longer for their turn.
 func (s *sender) release(deliveries []*fs.WebhookDelivery) {
 	for _, delivery := range deliveries {
-		s.results.add(result{delivery, giveBack})
+		s.results.add(result{delivery: delivery, set: giveBack, released: true})
 	}
 }
 

@@ -23,6 +23,7 @@ const (
 type result struct {
 	delivery *fs.WebhookDelivery
 	set      func(update *sql.UpdateBuilder)
+	released bool // it can be claimed again at once
 }
 
 // resultWriter stores results together. SQLite has one writer at a time, and each
@@ -48,10 +49,15 @@ func (w *resultWriter) run() {
 	for first := range w.results {
 		results := w.collect(first)
 		w.service.pace.run(w.ctx, waitLimit(), func() {
-			for chunk := range slices.Chunk(w.more(results), maxResults) {
+			results = w.more(results)
+			for chunk := range slices.Chunk(results, maxResults) {
 				w.service.storeResults(chunk...)
 			}
 		})
+		// The end of their batch was too early for the sender to find them.
+		if slices.ContainsFunc(results, func(r result) bool { return r.released }) {
+			w.service.wake()
+		}
 	}
 }
 
