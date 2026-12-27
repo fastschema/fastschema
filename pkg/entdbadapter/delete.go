@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	"github.com/fastschema/fastschema/db"
@@ -16,9 +17,10 @@ import (
 func (m *Mutation) Delete(ctx context.Context) (affected int, err error) {
 	var hooks = &db.Hooks{}
 	var originalEntities []*entity.Entity
+	recorders := m.recorders(db.MutationDelete)
 	if m.client != nil {
 		hooks = m.client.Hooks()
-		if len(hooks.PostDBDelete) > 0 {
+		if len(hooks.PostDBDelete) > 0 || len(recorders) > 0 {
 			originalEntities, err = m.model.Query(*m.predicates...).Get(ctx)
 			if err != nil {
 				return 0, err
@@ -42,10 +44,9 @@ func (m *Mutation) Delete(ctx context.Context) (affected int, err error) {
 	}
 
 	if m.client != nil && m.client.Config().UseSoftDeletes {
-		if affected, err = m.model.
-			Mutation().
-			Where(m.withoutTrashed()...).
-			Update(ctx, entity.New().Set("deleted_at", time.Now())); err != nil {
+		predicates := m.withoutTrashed()
+		update := &Mutation{client: m.model.client, model: m.model, predicates: &predicates, softDelete: true}
+		if affected, err = update.Update(ctx, entity.New().Set("deleted_at", time.Now())); err != nil {
 			return 0, fmt.Errorf("soft delete error: %w", err)
 		}
 
@@ -77,7 +78,12 @@ func (m *Mutation) Delete(ctx context.Context) (affected int, err error) {
 		}
 	}
 
-	affected, err = sqlgraph.DeleteNodes(ctx, entAdapter.Driver(), deleteSpec)
+	affected, err = m.record(ctx, recorders, &db.RecordedMutation{
+		Action:    db.MutationDelete,
+		Originals: originalEntities,
+	}, func(driver dialect.Driver) (int, error) {
+		return sqlgraph.DeleteNodes(ctx, driver, deleteSpec)
+	})
 	if err != nil {
 		return 0, fmt.Errorf("delete nodes error: %w", err)
 	}

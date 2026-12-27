@@ -104,6 +104,9 @@ type Hooks struct {
 	PostDBUpdate []PostDBUpdate
 	PreDBDelete  []PreDBDelete
 	PostDBDelete []PostDBDelete
+
+	// Recorders store something in the transaction of a mutation.
+	Recorders []MutationRecorder
 }
 
 func (h *Hooks) Clone() *Hooks {
@@ -118,6 +121,7 @@ func (h *Hooks) Clone() *Hooks {
 		PreDBDelete:  append([]PreDBDelete{}, h.PreDBDelete...),
 		PreDBExec:    slices.Clone(h.PreDBExec),
 		PostDBExec:   slices.Clone(h.PostDBExec),
+		Recorders:    slices.Clone(h.Recorders),
 	}
 }
 

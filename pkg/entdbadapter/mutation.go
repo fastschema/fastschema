@@ -18,6 +18,7 @@ type Mutation struct {
 	updateSpec             *sqlgraph.UpdateSpec
 	predicates             *[]*db.Predicate
 	shouldUpdateTimestamps bool
+	softDelete             bool // the update is a soft delete
 }
 
 // Where adds a predicate to the mutation

@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 
+	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
+	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/expr"
 	"github.com/fastschema/fastschema/pkg/utils"
@@ -32,10 +34,13 @@ func (m *Mutation) Update(ctx context.Context, e *entity.Entity) (affected int, 
 		return 0, err
 	}
 
+	action := utils.If(m.softDelete, db.MutationDelete, db.MutationUpdate)
+	recorders := m.recorders(action)
+
 	var originalEntities []*entity.Entity
 	if m.client != nil {
 		hooks := m.client.Hooks()
-		if len(hooks.PostDBUpdate) > 0 {
+		if len(hooks.PostDBUpdate) > 0 || len(recorders) > 0 {
 			originalEntities, err = m.model.Query(*m.predicates...).Get(ctx)
 			if err != nil {
 				return 0, err
@@ -121,7 +126,14 @@ func (m *Mutation) Update(ctx context.Context, e *entity.Entity) (affected int, 
 		})
 	}
 
-	if affected, err = sqlgraph.UpdateNodes(ctx, entAdapter.Driver(), m.updateSpec); err != nil {
+	affected, err = m.record(ctx, recorders, &db.RecordedMutation{
+		Action:    action,
+		Data:      e,
+		Originals: originalEntities,
+	}, func(driver dialect.Driver) (int, error) {
+		return sqlgraph.UpdateNodes(ctx, driver, m.updateSpec)
+	})
+	if err != nil {
 		return 0, err
 	}
 
