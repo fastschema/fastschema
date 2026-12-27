@@ -1,6 +1,7 @@
 package auth_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/fastschema/fastschema/fs"
@@ -10,6 +11,7 @@ import (
 )
 
 func TestOIDCConfig(t *testing.T) {
+	fs.RegisterAuthProviderMaker("registered-in-go", func(fs.Map, string) (fs.AuthProvider, error) { return nil, nil })
 	config, err := auth.ParseOIDCConfig("corp-1", fs.Map{"type": "oidc", "issuer": "https://login.example.com/realms/a", "client_id": "id"})
 	require.NoError(t, err)
 	assert.Equal(t, "corp-1", config.Label)
@@ -35,6 +37,7 @@ func TestOIDCConfig(t *testing.T) {
 		{"existing provider", "google", nil, "belongs to another"},
 		{"local", "local", nil, "belongs to another"},
 		{"otp", "otp", nil, "belongs to another"},
+		{"provider of the app", "registered-in-go", nil, "belongs to another"},
 		{"route", "methods", nil, "belongs to another"},
 		{"route of the command line", "cli", nil, "belongs to another"},
 		{"no issuer", "corp", fs.Map{"issuer": ""}, "issuer is not set"},
@@ -44,7 +47,11 @@ func TestOIDCConfig(t *testing.T) {
 		{"issuer with a query", "corp", fs.Map{"issuer": "https://a.example.com?b=c"}, "query"},
 		{"issuer with the path of the discovery", "corp",
 			fs.Map{"issuer": "https://a.example.com/.well-known/openid-configuration"}, "must not contain"},
+		{"issuer is too long", "corp", fs.Map{"issuer": "https://a.example.com/" + strings.Repeat("a", 234)}, "255"},
+		{"previous issuer is the issuer", "corp", fs.Map{"previous_issuer": "https://login.example.com"}, "previous_issuer"},
 		{"no TLS", "corp", fs.Map{"issuer": "http://a.example.com"}, "allow_http"},
+		{"no TLS in the own network", "corp", fs.Map{"issuer": "http://10.0.0.1"}, "allow_http"},
+		{"no TLS with IPv6", "corp", fs.Map{"issuer": "http://[fd00::1]"}, "allow_http"},
 		{"another scheme", "corp", fs.Map{"issuer": "ftp://a.example.com", "allow_http": true}, "https"},
 		{"typing error", "corp", fs.Map{"client-secret": "hidden"}, "client-secret"},
 		{"wrong type", "corp", fs.Map{"client_secret": 5}, "client_secret"},
@@ -63,7 +70,8 @@ func TestOIDCConfig(t *testing.T) {
 		})
 	}
 
-	for _, issuer := range []string{"http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080"} {
+	longest := "https://a.example.com/" + strings.Repeat("a", 233)
+	for _, issuer := range []string{longest, "http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080"} {
 		_, err := auth.ParseOIDCConfig("corp", fs.Map{"type": "oidc", "issuer": issuer, "client_id": "id"})
 		assert.NoError(t, err, issuer)
 	}

@@ -31,7 +31,6 @@ func TestOIDCAccounts(t *testing.T) {
 	users := app.users("corp")
 	require.Len(t, users, 1)
 	assert.Equal(t, "user-1", users[0].ProviderID)
-	assert.Equal(t, idp.URL, users[0].ProviderIssuer)
 	assert.Equal(t, "jane@site.local", users[0].Email)
 
 	// The sub is the identity, everything else can change.
@@ -71,39 +70,6 @@ func TestOIDCAccounts(t *testing.T) {
 	assert.Contains(t, login(401), "inactive")
 }
 
-// TestOIDCAnotherIssuer starts the app again with another provider under the same name.
-func TestOIDCAnotherIssuer(t *testing.T) {
-	first, second := oidctest.New(t), oidctest.New(t)
-	dir := t.TempDir()
-	app := newOIDCApp(t, dir, corp(first, nil))
-	status, answer := app.login(first)
-	require.Equal(t, 200, status, answer)
-	created, err := db.Create[*fs.User](context.Background(), app.DB(),
-		entity.New().Set("username", "old").Set("provider", "corp").Set("provider_id", "user-9").Set("active", true))
-	require.NoError(t, err)
-
-	other := newOIDCApp(t, dir, corp(second, nil))
-	status, answer = other.login(second)
-	assert.Equal(t, 401, status, "the same sub is another person")
-	assert.NotContains(t, answer, first.URL)
-	assert.Contains(t, other.logs(), first.URL)
-	assert.Contains(t, other.logs(), second.URL)
-
-	// An account without an issuer was not made by a login with OpenID Connect.
-	second.Claims(map[string]any{"sub": "user-9"})
-	status, _ = other.login(second)
-	assert.Equal(t, 401, status)
-	_, err = db.Update[*fs.User](context.Background(), other.DB(),
-		entity.New().Set("provider_issuer", second.URL), []*db.Predicate{db.EQ("id", created.ID)})
-	require.NoError(t, err)
-	status, answer = other.login(second)
-	assert.Equal(t, 200, status, answer)
-
-	second.Claims(map[string]any{"sub": "user-10", "email": "other@site.local", "preferred_username": "other"})
-	status, answer = other.login(second)
-	assert.Equal(t, 200, status, answer)
-}
-
 func TestOIDCRegistration(t *testing.T) {
 	idp := oidctest.New(t)
 	config := corp(idp, nil)
@@ -129,9 +95,7 @@ func TestOIDCRegistration(t *testing.T) {
 	assert.Contains(t, answer, "domain is not allowed")
 	status, _ = login(map[string]any{"email": "boss@other.local", "email_verified": true})
 	assert.Equal(t, http.StatusBadRequest, status)
-	status, _ = login(map[string]any{"email": "a@site.local", "preferred_username": "root"})
-	assert.Equal(t, http.StatusBadRequest, status)
-	status, answer = login(map[string]any{"preferred_username": "mallory"})
+	status, answer = login(map[string]any{"email": "a@site.local", "preferred_username": "mallory"})
 	assert.Equal(t, http.StatusBadRequest, status)
 	assert.Contains(t, answer, "not you")
 	assert.Empty(t, app.users("corp"))
@@ -148,6 +112,15 @@ func TestOIDCRegistration(t *testing.T) {
 	assert.Equal(t, fs.RegistrationInput{
 		Email: "a@site.local", Username: "jane", Provider: "corp", ProviderID: "1", IsOAuth: true,
 	}, inputs[1])
+
+	// Nobody can choose a reserved name, but the person must be able to log in.
+	status, answer = login(map[string]any{"sub": "3", "email": "c@site.local", "preferred_username": " Root "})
+	require.Equal(t, http.StatusOK, status, answer)
+	assert.Equal(t, "corp_3", inputs[3].Username)
+	users = app.users("corp")
+	require.Len(t, users, 3)
+	assert.Equal(t, "corp_3-new", users[2].Username)
+	assert.Equal(t, "Root", users[2].ProviderUsername)
 }
 
 // TestOIDCFirstLoginTwice has a person with two tabs. Both logins must work.
@@ -156,6 +129,28 @@ func TestOIDCFirstLoginTwice(t *testing.T) {
 	app := newOIDCApp(t, t.TempDir(), corp(idp, nil))
 	wg := sync.WaitGroup{}
 	for range 8 {
+		wg.Go(func() {
+			status, answer := app.login(idp)
+			assert.Equal(t, 200, status, answer)
+		})
+	}
+	wg.Wait()
+	assert.Len(t, app.users("corp"), 1)
+}
+
+// TestOIDCFirstLoginAtTheSameTime has two logins that both find no account.
+func TestOIDCFirstLoginAtTheSameTime(t *testing.T) {
+	idp := oidctest.New(t)
+	app := newOIDCApp(t, t.TempDir(), corp(idp, nil))
+	both := sync.WaitGroup{}
+	both.Add(2)
+	app.OnPreUserRegister(func(context.Context, *fs.RegistrationInput) error {
+		both.Done()
+		both.Wait()
+		return nil
+	})
+	wg := sync.WaitGroup{}
+	for range 2 {
 		wg.Go(func() {
 			status, answer := app.login(idp)
 			assert.Equal(t, 200, status, answer)

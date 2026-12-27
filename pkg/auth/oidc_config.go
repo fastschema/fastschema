@@ -18,6 +18,9 @@ import (
 // They have a name of their own, so that there can be more than one.
 const ProviderTypeOIDC = "oidc"
 
+// maxIssuer is the size of the column. MySQL refuses longer values.
+const maxIssuer = 255
+
 const discoveryPath = "/.well-known/openid-configuration"
 
 var oidcNameRegexp = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
@@ -49,6 +52,9 @@ type OIDCConfig struct {
 	// AssumeEmailVerified uses an email if the provider does not tell whether it is
 	// verified. It is only safe if people can not choose their email at the provider.
 	AssumeEmailVerified bool `json:"assume_email_verified"`
+	// PreviousIssuer is an earlier address of the same provider. Its accounts belong to
+	// Issuer after the next login. It is only safe if the IDs of the users are the same.
+	PreviousIssuer string `json:"previous_issuer"`
 	// AllowHTTP permits a provider without TLS on another host than localhost.
 	AllowHTTP bool `json:"allow_http"`
 }
@@ -142,6 +148,12 @@ func parseOIDCConfig(name string, entry fs.Map) (*OIDCConfig, error) {
 func (config *OIDCConfig) checkIssuer() error {
 	if config.Issuer == "" {
 		return errors.New("issuer is not set")
+	}
+	if len(config.Issuer) > maxIssuer {
+		return fmt.Errorf("issuer must not be longer than %d characters", maxIssuer)
+	}
+	if config.PreviousIssuer == config.Issuer {
+		return errors.New("previous_issuer must be another one than issuer")
 	}
 
 	issuer, err := url.Parse(config.Issuer)

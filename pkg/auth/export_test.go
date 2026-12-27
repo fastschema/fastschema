@@ -20,3 +20,9 @@ func SetOIDCLimits(op *OIDCAuthProvider, request, retry, keysDelay, keysLifetime
 	op.limits = oidcLimits{request: request, retry: retry, keysDelay: keysDelay, keysLifetime: keysLifetime}
 	op.client = newOIDCClient(op.limits)
 }
+
+// DiscoverOIDC returns why the discovery fails, which people only see in the log.
+func DiscoverOIDC(op *OIDCAuthProvider) error {
+	_, err := op.discover()
+	return err
+}

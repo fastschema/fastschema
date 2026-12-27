@@ -45,7 +45,6 @@ func oidcEntry(idp *oidctest.Provider, settings fs.Map) fs.Map {
 func newOIDCApp(t *testing.T, dir string, authConfig *fs.AuthConfig, change ...func(config *fs.Config)) *oidcApp {
 	t.Helper()
 	clearEnvs(t)
-	t.Setenv("APP_DASH_BASE_NAME", "") // another test leaves a value
 	log := logger.CreateMockLogger(true)
 	config := &fs.Config{
 		HideResourcesInfo: true, Dir: dir, Logger: log, AuthConfig: authConfig, BaseURL: "http://localhost:8000",
@@ -141,7 +140,7 @@ func tokenOrMessage(t *testing.T, body string) string {
 func (a *oidcApp) users(provider string) []*fs.User {
 	a.t.Helper()
 	users, err := db.Builder[*fs.User](a.DB()).Where(db.EQ("provider", provider)).
-		Select("id", "username", "email", "provider", "provider_id", "provider_issuer", "provider_username", "active", "roles").
+		Select("id", "username", "email", "provider", "provider_id", "provider_username", "active", "roles").
 		Get(context.Background())
 	require.NoError(a.t, err)
 	return users
@@ -163,4 +162,14 @@ func codeOf(t *testing.T, location string) (*url.URL, string) {
 		return target, code
 	}
 	return target, strings.TrimPrefix(target.Fragment, "code=")
+}
+
+// githubServer answers all requests of the login with GitHub.
+func githubServer(t *testing.T) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "token", "id": 7, "login": "octo"})
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
 }

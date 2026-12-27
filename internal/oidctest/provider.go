@@ -192,7 +192,7 @@ func (p *Provider) serve(w http.ResponseWriter, r *http.Request) {
 	case "/keys":
 		keys := []any{}
 		for _, key := range p.keys {
-			keys = append(keys, key.public())
+			keys = append(keys, key.Public())
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"keys": keys})
 	case "/token":

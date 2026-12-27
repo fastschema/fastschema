@@ -42,7 +42,8 @@ func ECKey(id string) *Key {
 	return &Key{ID: id, Algorithm: jose.ES256, private: private}
 }
 
-func (k *Key) public() jose.JSONWebKey {
+// Public returns the key as providers publish it.
+func (k *Key) Public() jose.JSONWebKey {
 	return jose.JSONWebKey{Key: k.private.Public(), KeyID: k.ID, Algorithm: string(k.Algorithm), Use: "sig"}
 }
 

@@ -113,6 +113,12 @@ func (as *AuthService) createLoginResponse(c fs.Context, providerUser *fs.User) 
 		return nil, errors.Unauthorized("invalid user")
 	}
 
+	if provider := as.oidcProvider(providerUser.Provider); provider != nil {
+		if err := as.checkIssuer(c, provider); err != nil {
+			return nil, err
+		}
+	}
+
 	loginUser, err := as.findProviderUser(c, providerUser)
 	if err != nil {
 		return nil, err
@@ -135,6 +141,8 @@ func (as *AuthService) createLoginResponse(c fs.Context, providerUser *fs.User) 
 }
 
 func (as *AuthService) createUser(c fs.Context, providerUser *fs.User) (*fs.User, error) {
+	as.replaceReservedUsername(providerUser)
+
 	// Run the registration hook chain (built-in policy + custom hooks) before any
 	// DB work so social login cannot bypass signup restrictions. Hooks may
 	// normalize email/username; apply the result before lookups and persist.
@@ -202,10 +210,6 @@ func (as *AuthService) createUser(c fs.Context, providerUser *fs.User) (*fs.User
 
 	if providerUser.Email != "" {
 		userEntity["email"] = providerUser.Email
-	}
-
-	if providerUser.ProviderIssuer != "" {
-		userEntity["provider_issuer"] = providerUser.ProviderIssuer
 	}
 
 	if providerUser.FirstName != "" {

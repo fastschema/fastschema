@@ -1,13 +1,16 @@
 package auth
 
 import (
+	"encoding/base64"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/fastschema/fastschema/pkg/errors"
+	"golang.org/x/oauth2"
 )
 
 const maxLoggedError = 300
@@ -70,12 +73,34 @@ func (b *limitedBody) Read(p []byte) (int, error) {
 // the provider, which can be long and have any characters.
 func (op *OIDCAuthProvider) logText(err error) string {
 	text := err.Error()
-	if op.config.ClientSecret != "" {
-		text = strings.ReplaceAll(text, op.config.ClientSecret, "[secret]")
+	var answer *oauth2.RetrieveError
+	if errors.As(err, &answer) {
+		// Its text can have the complete answer, in which a secret has any form.
+		text = "the token endpoint answered " + answer.Response.Status
+		if answer.ErrorCode != "" {
+			text += ": " + answer.ErrorCode + " " + answer.ErrorDescription
+		}
 	}
+	text = op.withoutSecret(text)
 	if len(text) > maxLoggedError {
 		text = text[:maxLoggedError] + "..."
 	}
 
 	return strconv.QuoteToGraphic(text)
+}
+
+// withoutSecret removes the client secret, also in the forms of a request. Some providers
+// repeat the request in their error.
+func (op *OIDCAuthProvider) withoutSecret(text string) string {
+	if op.config.ClientSecret == "" {
+		return text
+	}
+
+	const placeholder = "[secret]"
+	escaped := url.QueryEscape(op.config.ClientSecret)
+	basic := base64.StdEncoding.EncodeToString([]byte(url.QueryEscape(op.config.ClientID) + ":" + escaped))
+
+	return strings.NewReplacer(
+		basic, placeholder, escaped, placeholder, op.config.ClientSecret, placeholder,
+	).Replace(text)
 }

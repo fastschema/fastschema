@@ -1,7 +1,11 @@
 package auth_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -49,7 +53,7 @@ func TestOIDCLogin(t *testing.T) {
 	user, err := browser.callback(provider, callback)
 	require.NoError(t, err, browser.logs())
 	assert.Equal(t, &fs.User{
-		Provider: "corp", ProviderID: "user-1", ProviderIssuer: idp.URL, ProviderUsername: "jane",
+		Provider: "corp", ProviderID: "user-1", ProviderUsername: "jane",
 		ProviderProfileImage: "https://site.local/jane.png",
 		Username:             "jane", Email: "jane@site.local", FirstName: "Jane", LastName: "Doe", Active: true,
 	}, user)
@@ -245,4 +249,60 @@ func TestOIDCSecretInAnswer(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, browser.logs(), "wrong secret [secret]")
 	assert.NotContains(t, browser.logs()+err.Error(), oidctest.ClientSecret)
+}
+
+// A token endpoint can send the request back. The secret has another form there.
+func TestOIDCSecretOfTheRequest(t *testing.T) {
+	t.Parallel()
+	const secret = `s3cr&t"+/= x`
+	forms := []string{secret, url.QueryEscape(secret), "s3cr", base64.StdEncoding.EncodeToString(
+		[]byte(oidctest.ClientID + ":" + url.QueryEscape(secret)))}
+	for _, method := range []string{"client_secret_post", "client_secret_basic"} {
+		for name, text := range map[string]string{
+			"standard": `{"error":"invalid_grant","error_description":%s}`, "other": `{"message":%s}`, "no JSON": `<p>%s</p>`,
+		} {
+			t.Run(method+" "+name, func(t *testing.T) {
+				t.Parallel()
+				idp := oidctest.New(t)
+				idp.Discovery(func(document map[string]any) {
+					document["token_endpoint_auth_methods_supported"] = []string{method}
+				})
+				idp.Intercept(answer("/token", func(w http.ResponseWriter, r *http.Request) {
+					body, _ := io.ReadAll(r.Body)
+					values, _ := url.ParseQuery(string(body))
+					sent, _ := json.Marshal(string(body) + " " + r.Header.Get("Authorization") + " " + values.Get("client_secret"))
+					if name != "no JSON" {
+						w.Header().Set("Content-Type", "application/json")
+					}
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = fmt.Fprintf(w, text, sent)
+				}))
+				browser := newOIDCBrowser()
+				_, err := browser.signIn(t, newOIDCProvider(t, idp, fs.Map{"client_secret": secret}), idp)
+				require.ErrorContains(t, err, "[401]")
+				assert.Contains(t, browser.logs(), "400 Bad Request")
+				if name == "standard" {
+					assert.Contains(t, browser.logs(), "invalid_grant")
+				}
+				for _, form := range forms {
+					assert.NotContains(t, browser.logs(), form)
+				}
+			})
+		}
+	}
+}
+
+func TestOIDCLogIsShort(t *testing.T) {
+	t.Parallel()
+	idp := oidctest.New(t)
+	provider := newOIDCProvider(t, idp, nil)
+	browser := newOIDCBrowser()
+	callback := browser.login(t, provider, idp)
+	query := callback.Query()
+	query.Set("error", "invalid_request")
+	query.Set("error_description", strings.Repeat("long ", 1000))
+	_, err := browser.callback(provider, &url.URL{RawQuery: query.Encode()})
+	require.Error(t, err)
+	assert.Contains(t, browser.logs(), "invalid_request")
+	assert.Less(t, len(browser.logs()), 600)
 }

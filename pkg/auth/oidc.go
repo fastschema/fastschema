@@ -55,6 +55,16 @@ func (op *OIDCAuthProvider) Label() string {
 	return op.config.Label
 }
 
+// Issuer returns the issuer that the IDs of the users belong to.
+func (op *OIDCAuthProvider) Issuer() string {
+	return op.config.Issuer
+}
+
+// PreviousIssuer returns the issuer that this one may replace, or an empty text.
+func (op *OIDCAuthProvider) PreviousIssuer() string {
+	return op.config.PreviousIssuer
+}
+
 func (op *OIDCAuthProvider) Login(c fs.Context) (any, error) {
 	connection, err := op.connect(c.Logger())
 	if err != nil {

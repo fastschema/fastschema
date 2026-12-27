@@ -1,6 +1,8 @@
 package authservice
 
 import (
+	"strings"
+
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/auth"
@@ -16,9 +18,7 @@ func (as *AuthService) findProviderUser(c fs.Context, providerUser *fs.User) (*f
 			db.EQ("provider", providerUser.Provider),
 			db.EQ("provider_id", providerUser.ProviderID),
 		)).
-		// This returns all fields. A database whose migration was not applied has no
-		// provider_issuer, and the other providers must work there.
-		Select("roles").
+		Select("id", "username", "email", "provider", "provider_id", "provider_username", "active", "roles").
 		First(c)
 	if db.IsNotFound(err) {
 		return nil, nil
@@ -27,39 +27,35 @@ func (as *AuthService) findProviderUser(c fs.Context, providerUser *fs.User) (*f
 		return nil, err
 	}
 
-	if reason := otherPerson(user, providerUser); reason != "" {
+	if otherPerson(as.oidcProvider(providerUser.Provider), user, providerUser) {
 		c.Logger().Errorf(
-			"auth provider %s: login refused: the user %s has the same provider_id, but %s", providerUser.Provider, user.ID, reason,
+			"auth provider %s: login refused: the provider_id of the user %s only differs in upper and lower case or accents",
+			providerUser.Provider, user.ID,
 		)
 		return nil, errors.Unauthorized(auth.MSG_ACCOUNT_OF_OTHER_PERSON)
 	}
 
-	return &fs.User{
-		ID:               user.ID,
-		Username:         user.Username,
-		Email:            user.Email,
-		Provider:         user.Provider,
-		ProviderID:       user.ProviderID,
-		ProviderUsername: user.ProviderUsername,
-		Active:           user.Active,
-		Roles:            user.Roles,
-	}, nil
+	return user, nil
 }
 
-// otherPerson tells why a stored account does not belong to the person who signs in.
-func otherPerson(user, providerUser *fs.User) string {
-	// The columns of MySQL do not distinguish between "a" and "A".
-	if user.ProviderID != providerUser.ProviderID {
-		return "it differs in upper and lower case or accents"
-	}
-	// The name of the provider can lead to another issuer than before. Its IDs belong to
-	// other people.
-	if user.ProviderIssuer != providerUser.ProviderIssuer {
-		return "its provider_issuer is \"" + user.ProviderIssuer + "\" and the issuer of the provider is now \"" +
-			providerUser.ProviderIssuer + "\""
+// otherPerson reports whether the database has found the account of someone else. The
+// columns of MySQL do not distinguish between "a" and "A", but the IDs of OpenID Connect
+// do. Other providers can have IDs that people type.
+func otherPerson(provider *auth.OIDCAuthProvider, user, providerUser *fs.User) bool {
+	return provider != nil && user.ProviderID != providerUser.ProviderID
+}
+
+// replaceReservedUsername gives people another name if nobody can have the one that they
+// have at a provider with OpenID Connect. They can often not change it there.
+func (as *AuthService) replaceReservedUsername(providerUser *fs.User) {
+	config := as.AppConfig()
+	if config == nil || config.AuthConfig == nil || as.oidcProvider(providerUser.Provider) == nil {
+		return
 	}
 
-	return ""
+	if auth.IsReservedUsername(config.AuthConfig.Registration, strings.TrimSpace(providerUser.Username)) {
+		providerUser.Username = auth.FallbackUsername(providerUser.Provider, providerUser.ProviderID)
+	}
 }
 
 // setFreeUsername replaces a username that someone else has here.

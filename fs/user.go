@@ -23,9 +23,6 @@ type User struct {
 	ProviderID           string `json:"provider_id,omitempty" fs:"optional"`
 	ProviderUsername     string `json:"provider_username,omitempty" fs:"optional"`
 	ProviderProfileImage string `json:"provider_profile_image,omitempty" fs:"optional"`
-	// ProviderIssuer is the issuer that ProviderID belongs to, for OpenID Connect. The
-	// same ID of another issuer is another person.
-	ProviderIssuer string `json:"provider_issuer,omitempty" fs:"optional"`
 
 	AvatarID *uuid.UUID `json:"avatar_id,omitempty" fs:"type=uuid;optional;filterable"`
 	Avatar   *File      `json:"avatar,omitempty" fs:"type=file;optional" fs.relation:"{'type':'o2m','schema':'file','field':'users','owner':false,'source_column':'avatar_id'}"`

@@ -109,7 +109,6 @@ func (op *OIDCAuthProvider) user(claims oidcClaims) *fs.User {
 	return &fs.User{
 		Provider:             op.name,
 		ProviderID:           claims.text("sub"),
-		ProviderIssuer:       op.config.Issuer,
 		ProviderUsername:     providerUsername,
 		ProviderProfileImage: picture,
 

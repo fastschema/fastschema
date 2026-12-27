@@ -1,10 +1,13 @@
 package auth_test
 
 import (
+	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -69,7 +72,6 @@ func TestOIDCDiscoveryFails(t *testing.T) {
 		}), "302"},
 		{"not found", intercept(http.NotFound), "404"},
 		{"huge", intercept(huge), "too large"},
-		{"slow", intercept(slow), "Timeout"},
 		{"no JSON", intercept(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("<html>")) }), "decode"},
 	}
 	for _, tt := range tests {
@@ -94,6 +96,36 @@ func TestOIDCDiscoveryFails(t *testing.T) {
 			assert.Zero(t, idp.Requests("/other"))
 		})
 	}
+}
+
+// A provider that does not answer must not hold the login for longer than the limit.
+func TestOIDCDiscoveryIsSlow(t *testing.T) {
+	t.Parallel()
+	idp := oidctest.New(t)
+	idp.Intercept(answer(discovery, slow))
+	provider := newOIDCProvider(t, idp, nil)
+	auth.SetOIDCLimits(provider, 500*time.Millisecond, 100*time.Millisecond, 0, time.Hour)
+
+	// The text of the error depends on which timer of the HTTP client is first.
+	started := time.Now()
+	err := auth.DiscoverOIDC(provider)
+	var timeout net.Error
+	require.ErrorAs(t, err, &timeout)
+	assert.True(t, timeout.Timeout(), err)
+	assert.GreaterOrEqual(t, time.Since(started), 400*time.Millisecond)
+	assert.Less(t, time.Since(started), 5*time.Second)
+
+	browser := newOIDCBrowser()
+	_, err = provider.Login(browser)
+	assert.ErrorContains(t, err, "[503] Login with corp is not possible at the moment")
+	assert.Empty(t, browser.location)
+	assert.Contains(t, browser.logs(), "the discovery at "+idp.URL+" failed")
+	assert.Less(t, len(browser.logs()), 1000)
+
+	idp.Intercept(nil)
+	time.Sleep(150 * time.Millisecond)
+	_, err = newOIDCBrowser().signIn(t, provider, idp)
+	assert.NoError(t, err)
 }
 
 func TestOIDCDiscoveryIsLimited(t *testing.T) {
@@ -151,6 +183,32 @@ func TestOIDCAnswersAreLimited(t *testing.T) {
 			})
 		}
 	}
+}
+
+// The keys are in the answer, but it is too large to read all of it.
+func TestOIDCKeysAreTooLarge(t *testing.T) {
+	t.Parallel()
+	idp := oidctest.New(t)
+	key := oidctest.RSAKey("key")
+	idp.Keys(key)
+	size := atomic.Int64{}
+	size.Store(1 << 10)
+	idp.Intercept(answer("/keys", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"padding": strings.Repeat("a", int(size.Load())), "keys": []any{key.Public()},
+		})
+	}))
+	verify := func() (string, error) {
+		browser := newOIDCBrowser()
+		_, err := browser.verify(newOIDCProvider(t, idp, nil), key.Sign(idp.TokenClaims(nil)))
+		return browser.logs(), err
+	}
+	logs, err := verify()
+	require.NoError(t, err, logs)
+	size.Store(2 << 20)
+	logs, err = verify()
+	assert.ErrorContains(t, err, "[401]")
+	assert.Contains(t, logs, "too large")
 }
 
 func TestOIDCKeysChange(t *testing.T) {
