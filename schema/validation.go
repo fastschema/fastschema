@@ -60,6 +60,36 @@ type validationRules struct {
 	pattern  *regexp.Regexp
 }
 
+// SameRules reports whether the rules of two versions of a field accept the same
+// values. Bounds are compared as numbers, because clients can write them differently.
+func (f *Field) SameRules(other *Field) bool {
+	a, b := f.Validation, other.Validation
+	if a == nil {
+		a = &FieldValidation{}
+	}
+	if b == nil {
+		b = &FieldValidation{}
+	}
+
+	return sameInt(a.MinLength, b.MinLength) && sameInt(a.MaxLength, b.MaxLength) &&
+		f.sameBound(a.Min, b.Min) && f.sameBound(a.Max, b.Max) &&
+		a.Pattern == b.Pattern && a.NotEmpty == b.NotEmpty && a.Message == b.Message
+}
+
+func sameInt(a, b *int) bool {
+	return a == b || a != nil && b != nil && *a == *b
+}
+
+func (f *Field) sameBound(a, b json.Number) bool {
+	if a == b {
+		return true
+	}
+
+	x, isNumber := f.parseBound(a)
+	y, isOtherNumber := f.parseBound(b)
+	return isNumber && isOtherNumber && x.Cmp(y) == 0
+}
+
 // compile parses the rules. The rules are not usable if there are errors.
 func (v *FieldValidation) compile(field *Field) (*validationRules, []*FieldError) {
 	rules, errs := &validationRules{}, []*FieldError{}
@@ -82,12 +112,12 @@ func (v *FieldValidation) compile(field *Field) (*validationRules, []*FieldError
 
 	var ok bool
 	if v.Min != "" {
-		if rules.min, ok = parseBound(v.Min); !ok {
+		if rules.min, ok = field.parseBound(v.Min); !ok {
 			errs = append(errs, FieldValidationNumberInvalid(field.Name, "min"))
 		}
 	}
 	if v.Max != "" {
-		if rules.max, ok = parseBound(v.Max); !ok {
+		if rules.max, ok = field.parseBound(v.Max); !ok {
 			errs = append(errs, FieldValidationNumberInvalid(field.Name, "max"))
 		}
 	}
@@ -109,12 +139,12 @@ func (v *FieldValidation) compile(field *Field) (*validationRules, []*FieldError
 
 // parseBound also refuses numbers that JSON does not have, because schemas are saved
 // as JSON.
-func parseBound(bound json.Number) (*big.Float, bool) {
+func (f *Field) parseBound(bound json.Number) (*big.Float, bool) {
 	if !json.Valid([]byte(bound)) {
 		return nil, false
 	}
 
-	return parseNumber(bound.String())
+	return f.parseNumber(bound.String())
 }
 
 // ValidateRules returns *SchemaErrors with the mistakes in the rules of the fields.

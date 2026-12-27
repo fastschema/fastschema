@@ -419,6 +419,13 @@ func (su *SchemaUpdate) updateBasicData() (err error) {
 	for _, updateField := range su.updateData.Data.Fields {
 		if cf := su.currentSchema.Field(updateField.Name); cf != nil {
 			updateField.IsSystemField = cf.IsSystemField
+			// The schema file will not have the system fields, so new rules would be lost.
+			if cf.IsSystemField && updateField.Validation != nil && !updateField.SameRules(cf) {
+				return errors.BadRequest(
+					"the validation rules of the system field '%s' cannot be changed with the API, set them in the schema file",
+					cf.Name,
+				)
+			}
 			if err := updateField.Relation.KeepNames(cf.Relation); err != nil {
 				return errors.BadRequest(err.Error())
 			}

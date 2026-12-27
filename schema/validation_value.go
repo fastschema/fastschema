@@ -12,6 +12,10 @@ import (
 	"unicode/utf8"
 )
 
+// maxNumberLength limits texts with numbers, because exact numbers of any length would
+// be slow to read.
+const maxNumberLength = 1000
+
 var decimalNumber = regexp.MustCompile(`^[+-]?\d+(\.\d+)?([eE][+-]?\d+)?$`)
 
 func (t FieldType) isText() bool {
@@ -51,7 +55,7 @@ func (f *Field) CheckSum(current, added any) []*InvalidField {
 		return nil
 	}
 
-	amount, ok := toNumber(plainValue(added))
+	amount, ok := f.toNumber(plainValue(added))
 	if !ok || !f.Type.isNumber() {
 		return []*InvalidField{f.invalidType()}
 	}
@@ -59,7 +63,7 @@ func (f *Field) CheckSum(current, added any) []*InvalidField {
 	// The databases add to null like to zero.
 	sum := new(big.Float)
 	if current = plainValue(current); current != nil {
-		if sum, ok = toNumber(current); !ok {
+		if sum, ok = f.toNumber(current); !ok {
 			return []*InvalidField{f.invalidType()}
 		}
 	}
@@ -73,7 +77,7 @@ func (f *Field) CheckSum(current, added any) []*InvalidField {
 		if f.Type == TypeFloat32 {
 			rounded = float32(x + y)
 		}
-		if sum, ok = toNumber(rounded); !ok {
+		if sum, ok = f.toNumber(rounded); !ok {
 			return []*InvalidField{f.invalidType()}
 		}
 	default:
@@ -113,7 +117,7 @@ func (f *Field) checkItem(rules *validationRules, value any) []*InvalidField {
 	case value == nil:
 		return nil
 	case f.Validation.hasNumberRules():
-		number, ok := toNumber(value)
+		number, ok := f.toNumber(value)
 		if !ok {
 			return []*InvalidField{f.invalidType()}
 		}
@@ -231,7 +235,7 @@ func toText(value any) (string, bool) {
 }
 
 // toNumber returns the exact value of a number, or of a text with a number.
-func toNumber(value any) (*big.Float, bool) {
+func (f *Field) toNumber(value any) (*big.Float, bool) {
 	switch v := reflect.ValueOf(value); v.Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		return new(big.Float).SetInt64(v.Int()), true
@@ -245,7 +249,7 @@ func toNumber(value any) (*big.Float, bool) {
 		return toFloat(v.Float(), true)
 	default:
 		if text, ok := toText(value); ok {
-			return parseNumber(text)
+			return f.parseNumber(text)
 		}
 		return nil, false
 	}
@@ -259,8 +263,8 @@ func toFloat(number float64, ok bool) (*big.Float, bool) {
 	return new(big.Float).SetFloat64(number), true
 }
 
-func parseNumber(text string) (*big.Float, bool) {
-	if !decimalNumber.MatchString(text) {
+func (f *Field) parseNumber(text string) (*big.Float, bool) {
+	if len(text) > maxNumberLength || !decimalNumber.MatchString(text) {
 		return nil, false
 	}
 	if number, err := strconv.ParseInt(text, 10, 64); err == nil {
@@ -271,5 +275,12 @@ func parseNumber(text string) (*big.Float, bool) {
 	}
 
 	number, err := strconv.ParseFloat(text, 64)
+	// A float64 does not hold every integer above 2^53, but the databases store them.
+	if err == nil && f.Type.IsInteger() && math.Abs(number) >= 1<<53 {
+		if exact, ok := new(big.Rat).SetString(text); ok {
+			return new(big.Float).SetPrec(256).SetRat(exact), true
+		}
+	}
+
 	return toFloat(number, err == nil)
 }

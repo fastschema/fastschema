@@ -140,6 +140,17 @@ func TestCheckValue(t *testing.T) {
 		{"int64", `{"min": -9223372036854775808}`, int64(math.MinInt64), ""},
 		{"int64", `{"min": 1}`, -1.0, "The value must be at least 1"},
 		{"int", `{"min": 1}`, "0", "The value must be at least 1"},
+		{"int64", `{"max": 9007199254740992}`, "9007199254740993.0", "The value must be at most 9007199254740992"},
+		{"int64", `{"max": 9007199254740992}`, "9.007199254740993e15", "The value must be at most 9007199254740992"},
+		{"int64", `{"max": 9007199254740993}`, "9007199254740993." + strings.Repeat("0", 200), ""},
+		{"int64", `{"max": 9007199254740993.0}`, int64(9007199254740994), "The value must be at most 9007199254740993.0"},
+		{"int64", `{"min": -9007199254740992}`, "-9007199254740993.0", "The value must be at least -9007199254740992"},
+		{"uint64", `{"max": 18446744073709551614}`, "18446744073709551615.0", "The value must be at most 18446744073709551614"},
+		{"int64", `{"max": 5}`, "9007199254740993." + strings.Repeat("0", 5000), "The value must be a number"},
+		{"int64", `{"max": 5}`, "1e999999999", "The value must be a number"},
+		{"int64", `{"max": 5}`, "0e999999999", ""},
+		{"float64", `{"min": 1e23}`, 1e23, ""},
+		{"float64", `{"min": 1e23}`, "1e23", ""},
 		{"int", `{"min": 1}`, "0x5", "The value must be a number"},
 		{"int", `{"min": 1}`, " 5", "The value must be a number"},
 		{"int", `{"min": 0}`, true, "The value must be a number"},
@@ -222,4 +233,20 @@ func TestValidationErrorJSON(t *testing.T) {
 	assert.NoError(t, schema.NewValidationError(nil))
 	assert.Nil(t, schema.AsValidationError(errors.New("x")))
 	assert.Nil(t, schema.AsValidationError(nil))
+}
+
+func TestSameRules(t *testing.T) {
+	none := &schema.Field{Type: schema.TypeInt64}
+	assert.True(t, none.SameRules(ruleField(t, "int64", `{}`)))
+	assert.True(t, ruleField(t, "int64", `{"min": 1, "max": 1e2}`).SameRules(ruleField(t, "int64", `{"min": 1.0, "max": 100}`)))
+	assert.True(t, ruleField(t, "string", `{"min_length": 1}`).SameRules(ruleField(t, "string", `{"min_length": 1}`)))
+	for _, rules := range []string{
+		`{"min_length": 1}`, `{"min_length": 2}`, `{"max_length": 1}`, `{"min": 0}`, `{"max": 9007199254740993}`,
+		`{"max": 9007199254740992}`, `{"pattern": "a"}`, `{"not_empty": true}`, `{"message": "a"}`,
+	} {
+		field := ruleField(t, "int64", rules)
+		assert.False(t, none.SameRules(field), rules)
+		assert.False(t, field.SameRules(none), rules)
+		assert.False(t, field.SameRules(ruleField(t, "int64", `{"min_length": 3, "max": 9007199254740994}`)), rules)
+	}
 }
