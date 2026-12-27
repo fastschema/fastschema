@@ -715,6 +715,7 @@ func (a *App) shutdown() (err error) {
 
 	if a.services != nil {
 		a.services.Webhook().Stop(ctx)
+		a.services.File().StopThumbnails(ctx)
 		a.services.Auth().StopAPIKeyUses()
 	}
 

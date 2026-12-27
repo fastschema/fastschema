@@ -22,10 +22,11 @@ import (
 
 // linker signs and checks the links to private files.
 type linker struct {
-	key      []byte
-	base     string // the URL of the route
-	lifetime time.Duration
-	now      func() time.Time
+	key        []byte
+	base       string // the URL of the route
+	thumbnails string // the URL of the route for thumbnails
+	lifetime   time.Duration
+	now        func() time.Time
 }
 
 // newLinker derives a key from the key of the app, which also signs access tokens, so
@@ -48,6 +49,11 @@ func (l *linker) sign(id uuid.UUID, expires int64, download bool) string {
 	if download {
 		mode = "download"
 	}
+
+	return l.signMode(id, expires, mode)
+}
+
+func (l *linker) signMode(id uuid.UUID, expires int64, mode string) string {
 	mac := hmac.New(sha256.New, l.key)
 	fmt.Fprintf(mac, "%s\n%d\n%s", id, expires, mode)
 
@@ -57,8 +63,7 @@ func (l *linker) sign(id uuid.UUID, expires int64, download bool) string {
 // link returns a link that works for the lifetime, or up to a quarter less. All links to
 // a file are equal during this quarter, so that a browser can reuse the file.
 func (l *linker) link(id uuid.UUID, download bool) string {
-	step := max(int64(l.lifetime/time.Second)/4, 1)
-	expires := l.now().Add(l.lifetime).Unix() / step * step
+	expires := l.expiry()
 
 	query := "?expires=" + strconv.FormatInt(expires, 10)
 	if download {
@@ -68,16 +73,16 @@ func (l *linker) link(id uuid.UUID, download bool) string {
 	return l.base + "/" + id.String() + query + "&signature=" + l.sign(id, expires, download)
 }
 
+func (l *linker) expiry() int64 {
+	step := max(int64(l.lifetime/time.Second)/4, 1)
+	return l.now().Add(l.lifetime).Unix() / step * step
+}
+
 // check returns the file of a link and the time until the link expires. It does not tell
 // what is wrong with a link.
 func (l *linker) check(rawID, rawExpires, rawDownload, signature string) (id uuid.UUID, left time.Duration, ok bool) {
-	id, err := uuid.Parse(rawID)
-	if err != nil || id.String() != rawID {
-		return uuid.Nil, 0, false
-	}
-
-	expires, err := strconv.ParseInt(rawExpires, 10, 64)
-	if err != nil || strconv.FormatInt(expires, 10) != rawExpires {
+	id, expires, ok := parseLink(rawID, rawExpires)
+	if !ok {
 		return uuid.Nil, 0, false
 	}
 	if rawDownload != "" && rawDownload != "1" {
@@ -93,6 +98,21 @@ func (l *linker) check(rawID, rawExpires, rawDownload, signature string) (id uui
 	left = time.Unix(expires, 0).Sub(l.now())
 
 	return id, left, valid && left > 0
+}
+
+// parseLink only accepts the form that the app writes.
+func parseLink(rawID, rawExpires string) (id uuid.UUID, expires int64, ok bool) {
+	id, err := uuid.Parse(rawID)
+	if err != nil || id.String() != rawID {
+		return uuid.Nil, 0, false
+	}
+
+	expires, err = strconv.ParseInt(rawExpires, 10, 64)
+	if err != nil || strconv.FormatInt(expires, 10) != rawExpires {
+		return uuid.Nil, 0, false
+	}
+
+	return id, expires, true
 }
 
 // URL returns the address of a file. For a file of a private disk, it is a link that works
@@ -125,10 +145,11 @@ func (m *FileService) URL(file *fs.File, download bool) (string, error) {
 	return links.link(file.ID, download), nil
 }
 
-// AddLinks sets the URLs of the private files in the records of an answer, and in their
-// relations. The caller must have checked that the client may read all of the records.
+// AddLinks sets the URLs of the private files and of the thumbnails in the records of an
+// answer, and in their relations. The caller must have checked that the client may read all
+// of the records.
 func (m *FileService) AddLinks(schemas *schema.Builder, s *schema.Schema, records ...*entity.Entity) error {
-	if len(m.privateDisks()) == 0 {
+	if len(m.privateDisks()) == 0 && m.thumbnails == nil {
 		return nil
 	}
 
@@ -180,12 +201,24 @@ func (m *FileService) addLinks(links *linker, schemas *schema.Builder, s *schema
 // addLink needs the same fields as the URL of a public file, see FileListHook.
 func (m *FileService) addLink(links *linker, file *entity.Entity) {
 	path := file.GetString("path")
-	if path == "" || IsAbsoluteURL(path) || !fs.IsPrivateDisk(m.Disk(file.GetString("disk"))) {
+	if path == "" || IsAbsoluteURL(path) {
+		return
+	}
+	disk := m.Disk(file.GetString("disk"))
+	isPrivate := fs.IsPrivateDisk(disk)
+	if !isPrivate && m.thumbnails == nil {
 		return
 	}
 
-	if id, err := uuid.Parse(fmt.Sprint(file.ID())); err == nil {
+	id, err := uuid.Parse(fmt.Sprint(file.ID()))
+	if err != nil {
+		return
+	}
+	if isPrivate {
 		file.Set("url", links.link(id, false))
+	}
+	if urls := m.thumbnailURLs(links, disk, id, path, file.GetString("type")); urls != nil {
+		file.Set("thumbnails", urls)
 	}
 }
 
