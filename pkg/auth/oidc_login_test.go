@@ -1,6 +1,7 @@
 package auth_test
 
 import (
+	"encoding/json"
 	"net/url"
 	"strings"
 	"testing"
@@ -134,6 +135,15 @@ func TestOIDCRefusesCallbacks(t *testing.T) {
 		browser.cookies["fs_oidc_corp"] = browser.cookies["fs_oidc_other"]
 		refused(t, browser, callback)
 	})
+	t.Run("expired login", func(t *testing.T) {
+		browser := newOIDCBrowser()
+		callback := browser.login(t, provider, idp)
+		login := map[string]any{}
+		require.NoError(t, json.Unmarshal([]byte(utils.Must(utils.Decrypt(browser.cookies["fs_oidc_corp"], oidcKey))), &login))
+		login["expires_at"] = time.Now().Add(-time.Second).Unix()
+		browser.cookies["fs_oidc_corp"] = utils.Must(utils.Encrypt(string(utils.Must(json.Marshal(login))), oidcKey))
+		refused(t, browser, callback)
+	})
 	t.Run("another value with the same key", func(t *testing.T) {
 		browser := newOIDCBrowser()
 		callback := browser.login(t, provider, idp)
@@ -220,4 +230,19 @@ func TestOIDCClientSecret(t *testing.T) {
 		assert.Contains(t, browser.logs(), "invalid_client")
 		assert.NotContains(t, browser.logs()+err.Error(), "wrong-secret")
 	})
+}
+
+func TestOIDCSecretInAnswer(t *testing.T) {
+	t.Parallel()
+	idp := oidctest.New(t)
+	provider := newOIDCProvider(t, idp, nil)
+	browser := newOIDCBrowser()
+	callback := browser.login(t, provider, idp)
+	query := callback.Query()
+	query.Set("error", "invalid_client")
+	query.Set("error_description", "wrong secret "+oidctest.ClientSecret)
+	_, err := browser.callback(provider, &url.URL{RawQuery: query.Encode()})
+	require.Error(t, err)
+	assert.Contains(t, browser.logs(), "wrong secret [secret]")
+	assert.NotContains(t, browser.logs()+err.Error(), oidctest.ClientSecret)
 }
