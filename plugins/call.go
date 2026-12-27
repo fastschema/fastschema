@@ -11,7 +11,7 @@ import (
 // others wait, because all responses are kept in memory.
 const maxParallelFetches = 10
 
-var errNoCall = errors.New("fetch can only be used in hooks and resources")
+var errNoCall = errors.New("fetch can only be used in Init, hooks and resources")
 
 // call is one call of a plugin function. Requests run in other goroutines, but never
 // longer than the call, because the next call uses the same runtime.

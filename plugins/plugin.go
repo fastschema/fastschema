@@ -37,6 +37,7 @@ type Plugin struct {
 	dir              string
 	bytecode         []byte
 	runtime          *pluginRuntime
+	limitInit        *qjs.Value // see limitScript
 	access           *access
 	outbound         *outbound.Client
 	pool             *runtimePool
@@ -201,6 +202,9 @@ func NewPlugin(
 	if err := p.evalPluginFile(p.runtime, false); err != nil {
 		return nil, err
 	}
+	if err := p.prepareInit(); err != nil {
+		return nil, err
+	}
 
 	defaultExports := p.runtime.Context().Global().GetPropertyStr("defaultExports")
 	for _, prop := range defaultExports.GetOwnProperties() {
@@ -296,10 +300,8 @@ func (p *Plugin) InvokeJsFunc(jsFuncName string, args ...any) (result any, err e
 		if unfinished {
 			// The code after these requests would run in the next call.
 			rt.Close()
-			if logger := p.app.Logger(); logger != nil && err == nil {
-				logger.Warn(fmt.Sprintf(
-					"plugin %s: %s ended before its requests, which are canceled. Use await with fetch", p.name, jsFuncName,
-				))
+			if err == nil {
+				p.warnUnfinished(jsFuncName)
 			}
 
 			return
@@ -337,6 +339,14 @@ func (p *Plugin) InvokeJsFunc(jsFuncName string, args ...any) (result any, err e
 	return plainResult(result, value), nil
 }
 
+func (p *Plugin) warnUnfinished(jsFuncName string) {
+	if logger := p.app.Logger(); logger != nil {
+		logger.Warn(fmt.Sprintf(
+			"plugin %s: %s ended before its requests, which are canceled. Use await with fetch", p.name, jsFuncName,
+		))
+	}
+}
+
 func (p *Plugin) Config() (err error) {
 	defaultExports := p.runtime.Context().Global().GetPropertyStr("defaultExports")
 	jsConfig := defaultExports.GetPropertyStr("Config")
@@ -350,22 +360,5 @@ func (p *Plugin) Config() (err error) {
 
 	p.appConfig = NewAppConfig(p, p.app, nil)
 	_, err = defaultExports.Invoke("Config", p.appConfig)
-	return err
-}
-
-func (p *Plugin) Init() (err error) {
-	defaultExports := p.runtime.Context().Global().GetPropertyStr("defaultExports")
-	jsConfig := defaultExports.GetPropertyStr("Init")
-	if jsConfig.IsUndefined() {
-		return nil
-	}
-
-	if !jsConfig.IsFunction() {
-		return fmt.Errorf("%s/plugin.js Plugin export 'Init' is not a function", p.name)
-	}
-
-	_, err = defaultExports.Invoke("Init", map[string]any{
-		"resources": NewResource(p.app.Resources().Resource, p),
-	})
 	return err
 }

@@ -56,7 +56,8 @@ type Config struct {
 
 	// PluginTimeout is how many seconds a function of a plugin can run when a request
 	// or a hook calls it. The time of its database queries counts. Config and Init of
-	// a plugin have no limit. The default is 0, which means no limit.
+	// a plugin have no limit, but the app waits at most a minute for an async Init.
+	// The default is 0, which means no limit.
 	PluginTimeout int `json:"plugin_timeout"`
 
 	// PluginConfig is what plugins can use outside of the app.
