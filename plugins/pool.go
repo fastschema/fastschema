@@ -1,7 +1,5 @@
 package plugins
 
-import "github.com/fastschema/qjs"
-
 const (
 	// maxIdleRuntimes is the number of runtimes that are kept for the next calls.
 	maxIdleRuntimes = 10
@@ -12,7 +10,7 @@ const (
 )
 
 type pooledRuntime struct {
-	*qjs.Runtime
+	*pluginRuntime
 
 	calls int
 }
@@ -20,10 +18,10 @@ type pooledRuntime struct {
 // runtimePool holds idle runtimes. Unlike qjs.Pool, it also replaces old ones.
 type runtimePool struct {
 	idle   chan *pooledRuntime
-	create func() (*qjs.Runtime, error)
+	create func() (*pluginRuntime, error)
 }
 
-func newRuntimePool(create func() (*qjs.Runtime, error)) *runtimePool {
+func newRuntimePool(create func() (*pluginRuntime, error)) *runtimePool {
 	return &runtimePool{idle: make(chan *pooledRuntime, maxIdleRuntimes), create: create}
 }
 
@@ -42,7 +40,7 @@ func (p *runtimePool) get() (*pooledRuntime, error) {
 		return nil, err
 	}
 
-	return &pooledRuntime{Runtime: rt}, nil
+	return &pooledRuntime{pluginRuntime: rt}, nil
 }
 
 // put gives a runtime back. It closes the runtime if it is old, if the pool is full

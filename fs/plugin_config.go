@@ -1,0 +1,39 @@
+package fs
+
+import "slices"
+
+const (
+	// DefaultPluginFetchTimeout is in seconds.
+	DefaultPluginFetchTimeout = 10
+	// DefaultPluginFetchMaxSize is in bytes.
+	DefaultPluginFetchMaxSize = 5 << 20
+)
+
+// PluginConfig is what plugins can use outside of the app. Everything is off by
+// default. Plugins can not change it.
+type PluginConfig struct {
+	// FetchHosts are the hosts that fetch can call: api.example.com, *.example.com for
+	// all subdomains, or * for all hosts. A host without a port allows the default
+	// ports of http and https, api.example.com:8443 only allows that port.
+	FetchHosts   []string `json:"fetch_hosts"`
+	FetchTimeout int      `json:"fetch_timeout"`  // Seconds for a request with its response, 0 for the default
+	FetchMaxSize int      `json:"fetch_max_size"` // Bytes of a response, 0 for the default
+	// Mail lets plugins send mails with the default mail client.
+	Mail bool `json:"mail"`
+	// Secrets are the names of the environment variables that plugins can read. The
+	// variables of FastSchema are refused.
+	Secrets []string `json:"secrets"`
+}
+
+// Clone returns a deep copy of the plugin config.
+func (c *PluginConfig) Clone() *PluginConfig {
+	if c == nil {
+		return nil
+	}
+
+	clone := *c
+	clone.FetchHosts = slices.Clone(c.FetchHosts)
+	clone.Secrets = slices.Clone(c.Secrets)
+
+	return &clone
+}

@@ -3,6 +3,8 @@ package plugins
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"strings"
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
@@ -26,7 +28,19 @@ func NewAppConfig(plugin *Plugin, app AppLike, set map[string]any) *AppConfig {
 	}
 }
 
+// protectedConfigs limit what plugins can do, so plugins can not change them.
+var protectedConfigs = []string{"plugin_config", "outbound_config"}
+
 func (ac *AppConfig) Set(config map[string]any) error {
+	for key := range config {
+		for _, protected := range protectedConfigs {
+			// The decoder ignores the case.
+			if strings.EqualFold(key, protected) {
+				return fmt.Errorf("%s can not be changed by a plugin", protected)
+			}
+		}
+	}
+
 	decoder, _ := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
 		TagName: "json",
 		Result:  ac.config,
