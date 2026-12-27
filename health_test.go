@@ -42,7 +42,7 @@ type testClient struct {
 	db.Client
 
 	noDB    atomic.Bool // DB returns nil
-	failure atomic.Pointer[string]
+	answer  atomic.Pointer[func() error]
 	queries atomic.Int64
 }
 
@@ -55,8 +55,8 @@ func (c *testClient) DB() *sql.DB {
 
 func (c *testClient) Query(ctx context.Context, query string, args ...any) ([]*entity.Entity, error) {
 	c.queries.Add(1)
-	if failure := c.failure.Load(); failure != nil {
-		return nil, errors.New(*failure)
+	if answer := c.answer.Load(); answer != nil {
+		return nil, (*answer)()
 	}
 	return c.Client.Query(ctx, query, args...)
 }
@@ -206,8 +206,8 @@ func TestHealthWithCustomClient(t *testing.T) {
 		app.expect("/health/ready", 200, healthOK)
 		assert.Positive(t, client.queries.Load())
 
-		failure := "secret-host refused the connection"
-		client.failure.Store(&failure)
+		fail := func() error { return errors.New("secret-host refused the connection") }
+		client.answer.Store(&fail)
 		require.Eventually(t, func() bool {
 			status, body := app.get("/health/ready")
 			return status == 503 && body == healthUnavailable
@@ -240,6 +240,23 @@ func TestHealthDuringReload(t *testing.T) {
 	}
 	close(done)
 	probes.Wait()
+}
+
+func TestHealthAfterReloadOfHungClient(t *testing.T) {
+	client := newTestClient(t)
+	app := newHealthApp(t, &fs.Config{DB: client, DBConfig: client.Config()})
+	end := make(chan struct{})
+	defer close(end)
+	hang := func() error {
+		<-end
+		return nil
+	}
+	client.answer.Store(&hang)
+	client.noDB.Store(true)
+	app.expect("/health/ready", 503, healthUnavailable)
+
+	require.NoError(t, app.Reload(context.Background(), nil))
+	app.expect("/health/ready", 200, healthOK)
 }
 
 func TestHealthSharesTheCheck(t *testing.T) {

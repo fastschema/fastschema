@@ -94,7 +94,7 @@ func New(config *fs.Config) (_ *App, err error) {
 		authProviders: map[string]fs.AuthProvider{},
 		shutdownDone:  make(chan struct{}),
 	}
-	a.readiness = &readiness{ping: a.pingDB, report: a.reportReadiness}
+	a.readiness = &readiness{client: a.DB, report: a.reportReadiness}
 
 	defer func() {
 		if err != nil {

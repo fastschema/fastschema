@@ -13,13 +13,15 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/logger"
 	"github.com/stretchr/testify/assert"
 )
 
 func newTestReadiness(ping func(context.Context) error) (*readiness, *[]error) {
 	reports := &[]error{}
+	client := &fakeClient{query: ping}
 	return &readiness{
-		ping:   ping,
+		client: func() db.Client { return client },
 		report: func(err error) { *reports = append(*reports, err) },
 	}, reports
 }
@@ -123,31 +125,148 @@ func TestReadinessReports(t *testing.T) {
 	})
 }
 
+func TestReadinessReportsUnstableDatabase(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		failed := errors.New("no connection")
+		probes := 0
+		r, reports := newTestReadiness(func(context.Context) error {
+			if probes++; probes%2 == 1 {
+				return failed
+			}
+			return nil
+		})
+		probe := func(seconds int) {
+			for range seconds {
+				r.check()
+				time.Sleep(readyReuse)
+			}
+		}
+
+		probe(60)
+		assert.Equal(t, []error{failed, nil}, *reports)
+		probe(60)
+		assert.Equal(t, []error{failed, nil, failed, nil}, *reports)
+	})
+}
+
+// The shutdown closes the database, which can end a check that is running.
+func TestReadinessDuringShutdown(t *testing.T) {
+	for name, result := range map[string]error{"failure": errors.New("closed"), "success": nil} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				log := logger.CreateMockLogger(true)
+				app := &App{shutdownDone: make(chan struct{}), config: &fs.Config{Logger: log}}
+				closed := make(chan struct{})
+				app.config.DB = &fakeClient{
+					query: func(context.Context) error {
+						<-closed
+						return result
+					},
+					close: func() { close(closed) },
+				}
+				app.readiness = &readiness{client: app.DB, report: app.reportReadiness}
+
+				ready := make(chan bool)
+				go func() { ready <- app.isReady() }()
+				synctest.Wait()
+				assert.NoError(t, app.Shutdown())
+				assert.False(t, <-ready)
+				assert.Empty(t, log.Messages, "a shutdown is not a failure")
+			})
+		})
+	}
+}
+
 type fakeClient struct {
 	db.Client
 
-	query func() error
+	query func(context.Context) error
+	close func()
 }
 
 func (c *fakeClient) DB() *sql.DB { return nil }
 
-func (c *fakeClient) Query(context.Context, string, ...any) ([]*entity.Entity, error) {
-	return nil, c.query()
+func (c *fakeClient) Query(ctx context.Context, _ string, _ ...any) ([]*entity.Entity, error) {
+	return nil, c.query(ctx)
 }
 
-func TestPingDB(t *testing.T) {
-	closed := errors.New("closed")
-	app := &App{config: &fs.Config{}}
-	app.config.DB = &fakeClient{query: func() error { return closed }}
-	assert.ErrorIs(t, app.pingDB(t.Context()), closed)
+func (c *fakeClient) Close() error {
+	c.close()
+	return nil
+}
 
-	// A custom client can close the old connections when it is replaced.
-	app.config.DB = &fakeClient{query: func() error {
-		app.config.DB = &fakeClient{query: func() error { return nil }}
-		return closed
-	}}
-	assert.NoError(t, app.pingDB(t.Context()))
+func TestReadinessAfterReload(t *testing.T) {
+	failed := errors.New("closed")
+	works := &fakeClient{query: func(context.Context) error { return nil }}
 
-	app.config.DB = &fakeClient{query: func() error { panic("broken client") }}
-	assert.ErrorContains(t, app.pingDB(t.Context()), "broken client")
+	t.Run("the check of the old client hangs", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var pings atomic.Int64
+			end := make(chan struct{})
+			hangs := &fakeClient{query: func(context.Context) error {
+				pings.Add(1)
+				<-end
+				return failed
+			}}
+			var client atomic.Pointer[fakeClient]
+			r, reports := newTestReadiness(nil)
+			r.client = func() db.Client { return client.Load() }
+
+			for range 3 {
+				client.Store(hangs)
+				assert.False(t, r.check())
+				client.Store(works)
+				start := time.Now()
+				assert.True(t, r.check())
+				assert.Zero(t, time.Since(start))
+				time.Sleep(readyReuse)
+			}
+			assert.EqualValues(t, 1, pings.Load(), "checks that hang must not pile up")
+			assert.Equal(t, []error{errReadyTimeout, nil}, *reports)
+
+			time.Sleep(readyReportEvery)
+			close(end)
+			synctest.Wait()
+			assert.Equal(t, []error{errReadyTimeout, nil}, *reports, "the old client does not matter")
+			assert.True(t, r.check())
+			assert.Len(t, r.checks, 1, "the old client is not kept")
+		})
+	})
+
+	// The reload closes the old client.
+	t.Run("the check of the old client fails", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var client atomic.Pointer[fakeClient]
+			client.Store(&fakeClient{query: func(context.Context) error {
+				client.Store(works)
+				return failed
+			}})
+			r, reports := newTestReadiness(nil)
+			r.client = func() db.Client { return client.Load() }
+			assert.True(t, r.check())
+			assert.Empty(t, *reports)
+		})
+	})
+}
+
+// uncomparableClient panics if it is compared or used as the key of a map.
+type uncomparableClient struct {
+	*fakeClient
+
+	_ []string
+}
+
+func TestReadinessWithUncomparableClient(t *testing.T) {
+	for _, result := range []error{nil, errors.New("no connection")} {
+		r, _ := newTestReadiness(nil)
+		r.client = func() db.Client {
+			return uncomparableClient{fakeClient: &fakeClient{query: func(context.Context) error { return result }}}
+		}
+		assert.Equal(t, result == nil, r.check())
+	}
+}
+
+func TestPingClientRecovers(t *testing.T) {
+	client := &fakeClient{query: func(context.Context) error { panic("broken client") }}
+	assert.ErrorContains(t, pingClient(t.Context(), client), "broken client")
 }
