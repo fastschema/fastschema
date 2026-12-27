@@ -10,6 +10,7 @@ import (
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/logger"
+	"github.com/fastschema/fastschema/pkg/apikey"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -142,6 +143,29 @@ func TestAPIKeyStore(t *testing.T) {
 		}
 		assert.Equal(t, 1, f.all, "the database is not asked for every request")
 	})
+}
+
+// Nobody tells the server that a key expires, so the time counts, not what is stored.
+func TestAPIKeyExpiresInMemory(t *testing.T) {
+	service, _ := newSecurityTestService(t, nil)
+	service.apiKeyLog = &logLimit{}
+	_, key := apikey.New()
+	f := &fakeAPIKeys{keys: map[string]apiKeyState{
+		key.ID: {id: uuid.New(), hash: key.Hash, expiresAt: time.Now().Add(time.Hour)},
+	}}
+	service.apiKeys = f.store()
+	check := func() error {
+		_, _, err := service.checkAPIKey(newSecurityTestContext(), key)
+		return err
+	}
+	require.NoError(t, check())
+
+	state := service.apiKeys.keys[key.ID]
+	state.expiresAt, state.checkedAt = time.Now(), time.Now().Add(time.Hour)
+	service.apiKeys.keys[key.ID] = state
+	assert.Equal(t, invalidAPIKey(), check())
+	assert.Equal(t, 1, f.all)
+	assert.Zero(t, f.single, "the key was not read again")
 }
 
 func TestAPIKeyUses(t *testing.T) {
