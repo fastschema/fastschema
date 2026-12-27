@@ -208,7 +208,7 @@ func testWebhooks(t *testing.T, create createClient) {
 		_, list := second.send("GET", "/api/webhook/delivery?status=success&limit=5&page=2", nil)
 		items, _ := list["items"].([]any)
 		return list["total"] == float64(3*total) && len(items) == 5
-	}, 5*time.Second, 50*time.Millisecond)
+	}, 30*time.Second, 50*time.Millisecond)
 	updates, err := db.Builder[*fs.WebhookDelivery](first.DB()).Where(db.EQ("event", "content.update")).Limit(1).Get(t.Context())
 	require.NoError(t, err)
 	require.Len(t, updates, 1)

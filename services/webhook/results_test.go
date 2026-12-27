@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,10 +24,18 @@ func TestResultsWaitTogether(t *testing.T) {
 	ws, app := newTestService(t, fs.WebhookConfig{})
 	hook := app.createWebhook(t, "https://a.example/")
 	ws.Refresh(t.Context())
-	pendingNotes(t, app, 8)
-	deliveries, err := claim(t.Context(), app.client, hook.ID, 8, time.Minute)
+	const count = 2*maxResults + 1 // more than one transaction
+	require.NoError(t, db.WithTx(app.client, t.Context(), func(tx db.Client) error {
+		for range count {
+			if _, err := db.Builder[*entity.Entity](tx, "note").Create(t.Context(), entity.New().Set("title", "one")); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	deliveries, err := claim(t.Context(), app.client, hook.ID, count, time.Minute)
 	require.NoError(t, err)
-	require.Len(t, deliveries, 8)
+	require.Len(t, deliveries, count)
 
 	end := beginBulkChange(ws)
 	s := newSender(ws)

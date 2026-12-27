@@ -42,6 +42,8 @@ type sender struct {
 	results  *resultWriter
 	close    sync.Once // of the results
 
+	batchTime time.Duration
+
 	mu      sync.Mutex
 	running map[uuid.UUID]int
 	sizes   map[uuid.UUID]int // of the next batch
@@ -76,6 +78,7 @@ func newSender(ws *WebhookService) *sender {
 		service: ws, wake: make(chan struct{}, 1), ctx: ctx, stop: stop, stopped: make(chan struct{}),
 		abort: abort, abortCtx: abortCtx, results: newResultWriter(ctx, ws), refresh: time.Now(),
 		running: map[uuid.UUID]int{}, sizes: map[uuid.UUID]int{}, served: map[uuid.UUID]uint64{},
+		batchTime: maxBatchTime,
 	}
 }
 

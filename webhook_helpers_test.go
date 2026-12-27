@@ -93,10 +93,14 @@ func (r *receiver) all() []received {
 	return append([]received{}, r.requests...)
 }
 
+// patience is the limit for what must happen. It is only reached if a test fails, so it
+// can be long enough for a busy machine.
+const patience = 30 * time.Second
+
 // wait returns the requests as soon as there are n.
 func (r *receiver) wait(t *testing.T, n int) []received {
 	t.Helper()
-	require.Eventually(t, func() bool { return len(r.all()) >= n }, 8*time.Second, 10*time.Millisecond, "requests: %d", len(r.all()))
+	require.Eventually(t, func() bool { return len(r.all()) >= n }, patience, 10*time.Millisecond, "requests: %d", len(r.all()))
 	return r.all()
 }
 
@@ -261,15 +265,30 @@ func (a *webhookApp) deliveries() []*fs.WebhookDelivery {
 	return deliveries
 }
 
-// waitFinished waits until the delivery has the status.
+// waitStatus waits until the delivery has the status.
 func (a *webhookApp) waitStatus(id, status string) webhookResponse {
 	a.t.Helper()
 	var resp webhookResponse
 	require.Eventually(a.t, func() bool {
 		resp = a.ok("GET", "/api/webhook/delivery/"+id, nil)
 		return resp.text("status") == status
-	}, 8*time.Second, 20*time.Millisecond, "%s", resp.body)
+	}, patience, 20*time.Millisecond, "%s", resp.body)
 	return resp
+}
+
+// returnsInTime calls f, which would wait much longer if it did not work.
+func returnsInTime(t *testing.T, f func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f()
+	}()
+	select {
+	case <-done:
+	case <-time.After(patience):
+		t.Fatal("it does not return")
+	}
 }
 
 func contextFor(timeout time.Duration) (context.Context, error) {
