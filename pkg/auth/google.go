@@ -6,11 +6,10 @@ import (
 	"fmt"
 	"time"
 
-	"cloud.google.com/go/auth/credentials/idtoken"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"golang.org/x/oauth2"
-	"golang.org/x/oauth2/google"
+	"golang.org/x/oauth2/endpoints"
 )
 
 const ProviderGoogle = "google"
@@ -81,7 +80,7 @@ func (info *googleUserInfo) user() (*GoogleUser, error) {
 type GoogleAuthProvider struct {
 	oauth          *oauth2.Config
 	userInfoURL    string
-	TokenValidator func(context.Context, string, string) (*idtoken.Payload, error)
+	TokenValidator func(context.Context, string, string) (*GoogleIDToken, error)
 }
 
 func NewGoogleAuthProvider(config fs.Map, redirectURL string) (fs.AuthProvider, error) {
@@ -91,19 +90,22 @@ func NewGoogleAuthProvider(config fs.Map, redirectURL string) (fs.AuthProvider, 
 		return nil, errors.New("google client id or secret is not set")
 	}
 
+	endpoint := endpoints.Google
+	endpoint.AuthStyle = oauth2.AuthStyleInParams
+
 	googleAuthProvider := &GoogleAuthProvider{
 		userInfoURL: fs.MapValue(config, "user_info_url", ""),
 		oauth: &oauth2.Config{
 			ClientID:     clientID,
 			ClientSecret: clientSecret,
-			Endpoint:     google.Endpoint,
+			Endpoint:     endpoint,
 			RedirectURL:  redirectURL,
 			Scopes: []string{
 				"https://www.googleapis.com/auth/userinfo.email",
 				"https://www.googleapis.com/auth/userinfo.profile",
 			},
 		},
-		TokenValidator: idtoken.Validate,
+		TokenValidator: defaultGoogleIDTokenVerifier.verify,
 	}
 
 	accessTokenUrl := fs.MapValue(config, "access_token_url", "")
