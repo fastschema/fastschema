@@ -12,7 +12,7 @@ import (
 
 func (cs *ContentService) Detail(c fs.Context, _ any) (*entity.Entity, error) {
 	schemaName := c.Arg("schema")
-	model, err := cs.DB().Model(schemaName)
+	model, err := cs.model(schemaName)
 	if err != nil {
 		return nil, errors.BadRequest(err.Error())
 	}

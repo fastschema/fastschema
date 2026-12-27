@@ -157,3 +157,49 @@ func TestRecorderInTransaction(t *testing.T) {
 	assert.True(t, committed)
 	assert.Len(t, r.notes(t), 1)
 }
+
+// A schema without timestamps cannot have deleted records.
+func TestQueryWithoutTimestampsAndSoftDeletes(t *testing.T) {
+	r, _ := newRecorderClient(t, true)
+	count, err := db.Builder[*fs.WebhookDelivery](r.client).Count(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, count)
+	deliveries, err := db.Builder[*fs.WebhookDelivery](r.client).Get(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, deliveries)
+}
+
+// A hook can limit a mutation to other records, such as those of a tenant.
+func TestRecorderAfterHookChangesPredicates(t *testing.T) {
+	for name, softDeletes := range map[string]bool{"delete": false, "soft delete": true} {
+		t.Run(name, func(t *testing.T) {
+			r, hooks := newRecorderClient(t, softDeletes)
+			for _, role := range []string{"one", "two"} {
+				require.NoError(t, createRole(t.Context(), r.client, role))
+			}
+			limit := func(predicates *[]*db.Predicate) { *predicates = append(*predicates, db.EQ("name", "one")) }
+			hooks.PreDBUpdate = []db.PreDBUpdate{
+				func(_ context.Context, _ *schema.Schema, predicates *[]*db.Predicate, _ *entity.Entity) error {
+					limit(predicates)
+					return nil
+				},
+			}
+			hooks.PreDBDelete = []db.PreDBDelete{
+				func(_ context.Context, _ *schema.Schema, predicates *[]*db.Predicate) error {
+					limit(predicates)
+					return nil
+				},
+			}
+			roles := utils.Must(r.client.Model("role"))
+			_, err := roles.Mutation().Update(t.Context(), entity.New().Set("description", "new"))
+			require.NoError(t, err)
+			_, err = roles.Mutation().Delete(t.Context())
+			require.NoError(t, err)
+			require.Len(t, r.mutations, 4)
+			for _, mutation := range r.mutations[2:] {
+				require.Len(t, mutation.Originals, 1, mutation.Action)
+				assert.Equal(t, "one", mutation.Originals[0].Get("name"))
+			}
+		})
+	}
+}

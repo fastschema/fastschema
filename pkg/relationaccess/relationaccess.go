@@ -9,6 +9,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/hiddenschema"
 	"github.com/fastschema/fastschema/schema"
 )
 
@@ -54,6 +55,10 @@ func New(c fs.Context, builder *schema.Builder) *Checker {
 // CanRead reports whether the user may read records of the schema through a
 // relation. That takes the permission to list them or to read a single one.
 func (ch *Checker) CanRead(schemaName string) bool {
+	if hiddenschema.Is(schemaName) {
+		return false
+	}
+
 	if ch.c.User().IsRoot() {
 		return true
 	}

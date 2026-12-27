@@ -7,7 +7,7 @@ import (
 
 func (cs *ContentService) Create(c fs.Context, _ any) (any, error) {
 	schemaName := c.Arg("schema")
-	model, err := cs.DB().Model(schemaName)
+	model, err := cs.model(schemaName)
 	if err != nil {
 		return nil, errors.BadRequest(err.Error())
 	}

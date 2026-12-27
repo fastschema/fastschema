@@ -3,9 +3,11 @@ package entdbadapter
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"entgo.io/ent/dialect"
 	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/pkg/utils"
 )
 
@@ -26,6 +28,21 @@ func (m *Mutation) recorders(action db.MutationAction) []db.MutationRecorder {
 	return utils.Filter(hooks.Recorders, func(r db.MutationRecorder) bool {
 		return r.Records(m.model.schema, action)
 	})
+}
+
+// recordedOriginals returns the records for the recorders. The hooks before the mutation
+// can have changed its predicates after the records were loaded.
+func (m *Mutation) recordedOriginals(
+	ctx context.Context,
+	recorders []db.MutationRecorder,
+	before []*db.Predicate,
+	originals []*entity.Entity,
+) ([]*entity.Entity, error) {
+	if len(recorders) == 0 || slices.Equal(before, *m.predicates) {
+		return originals, nil
+	}
+
+	return m.model.Query(*m.predicates...).Get(ctx)
 }
 
 // record runs the statement of a mutation and the recorders in one transaction. The

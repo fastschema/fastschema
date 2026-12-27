@@ -5,6 +5,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"slices"
 
 	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/sql"
@@ -48,7 +49,15 @@ func (m *Mutation) Update(ctx context.Context, e *entity.Entity) (affected int, 
 		}
 	}
 
+	var before []*db.Predicate
+	if len(recorders) > 0 {
+		before = slices.Clone(*m.predicates)
+	}
 	if err := runPreDBUpdateHooks(ctx, m.client, m.model.schema, m.predicates, e); err != nil {
+		return 0, err
+	}
+	recordedOriginals, err := m.recordedOriginals(ctx, recorders, before, originalEntities)
+	if err != nil {
 		return 0, err
 	}
 
@@ -129,7 +138,7 @@ func (m *Mutation) Update(ctx context.Context, e *entity.Entity) (affected int, 
 	affected, err = m.record(ctx, recorders, &db.RecordedMutation{
 		Action:    action,
 		Data:      e,
-		Originals: originalEntities,
+		Originals: recordedOriginals,
 	}, func(driver dialect.Driver) (int, error) {
 		return sqlgraph.UpdateNodes(ctx, driver, m.updateSpec)
 	})

@@ -8,6 +8,7 @@ import (
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/hiddenschema"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 	"golang.org/x/text/cases"
@@ -18,6 +19,11 @@ import (
 var validSchemaName = regexp.MustCompile(`^[\p{L}\p{N}_][\p{L}\p{N}_ -]*$`)
 
 func checkSchemaName(name string) error {
+	// A system schema has a file as soon as it is changed, but these must not have one.
+	if hiddenschema.Is(name) {
+		return errors.BadRequest("schema already exists")
+	}
+
 	if !validSchemaName.MatchString(name) {
 		return errors.UnprocessableEntity(
 			"invalid schema name '%s': use letters, numbers, spaces, hyphens and underscores", name,
@@ -60,6 +66,9 @@ func (ss *SchemaService) change(c fs.Context, edit func(dir string) error) (err 
 	// Find mistakes before the database is changed.
 	builder, err := schema.NewBuilderFromDir(dir, ss.app.SystemSchemas()...)
 	if err != nil {
+		return err
+	}
+	if err = hiddenschema.CheckSchemas(builder); err != nil {
 		return err
 	}
 	if err = checkJunctionTables(ss.app.SchemaBuilder(), builder); err != nil {

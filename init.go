@@ -18,6 +18,7 @@ import (
 	"github.com/fastschema/fastschema/pkg/auth"
 	"github.com/fastschema/fastschema/pkg/entdbadapter"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/hiddenschema"
 	"github.com/fastschema/fastschema/pkg/mailer"
 	"github.com/fastschema/fastschema/pkg/rclonefs"
 	"github.com/fastschema/fastschema/pkg/restfulresolver"
@@ -75,12 +76,21 @@ func (a *App) init() (err error) {
 
 	a.createAuditConfig()
 
+	if err = a.prepareWebhooks(); err != nil {
+		return err
+	}
+
 	a.createServices()
 
 	a.createResources()
 
 	if err = a.createDBClient(); err != nil {
 		return err
+	}
+
+	// An app that is not started with Start can also change content.
+	if !a.migrationsNeeded {
+		a.services.Webhook().Refresh(context.Background())
 	}
 
 	if err := a.createMailClients(); err != nil {
@@ -869,7 +879,16 @@ func (a *App) createSchemaBuilder() (err error) {
 }
 
 func (a *App) newSchemaBuilder() (*schema.Builder, error) {
-	return schema.NewBuilderFromDir(a.schemasDir, a.SystemSchemas()...)
+	builder, err := schema.NewBuilderFromDir(a.schemasDir, a.SystemSchemas()...)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := hiddenschema.CheckSchemas(builder); err != nil {
+		return nil, err
+	}
+
+	return builder, nil
 }
 
 func (a *App) createDBClient() (err error) {

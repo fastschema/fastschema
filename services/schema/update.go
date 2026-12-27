@@ -11,6 +11,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/hiddenschema"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 	"github.com/otiai10/copy"
@@ -53,6 +54,16 @@ func (ss *SchemaService) Update(
 
 	if su.currentSchema, err = su.currentSchemaBuilder.Schema(c.Arg("name")); err != nil {
 		return nil, errors.NotFound(err.Error())
+	}
+
+	if hiddenschema.Is(su.currentSchema.Name) {
+		return nil, errors.NotFound("schema %s not found", su.currentSchema.Name)
+	}
+
+	for _, rename := range su.updateData.RenameTables {
+		if rename != nil && (hiddenschema.IsTable(rename.From) || hiddenschema.IsTable(rename.To)) {
+			return nil, errors.BadRequest("The table '%s' cannot be renamed to '%s'", rename.From, rename.To)
+		}
 	}
 
 	if su.updateData.Data == nil {
@@ -138,6 +149,10 @@ func (su *SchemaUpdate) update() (err error) {
 
 	su.newSchemaBuilder, err = schema.NewBuilderFromDir(su.newSchemaBuilderDir, su.systemSchemas...)
 	if err != nil {
+		return err
+	}
+
+	if err := hiddenschema.CheckSchemas(su.newSchemaBuilder); err != nil {
 		return err
 	}
 

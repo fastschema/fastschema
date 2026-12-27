@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"entgo.io/ent/dialect"
@@ -28,7 +29,15 @@ func (m *Mutation) Delete(ctx context.Context) (affected int, err error) {
 		}
 	}
 
+	var before []*db.Predicate
+	if len(recorders) > 0 {
+		before = slices.Clone(*m.predicates)
+	}
 	if err := runPreDBDeleteHooks(ctx, m.client, m.model.schema, m.predicates); err != nil {
+		return 0, err
+	}
+	recordedOriginals, err := m.recordedOriginals(ctx, recorders, before, originalEntities)
+	if err != nil {
 		return 0, err
 	}
 
@@ -80,7 +89,7 @@ func (m *Mutation) Delete(ctx context.Context) (affected int, err error) {
 
 	affected, err = m.record(ctx, recorders, &db.RecordedMutation{
 		Action:    db.MutationDelete,
-		Originals: originalEntities,
+		Originals: recordedOriginals,
 	}, func(driver dialect.Driver) (int, error) {
 		return sqlgraph.DeleteNodes(ctx, driver, deleteSpec)
 	})

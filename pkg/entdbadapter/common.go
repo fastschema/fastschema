@@ -21,6 +21,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/hiddenschema"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 	"github.com/google/uuid"
@@ -116,7 +117,7 @@ func createEntColumn(f *schema.Field) *entSchema.Column {
 
 func CreateDebugFN(config *db.Config) func(ctx context.Context, args ...any) {
 	return func(ctx context.Context, args ...any) {
-		msg := fmt.Sprintf("%v", args)
+		msg := hiddenschema.WithoutArgs(fmt.Sprintf("%v", args))
 		args = []any{msg}
 		traceable, ok := ctx.(fs.Traceable)
 		if ok {

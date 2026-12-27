@@ -9,6 +9,7 @@ import (
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/hiddenschema"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 	"github.com/ogen-go/ogen"
@@ -196,7 +197,7 @@ func (oas *OpenAPISpec) CreateResourcesForSchemas() {
 	}
 
 	for _, s := range schemas {
-		if s.IsJunctionSchema {
+		if s.IsJunctionSchema || hiddenschema.Is(s.Name) {
 			continue
 		}
 

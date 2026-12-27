@@ -1,9 +1,12 @@
 package activityservice
 
 import (
+	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/fastschema/fastschema/entity"
+	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/utils"
 )
 
@@ -27,6 +30,7 @@ var defaultRedactFields = []string{
 // redactor decides which field values to mask before they are persisted.
 type redactor struct {
 	fields []string
+	urls   []string // fields with a URL of which only the host is stored
 }
 
 func newRedactor(fields []string) *redactor {
@@ -42,6 +46,31 @@ func newRedactor(fields []string) *redactor {
 	}
 
 	return &redactor{fields: lower}
+}
+
+// forSchema returns the redactor for the records of a schema. No configuration makes the
+// secrets of webhooks readable, and their URLs often have a token in the path.
+func (r *redactor) forSchema(name string) *redactor {
+	if name != fs.WebhookSchema {
+		return r
+	}
+
+	return &redactor{fields: append(slices.Clone(r.fields), "secret"), urls: []string{"url"}}
+}
+
+// withoutPath returns the scheme and the host of a URL.
+func withoutPath(value string) string {
+	u, err := url.Parse(value)
+	if err != nil {
+		return redactedPlaceholder
+	}
+
+	short := u.Scheme + "://" + u.Host
+	if u.Path != "" && u.Path != "/" || u.RawQuery != "" {
+		short += "/" + redactedPlaceholder
+	}
+
+	return short
 }
 
 // shouldRedact reports whether a field name matches the sensitive list.
@@ -61,6 +90,9 @@ func (r *redactor) shouldRedact(key string) bool {
 func (r *redactor) redactValue(key string, value any) any {
 	if r.shouldRedact(key) {
 		return redactedPlaceholder
+	}
+	if text, ok := value.(string); ok && slices.Contains(r.urls, key) {
+		return withoutPath(text)
 	}
 
 	switch v := value.(type) {
