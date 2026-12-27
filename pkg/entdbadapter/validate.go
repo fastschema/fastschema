@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 
 	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/sql"
@@ -244,9 +245,15 @@ func (m *Mutation) checkSums(
 // storedID returns a primary key in the type of its field. MySQL returns some as bytes,
 // and would compare them with a number as inexact floats.
 func storedID(field *schema.Field, id any) (any, error) {
-	if text, ok := id.([]byte); ok && field != nil && field.Type != schema.TypeBytes {
-		id = string(text)
+	text, ok := id.([]byte)
+	switch {
+	case !ok || field == nil || field.Type == schema.TypeBytes:
+		return normalizeIDValue(field, id)
+	case field.Type.IsUnsignedInteger():
+		return strconv.ParseUint(string(text), 10, 64)
+	case field.Type.IsInteger():
+		return strconv.ParseInt(string(text), 10, 64)
+	default:
+		return normalizeIDValue(field, string(text))
 	}
-
-	return normalizeIDValue(field, id)
 }

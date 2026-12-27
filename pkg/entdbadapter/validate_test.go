@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"entgo.io/ent/dialect/sql"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/pkg/errors"
@@ -153,6 +154,21 @@ func TestUpdateRefusesAddWithExpression(t *testing.T) {
 		Update(ctx, fromJSON(t, `{"$add": {"stock": 1}, "$expr": {"note": "'y'"}}`))
 	assert.NoError(t, err)
 	assert.Equal(t, int64(11), utils.Must(model.Query(db.EQ("id", id)).First(ctx)).Get("stock"))
+}
+
+// Go code can give an expression instead of a value, which only the database can read.
+func TestExpressionsOfGoCodeAreNotChecked(t *testing.T) {
+	ctx := context.Background()
+	model := utils.Must(newProductClient(t, nil).Model("product"))
+	id := utils.Must(model.Create(ctx, fromJSON(t, `{"title": "Shirt", "stock": 10}`)))
+	for want, data := range map[int64]*entity.Entity{
+		21: entity.New().Set("stock", sql.Expr("20 + 1")),
+		31: entity.New().Set("$set", entity.New().Set("stock", sql.Expr("30 + 1"))),
+	} {
+		_, err := model.Mutation().Where(db.EQ("id", id)).Update(ctx, data)
+		assert.NoError(t, err)
+		assert.Equal(t, want, utils.Must(model.Query(db.EQ("id", id)).First(ctx)).Get("stock"))
+	}
 }
 
 // All records are changed or none.

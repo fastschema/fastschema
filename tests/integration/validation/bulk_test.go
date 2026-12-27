@@ -43,6 +43,9 @@ func runBulkTests(t *testing.T, clients []h.DBClient) {
 			require.NoError(t, err)
 		}
 		t.Run(client.Name+"/keys", func(t *testing.T) { testKeys(t, client.C) })
+		if client.C.Dialect() == dialect.MySQL {
+			t.Run(client.Name+"/large keys", func(t *testing.T) { testLargeKeys(t, client.C) })
+		}
 	}
 }
 
@@ -52,6 +55,7 @@ func newKeyBuilder(t *testing.T) *schema.Builder {
 	dir := t.TempDir()
 	for name, key := range map[string]string{
 		"number": `{"type": "uint64", "name": "id", "label": "ID", "db": {"key": "PRI", "increment": true}}`,
+		"signed": `{"type": "int64", "name": "id", "label": "ID", "db": {"key": "PRI", "increment": true}}`,
 		"text":   `{"type": "string", "name": "id", "label": "ID", "db": {"key": "PRI"}}`,
 		"uuid":   `{"type": "uuid", "name": "id", "label": "ID", "db": {"key": "PRI"}}`,
 	} {
@@ -102,6 +106,37 @@ func testKeys(t *testing.T, client db.Client) {
 			affected, err = addStock(client, name, 1, db.EQ("title", "unknown"))
 			assert.NoError(t, err)
 			assert.Zero(t, affected)
+		})
+	}
+}
+
+// The driver returns keys above 2^63 as bytes. The neighbors are equal to them as floats.
+func testLargeKeys(t *testing.T, client db.Client) {
+	for name, keys := range map[string][]any{
+		"number": {uint64(18446744073709551613), uint64(18446744073709551614), uint64(9223372036854775808), uint64(5000)},
+		"signed": {int64(-9223372036854775808), int64(-9223372036854775807), int64(9223372036854775807), int64(5000)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			model := u.Must(client.Model(name))
+			for i, key := range keys {
+				_, err := client.Exec(h.Ctx(), fmt.Sprintf("INSERT INTO %ss (id, title, stock) VALUES (%d, 'large %d', 1)", name, key, i))
+				require.NoError(t, err)
+			}
+			for i, key := range keys {
+				affected, err := addStock(client, name, 10, db.EQ("title", fmt.Sprintf("large %d", i)))
+				assert.NoError(t, err)
+				assert.Equal(t, 1, affected)
+				record, err := model.Query(db.EQ("title", fmt.Sprintf("large %d", i))).First(h.Ctx())
+				require.NoError(t, err)
+				assert.EqualValues(t, []any{key, int64(11)}, []any{record.Get("id"), record.Get("stock")})
+				assert.Equal(t, i+1, u.Must(model.Query(db.EQ("stock", 11), db.Like("title", "large%")).Count(h.Ctx(), nil)))
+			}
+
+			affected, err := addStock(client, name, 89, db.Like("title", "large%"))
+			assert.NoError(t, err)
+			assert.Equal(t, len(keys), affected)
+			_, err = addStock(client, name, 1, db.EQ("title", "large 0"))
+			assert.NotNil(t, schema.AsValidationError(err))
 		})
 	}
 }
