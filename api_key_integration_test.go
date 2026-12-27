@@ -3,6 +3,7 @@ package fastschema_test
 import (
 	"context"
 	"net/http/httptest"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/entdbadapter"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -400,6 +402,36 @@ func TestAPIKeyLastUse(t *testing.T) {
 	assert.Eventually(t, func() bool {
 		return time.Since(a.storedKey(id).Get("last_used_at").(time.Time)) < time.Minute
 	}, 5*time.Second, 20*time.Millisecond)
+}
+
+// The database must stay open until the last use is written.
+func TestAPIKeyLastUseBeforeShutdown(t *testing.T) {
+	var database string
+	a := newAPIKeyApp(t, func(app *fastschema.App, config *fs.Config) {
+		if app == nil {
+			database = filepath.Join(config.Dir, "test.db")
+			config.DBConfig = &db.Config{Driver: "sqlite", Name: database}
+			return
+		}
+		app.OnPreDBExec(func(_ context.Context, option *db.QueryOption) error {
+			if strings.Contains(option.Query, "last_used_ip") {
+				time.Sleep(300 * time.Millisecond)
+			}
+			return nil
+		})
+	})
+	key, _ := a.createKey(a.editor)
+	require.Equal(t, 200, a.send("GET", "/api/content/post", key, nil).status)
+	require.NoError(t, a.Shutdown())
+
+	client := utils.Must(entdbadapter.NewEntClient(
+		&db.Config{Driver: "sqlite", Name: database, MigrationMode: "manual", Logger: a.log}, a.SchemaBuilder(),
+	))
+	defer func() { require.NoError(t, client.Close()) }()
+	rows, err := client.Query(t.Context(), "SELECT last_used_ip FROM _api_keys")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "0.0.0.0", rows[0].Get("last_used_ip"))
 }
 
 // Random keys must not reach the database one by one.
