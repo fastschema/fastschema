@@ -148,7 +148,7 @@ func (s *JobService) finish(r *run, err error) {
 		var ok bool
 		if ok, storeErr = s.store().leased(context.Background(), r, set); storeErr == nil {
 			if !ok {
-				s.warn(r.job, "the result of the run is not stored, because another instance has the job now")
+				s.warnf(r.job, "the result of the run is not stored, because another instance has the job now")
 			}
 			return
 		}

@@ -30,7 +30,7 @@ func (s *JobService) follow(ctx context.Context, j *job, after time.Time) {
 
 		after = at
 		if now := clock.Now(); now.Sub(at) > maxDelay {
-			s.warn(j, "the scheduled time %s has passed while the app did not run", format(at))
+			s.warnf(j, "the scheduled time %s has passed while the app did not run", format(at))
 			after = now
 			continue
 		}
@@ -80,7 +80,7 @@ func (s *JobService) due(ctx context.Context, j *job, at, next time.Time) {
 		case err != nil:
 			retryAt := s.options.Clock.Now().Add(dueRetry)
 			if retryAt.Sub(at) > maxDelay || !next.IsZero() && retryAt.After(next) {
-				s.warn(j, "the scheduled time %s is skipped, because the state of the job cannot be read or changed", format(at))
+				s.warnf(j, "the scheduled time %s is skipped, because the state of the job cannot be read or changed", format(at))
 				return
 			}
 			if !s.sleepUntil(ctx, retryAt) {
@@ -95,7 +95,7 @@ func (s *JobService) due(ctx context.Context, j *job, at, next time.Time) {
 			}
 			// Another instance can have run it meanwhile.
 			if _, decided, err := s.decide(ctx, j, at, false); !decided && err == nil {
-				s.warn(j, "the scheduled time %s is skipped, because %d other jobs ran until the next one", format(at), s.options.MaxJobs)
+				s.warnf(j, "the scheduled time %s is skipped, because %d other jobs ran until the next one", format(at), s.options.MaxJobs)
 			}
 			return
 		}
@@ -150,7 +150,7 @@ func (s *JobService) decide(ctx context.Context, j *job, at time.Time, hasPlace 
 		case isLeased(row, now):
 			skipped, err := store.skip(ctx, j, at, now)
 			if skipped {
-				s.warn(j, "the scheduled time %s is skipped, because the last run still goes on", format(at))
+				s.warnf(j, "the scheduled time %s is skipped, because the last run still goes on", format(at))
 			}
 			if skipped || err != nil {
 				return nil, skipped, err

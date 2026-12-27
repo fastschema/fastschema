@@ -18,13 +18,13 @@ type reports struct {
 	missing bool // the table
 }
 
-func (s *JobService) warn(j *job, format string, args ...any) {
+func (s *JobService) warnf(j *job, format string, args ...any) {
 	s.app.Logger().Warn(fmt.Sprintf("plugin %s: job %s: %s", j.Plugin(), j.Name(), fmt.Sprintf(format, args...)))
 }
 
 func (s *JobService) warnAboutInterruption(j *job, row *fs.PluginJob) {
 	if row.State == stateRunning || row.State == stateWaiting {
-		s.warn(j, "the last run has no result, because its instance of the app has stopped")
+		s.warnf(j, "the last run has no result, because its instance of the app has stopped")
 	}
 }
 
