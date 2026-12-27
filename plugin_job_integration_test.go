@@ -286,3 +286,19 @@ func TestPluginJobsBeforeTheMigration(t *testing.T) {
 	require.NoError(t, a.Shutdown())
 	assert.Len(t, a.logged("The jobs of plugins do not run. The table for jobs does not exist"), 1)
 }
+
+// A transaction that the plugin does not end would lock the database of SQLite.
+func TestPluginJobWithAnOpenTransaction(t *testing.T) {
+	a := newWebhookApp(t, withJobs(t, map[string]string{
+		"open": "async context => { $db().Tx(context).Create(context, 'article', { title: 'lost' }); await new Promise(() => {}); }",
+	}), func(config *fs.Config) {
+		config.DBConfig = &db.Config{Driver: "sqlite", Name: filepath.Join(config.Dir, "jobs.db"), Logger: config.Logger}
+		file := filepath.Join(config.Dir, "data", "plugins", "my jobs", "plugin.js")
+		code := string(utils.Must(os.ReadFile(file)))
+		require.NoError(t, os.WriteFile(file, []byte(strings.Replace(code, "run: open,", "run: open, timeout: 1,", 1)), 0o600))
+	}).start()
+	a.ok("POST", jobPath("open"), nil)
+	assert.Equal(t, "the time limit of 1 seconds ended", a.waitJob("open", "failed")["error"])
+	a.createArticle("the app works")
+	assert.Equal(t, 1.0, a.ok("GET", "/api/content/article", nil).get("total"))
+}
