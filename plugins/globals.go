@@ -40,6 +40,10 @@ func (r *pluginRuntime) setGlobals() error {
 		return qjs.ToJsValue(ctx, &Mailer{runtime: r})
 	})
 
+	ctx.SetFunc("$files", func(*qjs.This) (*qjs.Value, error) {
+		return qjs.ToJsValue(ctx, &Files{app: app})
+	})
+
 	ctx.SetFunc("$secret", func(this *qjs.This) (*qjs.Value, error) {
 		name := ""
 		if args := this.Args(); len(args) > 0 {

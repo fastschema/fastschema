@@ -11,6 +11,7 @@ import { FsAppConfig as _FsAppConfig } from './config';
 import { FsLogger as _FsLogger } from './logger';
 import { FsFetchOptions, FsFetchResponse } from './fetch';
 import { FsMailer as _FsMailer } from './mailer';
+import { FsFiles as _FsFiles } from './files';
 import {
   SchemaRawData as _SchemaRawData,
   FsEntity as _FsEntity,
@@ -33,6 +34,7 @@ declare global {
   interface FsEntity extends _FsEntity {}
   interface FsLogger extends _FsLogger {}
   interface FsMailer extends _FsMailer {}
+  interface FsFiles extends _FsFiles {}
 
   const $db: () => FsDb;
   const $context: () => FsContext;
@@ -40,6 +42,9 @@ declare global {
 
   // Throws if APP_PLUGIN_MAIL is not true.
   const $mailer: () => FsMailer;
+
+  // Makes the addresses of files, also of private ones.
+  const $files: () => FsFiles;
 
   // Returns the value of an environment variable, or undefined if it is not set.
   // Throws if the name is not in APP_PLUGIN_SECRETS.
