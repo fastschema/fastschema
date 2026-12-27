@@ -48,10 +48,13 @@ type privateFilesApp struct {
 	reader *fs.Role
 }
 
-func newPrivateFilesApp(t *testing.T, storage string) *privateFilesApp {
+func newPrivateFilesApp(t *testing.T, storage string, change ...func(app *fastschema.App)) *privateFilesApp {
 	t.Helper()
 	a := newAPIKeyApp(t, func(app *fastschema.App, config *fs.Config) {
 		if app != nil {
+			for _, change := range change {
+				change(app)
+			}
 			return
 		}
 		config.StorageConfig = &fs.StorageConfig{}
@@ -220,7 +223,7 @@ func TestPrivateFileChangedLinks(t *testing.T) {
 		resp := a.open(changed)
 		assert.Equal(t, 403, resp.status, name)
 		assert.NotContains(t, resp.body, "notes", name)
-		assert.NotContains(t, resp.header.Get("Cache-Control"), "max-age", name)
+		assert.Equal(t, "no-store", resp.header.Get("Cache-Control"), name)
 		texts[resp.body] = true
 	}
 	assert.Len(t, texts, 1, "the answer must not tell what is wrong")

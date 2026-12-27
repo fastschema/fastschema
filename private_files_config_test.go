@@ -127,7 +127,7 @@ func TestWithoutPrivateDisks(t *testing.T) {
 	a := newAPIKeyApp(t)
 	resp := a.send(http.MethodGet, "/api/file/disks", a.user, nil)
 	require.Equal(t, 200, resp.status, resp.body)
-	assert.JSONEq(t, `{"data":{"private":[],"default_private":false}}`, resp.body)
+	assert.JSONEq(t, `{"data":{"private":[],"default_private":false,"default_allowed":true}}`, resp.body)
 	resp = a.upload("/api/file/upload", a.user, "a.txt")
 	require.Equal(t, 200, resp.status, resp.body)
 	link := resp.text("success", 0, "url")
