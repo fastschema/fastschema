@@ -64,6 +64,7 @@ func runTests(t *testing.T, clients []h.DBClient) {
 		t.Run(client.Name+"/concurrent sums", func(t *testing.T) { testConcurrentSums(t, client.C) })
 		t.Run(client.Name+"/combined operations", func(t *testing.T) { testCombinedOperations(t, client.C) })
 		t.Run(client.Name+"/large numbers as text", func(t *testing.T) { testLargeNumbers(t, client.C) })
+		t.Run(client.Name+"/float32 values", func(t *testing.T) { testFloat32Values(t, client.C) })
 		t.Run(client.Name+"/size", func(t *testing.T) { testSize(t, client.C) })
 	}
 }
@@ -124,6 +125,18 @@ func testConcurrentSums(t *testing.T, client db.Client) {
 	refused := u.Filter(errs, func(err error) bool { return schema.AsValidationError(err) != nil })
 	assert.Len(t, refused, 14)
 	assert.Equal(t, uint64(2), u.Must(model.Query(db.EQ("id", id)).First(h.Ctx())).Get("stock"))
+}
+
+// The databases store the float64 of a float32, which has other digits.
+func testFloat32Values(t *testing.T, client db.Client) {
+	model := u.Must(client.Model("item"))
+	_, err := model.Create(h.Ctx(), entity.New().Set("title", "Shirt").Set("price", float32(0.8)))
+	assert.ErrorContains(t, err, "Price must be at most 0.8")
+	id := u.Must(model.Create(h.Ctx(), entity.New().Set("title", "Shirt").Set("price", 0.7).Set("weight", float32(0.3))))
+	_, err = model.Mutation().Where(db.EQ("id", id)).
+		Update(h.Ctx(), entity.New().Set("$add", entity.New().Set("price", float32(0.1))))
+	assert.ErrorContains(t, err, "Price must be at most 0.8")
+	assert.Zero(t, u.Must(model.Query(db.GT("price", 0.8)).Count(h.Ctx(), nil)))
 }
 
 // The size of a field is up to the database, only the rules are the same everywhere.

@@ -16,7 +16,7 @@ import (
 // be slow to read.
 const maxNumberLength = 1000
 
-var decimalNumber = regexp.MustCompile(`^[+-]?\d+(\.\d+)?([eE][+-]?\d+)?$`)
+var decimalNumber = regexp.MustCompile(`^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$`)
 
 func (t FieldType) isText() bool {
 	return t == TypeString || t == TypeText
@@ -242,6 +242,10 @@ func (f *Field) toNumber(value any) (*big.Float, bool) {
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		return new(big.Float).SetUint64(v.Uint()), true
 	case reflect.Float32:
+		// A float64 column stores the exact value.
+		if f.Type != TypeFloat32 {
+			return toFloat(v.Float(), true)
+		}
 		// The float64 of 0.1 is not the one of its float32.
 		number, err := strconv.ParseFloat(strconv.FormatFloat(v.Float(), 'g', -1, 32), 64)
 		return toFloat(number, err == nil)

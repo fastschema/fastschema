@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/big"
 	"regexp"
+	"slices"
 
 	"github.com/hjson/hjson-go/v4"
 )
@@ -22,6 +23,34 @@ type FieldValidation struct {
 	Pattern   string      `json:"pattern,omitempty"`   // RE2 expression that is searched in strings and texts.
 	NotEmpty  bool        `json:"not_empty,omitempty"` // refuses strings and texts with only white space.
 	Message   string      `json:"message,omitempty"`   // describes the pattern for people.
+
+	unknown []string // keys of the JSON that are no rules, see compile.
+}
+
+var validationKeys = []string{"min_length", "max_length", "min", "max", "pattern", "not_empty", "message"}
+
+// UnmarshalJSON also remembers the keys that are no rules, because a rule with a typo
+// would be missing without a hint. The schema reports them with the name of the field.
+func (v *FieldValidation) UnmarshalJSON(data []byte) error {
+	type validation FieldValidation
+	if err := json.Unmarshal(data, (*validation)(v)); err != nil {
+		return err
+	}
+
+	keys := map[string]json.RawMessage{}
+	if err := json.Unmarshal(data, &keys); err != nil {
+		return err
+	}
+
+	v.unknown = nil
+	for key := range keys {
+		if !slices.Contains(validationKeys, key) {
+			v.unknown = append(v.unknown, key)
+		}
+	}
+	slices.Sort(v.unknown)
+
+	return nil
 }
 
 // Clone returns a copy of the rules.
@@ -33,6 +62,7 @@ func (v *FieldValidation) Clone() *FieldValidation {
 	clone := *v
 	clone.MinLength = cloneInt(v.MinLength)
 	clone.MaxLength = cloneInt(v.MaxLength)
+	clone.unknown = slices.Clone(v.unknown)
 
 	return &clone
 }
@@ -93,6 +123,9 @@ func (f *Field) sameBound(a, b json.Number) bool {
 // compile parses the rules. The rules are not usable if there are errors.
 func (v *FieldValidation) compile(field *Field) (*validationRules, []*FieldError) {
 	rules, errs := &validationRules{}, []*FieldError{}
+	for _, key := range v.unknown {
+		errs = append(errs, FieldValidationRuleUnknown(field.Name, key))
+	}
 	if v.hasTextRules() && !field.Type.isText() {
 		errs = append(errs, FieldValidationTypeMismatch(field, "min_length, max_length, pattern and not_empty", "string and text"))
 	}
@@ -180,12 +213,19 @@ func parseValidationTag(tag string) (*FieldValidation, error) {
 	return validation, json.Unmarshal(data, validation)
 }
 
-// validateRules returns the mistakes in the rules of the field.
+// validateRules returns the mistakes in the rules of the field, and a default that
+// breaks them.
 func (f *Field) validateRules() []*FieldError {
 	if f.Validation == nil {
 		return nil
 	}
 
-	_, errs := f.Validation.compile(f)
+	rules, errs := f.Validation.compile(f)
+	if len(errs) == 0 {
+		if err := f.checkDefault(rules); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
 	return errs
 }

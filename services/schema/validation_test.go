@@ -15,23 +15,44 @@ func TestSchemaServiceInvalidRules(t *testing.T) {
 	_, _, server := createSchemaService(t, &testSchemaSeviceConfig{
 		extraSchemas: map[string]string{"category": categorySchemaJSON},
 	})
-	invalid := strings.Replace(categorySchemaJSON, `"unique": true,`, `"validation": {"min_length": 3, "max_length": 2, "pattern": "("},`, 1)
-	check := func(method, target, contentType, body string) {
+	wrongRules := func(options string) string {
+		return strings.Replace(categorySchemaJSON, `"unique": true,`, options, 1)
+	}
+	send := func(method, target, contentType, body string) string {
 		t.Helper()
 		req := httptest.NewRequest(method, target, strings.NewReader(body))
 		req.Header.Set("Content-Type", contentType)
 		resp := utils.Must(server.Test(req))
 		response := utils.Must(utils.ReadCloserToString(resp.Body))
 		assert.Equal(t, 422, resp.StatusCode, response)
-		assert.Contains(t, response, `"code":"field.validation.range_invalid","field":"name"`)
-		assert.Contains(t, response, `"code":"field.validation.pattern_invalid","field":"name"`)
+		return response
 	}
 
-	check("PUT", "/schema/category", "application/json", `{"schema": `+invalid+`}`)
-	other := strings.Replace(invalid, `"category"`, `"other"`, 1)
-	check("POST", "/schema", "application/json", other)
-	check("POST", "/schema/import", "multipart/form-data; boundary=x",
-		"--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"other.json\"\r\n\r\n"+other+"\r\n--x--\r\n")
+	for options, errors := range map[string][]string{
+		`"validation": {"min_length": 3, "max_length": 2, "pattern": "("},`: {
+			`"code":"field.validation.range_invalid","field":"name"`,
+			`"code":"field.validation.pattern_invalid","field":"name"`,
+		},
+		`"validation": {"minLength": 3},`: {
+			`"code":"field.validation.rule_unknown","field":"name","message":"the rule 'minLength' is not known`,
+		},
+		`"default": "x", "validation": {"min_length": 3},`: {
+			`"code":"field.validation.default_invalid","field":"name"`,
+		},
+	} {
+		invalid := wrongRules(options)
+		other := strings.Replace(invalid, `"category"`, `"other"`, 1)
+		for _, response := range []string{
+			send("PUT", "/schema/category", "application/json", `{"schema": `+invalid+`}`),
+			send("POST", "/schema", "application/json", other),
+			send("POST", "/schema/import", "multipart/form-data; boundary=x",
+				"--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"other.json\"\r\n\r\n"+other+"\r\n--x--\r\n"),
+		} {
+			for _, err := range errors {
+				assert.Contains(t, response, err)
+			}
+		}
+	}
 }
 
 // A schema file does not have the system fields, so their rules would be lost.

@@ -41,6 +41,12 @@ func TestInvalidRules(t *testing.T) {
 		"too large number":  {`{"type": "float64", "name": "x", "validation": {"max": 1e999}}`, []string{schema.CodeFieldValidationNumberInvalid}},
 		"pattern":           {`{"type": "string", "name": "x", "validation": {"pattern": "(?=a)"}}`, []string{schema.CodeFieldValidationPatternInvalid}},
 		"long pattern":      {`{"type": "string", "name": "x", "validation": {"pattern": "` + long + `"}}`, []string{schema.CodeFieldValidationPatternInvalid}},
+		"unknown rule":      {`{"type": "string", "name": "x", "validation": {"minLength": 3, "max_length": 2}}`, []string{schema.CodeFieldValidationRuleUnknown}},
+		"unknown null":      {`{"type": "string", "name": "x", "validation": {"minLength": null}}`, []string{schema.CodeFieldValidationRuleUnknown}},
+		"capital letters":   {`{"type": "string", "name": "x", "validation": {"MAX_LENGTH": 2}}`, []string{schema.CodeFieldValidationRuleUnknown}},
+		"unknown and wrong": {`{"type": "string", "name": "x", "validation": {"max": 2, "maximum": 2, "a": 1}}`, []string{
+			schema.CodeFieldValidationRuleUnknown, schema.CodeFieldValidationRuleUnknown, schema.CodeFieldValidationTypeMismatch,
+		}},
 		"all at once": {`{"type": "string", "name": "x", "validation": {"min": 1, "min_length": -1, "pattern": "["}}`, []string{
 			schema.CodeFieldValidationTypeMismatch, schema.CodeFieldValidationLengthInvalid, schema.CodeFieldValidationPatternInvalid,
 		}},
@@ -66,6 +72,41 @@ func TestInvalidRules(t *testing.T) {
 			}))
 		})
 	}
+}
+
+// A rule that is dropped in silence would look like one that is used.
+func TestUnknownRules(t *testing.T) {
+	const want = "field 'x': the rule 'minLength' is not known, use one of min_length, max_length, min, max, pattern, not_empty, message"
+	s := utils.Must(schema.NewSchemaFromJSON(schemaWithField(`{"type": "string", "name": "x", "validation": {"minLength": 3}}`)))
+	assert.ErrorContains(t, s.ValidateRules(), want)
+	assert.ErrorContains(t, s.Clone().ValidateRules(), want)
+	merged := &schema.Field{Type: schema.TypeString}
+	schema.MergeFields(merged, s.Field("x"))
+	assert.ErrorContains(t, (&schema.Schema{Fields: []*schema.Field{merged}}).ValidateRules(), want)
+
+	type Item struct {
+		Name string `json:"name" fs.validation:"{'minLength': 3}"`
+	}
+	_, err := schema.CreateSchema(&Item{})
+	assert.ErrorContains(t, err, "the rule 'minLength' is not known")
+
+	// The keys do not stay from an older value.
+	field := s.Field("x")
+	require.NoError(t, json.Unmarshal([]byte(`{"validation": {"min_length": 3}}`), field))
+	assert.NoError(t, s.ValidateRules())
+
+	_, err = schema.NewSchemaFromJSON(schemaWithField(`{"type": "string", "name": "x", "validation": {"min_length": "3"}}`))
+	assert.ErrorContains(t, err, "min_length")
+	_, err = schema.NewSchemaFromJSON(schemaWithField(`{"type": "string", "name": "x", "validation": "a"}`))
+	assert.Error(t, err)
+}
+
+func TestCloneOfRulesIsIndependent(t *testing.T) {
+	field := ruleField(t, "string", `{"min_length": 1, "max_length": 2}`)
+	clone := field.Clone()
+	*clone.Validation.MinLength, *clone.Validation.MaxLength = 5, 6
+	assert.Equal(t, []int{1, 2}, []int{*field.Validation.MinLength, *field.Validation.MaxLength})
+	assert.Nil(t, ruleField(t, "string", `{}`).Clone().Validation.MinLength)
 }
 
 func TestRulesKeepTheirValues(t *testing.T) {
@@ -151,6 +192,9 @@ func TestCheckValue(t *testing.T) {
 		{"int64", `{"max": 5}`, "0e999999999", ""},
 		{"float64", `{"min": 1e23}`, 1e23, ""},
 		{"float64", `{"min": 1e23}`, "1e23", ""},
+		{"float64", `{"max": 0.5}`, ".5", ""},
+		{"float64", `{"max": 5}`, "+6.", "The value must be at most 5"},
+		{"float64", `{"max": 5}`, ".", "The value must be a number"},
 		{"int", `{"min": 1}`, "0x5", "The value must be a number"},
 		{"int", `{"min": 1}`, " 5", "The value must be a number"},
 		{"int", `{"min": 0}`, true, "The value must be a number"},
@@ -160,6 +204,11 @@ func TestCheckValue(t *testing.T) {
 		{"float64", `{"max": 10.5}`, "NaN", "The value must be a number"},
 		{"float64", `{"max": 10.5}`, math.Inf(1), "The value must be at most 10.5"},
 		{"float32", `{"max": 10.1}`, float32(10.1), ""},
+		// A float64 column gets all digits of the nearest float32.
+		{"float64", `{"max": 0.8}`, float32(0.8), "The value must be at most 0.8"},
+		{"float64", `{"min": 0.8}`, float32(0.8), ""},
+		{"float64", `{"min": 0.7}`, float32(0.7), "The value must be at least 0.7"},
+		{"float64", `{"max": 0.5}`, float32(0.5), ""},
 		{"bool", `{}`, true, ""},
 	} {
 		field := ruleField(t, test.fieldType, test.rules)
@@ -200,6 +249,7 @@ func TestCheckSum(t *testing.T) {
 		{"uint64", `{"min": 5}`, nil, 4, "min"},
 		{"float64", `{"max": 0.8}`, 0.1, 0.7, ""},
 		{"float32", `{"max": 0.3}`, float32(0.1), 0.2, ""},
+		{"float64", `{"max": 0.8}`, 0.7, float32(0.1), "max"},
 		{"float64", `{"max": 1}`, 0.5, math.NaN(), "type"},
 		{"int", `{"max": 1}`, 0, "x", "type"},
 		{"string", `{"max_length": 1}`, "a", 1, "type"},

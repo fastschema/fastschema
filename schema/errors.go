@@ -39,6 +39,8 @@ const (
 	CodeFieldValidationNumberInvalid  = "field.validation.number_invalid"
 	CodeFieldValidationRangeInvalid   = "field.validation.range_invalid"
 	CodeFieldValidationPatternInvalid = "field.validation.pattern_invalid"
+	CodeFieldValidationRuleUnknown    = "field.validation.rule_unknown"
+	CodeFieldValidationDefaultInvalid = "field.validation.default_invalid"
 
 	// Relation
 	CodeRelationTargetNotFound   = "relation.target.not_found"
@@ -497,6 +499,22 @@ func FieldValidationPatternInvalid(fieldName string, cause error) *FieldError {
 		Field:   fieldName,
 		Message: fmt.Sprintf("invalid pattern: %s", cause),
 		Cause:   cause,
+	}
+}
+
+func FieldValidationRuleUnknown(fieldName, rule string) *FieldError {
+	return &FieldError{
+		Code:    CodeFieldValidationRuleUnknown,
+		Field:   fieldName,
+		Message: fmt.Sprintf("the rule '%s' is not known, use one of %s", rule, strings.Join(validationKeys, ", ")),
+	}
+}
+
+func FieldValidationDefaultInvalid(fieldName string, broken []string) *FieldError {
+	return &FieldError{
+		Code:    CodeFieldValidationDefaultInvalid,
+		Field:   fieldName,
+		Message: "the default breaks the rules of the field: " + strings.Join(broken, "; "),
 	}
 }
 
