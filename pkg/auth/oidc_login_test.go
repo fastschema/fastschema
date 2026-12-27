@@ -270,7 +270,7 @@ func TestOIDCSecretOfTheRequest(t *testing.T) {
 				idp.Intercept(answer("/token", func(w http.ResponseWriter, r *http.Request) {
 					body, _ := io.ReadAll(r.Body)
 					values, _ := url.ParseQuery(string(body))
-					sent, _ := json.Marshal(string(body) + " " + r.Header.Get("Authorization") + " " + values.Get("client_secret"))
+					sent, _ := json.Marshal(values.Get("client_secret") + " " + r.Header.Get("Authorization") + " " + string(body))
 					if name != "no JSON" {
 						w.Header().Set("Content-Type", "application/json")
 					}

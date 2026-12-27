@@ -104,7 +104,10 @@ func TestOIDCDiscoveryIsSlow(t *testing.T) {
 	idp := oidctest.New(t)
 	idp.Intercept(answer(discovery, slow))
 	provider := newOIDCProvider(t, idp, nil)
-	auth.SetOIDCLimits(provider, 500*time.Millisecond, 100*time.Millisecond, 0, time.Hour)
+	// All requests of a login together have twice the time of one request. The limit is
+	// long enough to tell one from the other on a busy machine.
+	const limit = 2 * time.Second
+	auth.SetOIDCLimits(provider, limit, 100*time.Millisecond, 0, time.Hour)
 
 	// The text of the error depends on which timer of the HTTP client is first.
 	started := time.Now()
@@ -112,8 +115,8 @@ func TestOIDCDiscoveryIsSlow(t *testing.T) {
 	var timeout net.Error
 	require.ErrorAs(t, err, &timeout)
 	assert.True(t, timeout.Timeout(), err)
-	assert.GreaterOrEqual(t, time.Since(started), 400*time.Millisecond)
-	assert.Less(t, time.Since(started), 5*time.Second)
+	assert.GreaterOrEqual(t, time.Since(started), limit-100*time.Millisecond)
+	assert.Less(t, time.Since(started), 2*limit-100*time.Millisecond)
 
 	browser := newOIDCBrowser()
 	_, err = provider.Login(browser)
