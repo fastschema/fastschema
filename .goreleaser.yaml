@@ -6,6 +6,8 @@ version: 1
 before:
   hooks:
     - go mod tidy
+    # The files for the build tag gzipdash
+    - go run ./internal/gzipdash
 
 builds:
   - id: build_main
@@ -13,6 +15,7 @@ builds:
     binary: fastschema
     flags:
       - -trimpath
+      - -tags=gzipdash
     ldflags:
       - -s -w -X github.com/fastschema/fastschema.Version={{.Version}}
     env:

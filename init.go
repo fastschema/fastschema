@@ -3,11 +3,9 @@ package fastschema
 import (
 	"context"
 	"crypto/subtle"
-	"embed"
 	"encoding/json"
 	"fmt"
 	"maps"
-	"net/http"
 	"path"
 	"path/filepath"
 	"runtime/debug"
@@ -30,9 +28,6 @@ import (
 	ts "github.com/fastschema/fastschema/services/tool"
 	"github.com/joho/godotenv"
 )
-
-//go:embed all:dash/*
-var embedDashStatic embed.FS
 
 func init() {
 	fs.RegisterAuthProviderMaker(auth.ProviderLocal, auth.NewLocalAuthProvider)
@@ -130,7 +125,7 @@ func (a *App) init() (err error) {
 
 	a.statics = append(a.statics, &fs.StaticFs{
 		BasePath: "/" + a.config.DashBaseName,
-		RootFS:   http.FS(embedDashStatic),
+		RootFS:   embedDashStatic.HTTP(),
 		FSPrefix: "dash",
 		// The dash is a single-page application with one index.html entry.
 		// Serve it as the fallback so deep links and hard navigations such as

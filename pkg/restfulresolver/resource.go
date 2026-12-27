@@ -13,6 +13,7 @@ import (
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
+	"github.com/fastschema/fastschema/pkg/gzipfs"
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/filesystem"
 )
@@ -169,6 +170,10 @@ func addFileETag(c *fiber.Ctx) error {
 		return nil
 	}
 
+	if compressed, ok := file.(*gzipfs.File); ok {
+		return sendGzipFile(c, compressed)
+	}
+
 	hash := crc32.NewIEEE()
 	size, err := io.Copy(hash, file)
 	if err != nil {
@@ -179,12 +184,43 @@ func addFileETag(c *fiber.Ctx) error {
 		return err
 	}
 
+	_, err = setFileETag(c, size, hash.Sum32())
+
+	return err
+}
+
+// setFileETag sets the tag of a file, and reports whether the client has the same copy.
+func setFileETag(c *fiber.Ctx, size int64, checksum uint32) (notModified bool, err error) {
 	// The tag is weak because the response can be compressed.
-	c.Set(fiber.HeaderETag, fmt.Sprintf(`W/"%x-%x"`, size, hash.Sum32()))
-	if c.Fresh() {
-		c.Response().ResetBody()
-		return c.Status(http.StatusNotModified).Send(nil)
+	c.Set(fiber.HeaderETag, fmt.Sprintf(`W/"%x-%x"`, size, checksum))
+	if !c.Fresh() {
+		return false, nil
 	}
+	c.Response().ResetBody()
+
+	return true, c.Status(http.StatusNotModified).Send(nil)
+}
+
+// sendGzipFile sends the stored data to clients that support gzip. For others, the file
+// is decompressed while it is read.
+func sendGzipFile(c *fiber.Ctx, file *gzipfs.File) error {
+	stat, err := file.Stat()
+	if err != nil {
+		return err
+	}
+
+	c.Vary(fiber.HeaderAcceptEncoding)
+	notModified, err := setFileETag(c, stat.Size(), file.Checksum())
+	if err != nil || notModified || !c.Context().Request.Header.HasAcceptEncoding("gzip") {
+		return err
+	}
+
+	compressed, size, err := file.Compressed()
+	if err != nil {
+		return err
+	}
+	c.Set(fiber.HeaderContentEncoding, "gzip")
+	c.Response().SetBodyStream(compressed, int(size))
 
 	return nil
 }
