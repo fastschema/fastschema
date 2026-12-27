@@ -77,7 +77,8 @@ func Parse(spec string, location *time.Location) (*Schedule, error) {
 		anyHour: parts[1][0] == '*', anyDay: parts[2][0] == '*', anyWeekday: parts[4][0] == '*',
 		location: location,
 	}
-	// The start does not matter, but it should not change the result.
+	// The start is always the same, so that a schedule is not valid on some days only. It
+	// matters for a February 29 on certain days of the week, which can be 40 years away.
 	if s.Next(time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)).IsZero() {
 		return nil, fmt.Errorf("invalid schedule %q: it never runs", spec)
 	}
@@ -133,6 +134,11 @@ func number(text string) (int, bool) {
 	return int(value), err == nil
 }
 
+// zoneBounds is a variable for the tests. Some versions of Go, such as 1.26.0 and 1.27.0,
+// return an end that is not after the time on December 31 of a leap year. Each step of Next
+// must be at least a minute, whatever the answer is.
+var zoneBounds = time.Time.ZoneBounds
+
 // Next returns the first time after the given one, or the zero time if there is none
 // for years.
 //
@@ -156,7 +162,8 @@ func (s *Schedule) Next(after time.Time) time.Time {
 
 		// Steps of real time never miss or repeat an hour of the clock.
 		next := t.Add(time.Duration(60-t.Minute()) * time.Minute)
-		if _, change := t.ZoneBounds(); !change.IsZero() && change.Before(next) {
+		_, change := zoneBounds(t)
+		if change = change.Truncate(time.Minute); change.After(t) && change.Before(next) {
 			next = change.In(s.location)
 		}
 		t = next
@@ -170,7 +177,7 @@ func (s *Schedule) runsAt(t time.Time) bool {
 		return s.matches(t)
 	}
 
-	change, _ := t.ZoneBounds()
+	change, _ := zoneBounds(t)
 	if change.IsZero() {
 		return s.matches(t)
 	}

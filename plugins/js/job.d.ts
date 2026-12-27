@@ -6,7 +6,8 @@ export interface FsJobOptions {
   name: string;
 
   // Five fields (minute, hour, day of the month, month, day of the week), or @hourly,
-  // @daily, @weekly, @monthly or @yearly.
+  // @daily, @weekly, @monthly or @yearly. If both days are set, one of them is enough,
+  // but if one of them begins with *, such as */2, both must match.
   schedule: string;
 
   // A function of the default export. The run fails if it throws, or if its promise is
