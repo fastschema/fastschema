@@ -58,6 +58,9 @@ type Config struct {
 	// or a hook calls it. The time of its database queries counts. Config and Init of
 	// a plugin have no limit. The default is 0, which means no limit.
 	PluginTimeout int `json:"plugin_timeout"`
+
+	// OutboundConfig limits the requests to addresses that are not trusted.
+	OutboundConfig *OutboundConfig `json:"outbound_config"`
 }
 
 func (ac *Config) Clone() *Config {
@@ -87,6 +90,7 @@ func (ac *Config) Clone() *Config {
 		ShutdownTimeout:       ac.ShutdownTimeout,
 		DisableSignalHandling: ac.DisableSignalHandling,
 		PluginTimeout:         ac.PluginTimeout,
+		OutboundConfig:        ac.OutboundConfig.Clone(),
 	}
 
 	if ac.DBConfig != nil {

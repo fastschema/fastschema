@@ -19,6 +19,7 @@ import (
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
 	"github.com/fastschema/fastschema/pkg/openapi"
+	"github.com/fastschema/fastschema/pkg/outbound"
 	rs "github.com/fastschema/fastschema/pkg/restfulresolver"
 	"github.com/fastschema/fastschema/plugins"
 	"github.com/fastschema/fastschema/schema"
@@ -73,6 +74,7 @@ type App struct {
 	trustedProxies      []netip.Prefix
 	cors                *rs.CORS
 	webSocketOrigins    []string
+	outboundClient      *outbound.Client
 	pluginsManager      *plugins.Manager
 	migrationsNeeded    bool // the roles could not be read, see finishInit
 
@@ -692,6 +694,10 @@ func (a *App) shutdown() (err error) {
 		if err = a.restResolver.ShutdownWithContext(ctx); err != nil {
 			err = fmt.Errorf("shutdown server: %w", err)
 		}
+	}
+
+	if a.outboundClient != nil {
+		a.outboundClient.CloseIdleConnections()
 	}
 
 	if a.DB() != nil {
