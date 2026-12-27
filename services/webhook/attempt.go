@@ -55,17 +55,18 @@ func (ws *WebhookService) deliver(
 	}
 
 	now := time.Now()
-	gone := a.status == http.StatusGone
+	failed := a.status == http.StatusGone || delivery.Attempts >= maxAttempts
+	next := now.Add(retryDelay(delivery.Attempts, a.retryAfter)).UnixMilli()
 	store(result{delivery, func(update *sql.UpdateBuilder) {
 		update.Set("response_status", a.status).Set("duration_ms", a.duration.Milliseconds()).
 			Set("error", a.err).Set("response_body", a.body)
 		switch {
 		case a.err == "":
 			update.Set("status", statusSuccess).Set("finished_at", now.UnixMilli())
-		case gone || delivery.Attempts >= maxAttempts:
+		case failed:
 			update.Set("status", statusFailed).Set("finished_at", now.UnixMilli())
 		default:
-			update.Set("next_attempt_at", now.Add(retryDelay(delivery.Attempts, a.retryAfter)).UnixMilli())
+			update.Set("next_attempt_at", next)
 		}
 	}})
 

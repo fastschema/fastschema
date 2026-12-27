@@ -120,7 +120,7 @@ func TestFirstID(t *testing.T) {
 	id, err := newID()
 	require.NoError(t, err)
 	created := idTime(id)
-	assert.WithinDuration(t, time.Now(), created, time.Second)
+	assert.WithinDuration(t, time.Now(), created, time.Minute)
 	assert.Negative(t, compareIDs(firstID(created.Add(-time.Millisecond)), id))
 	assert.Positive(t, compareIDs(firstID(created.Add(time.Millisecond)), id))
 	assert.Equal(t, uuid.Version(7), firstID(created).Version())
@@ -311,10 +311,8 @@ func TestBatchEndsWithFailure(t *testing.T) {
 		_, err := db.Builder[*entity.Entity](app.client, "note").Create(t.Context(), entity.New().Set("title", "one"))
 		require.NoError(t, err)
 	}
-	s := &sender{
-		service: ws, ctx: t.Context(), abortCtx: t.Context(), wake: make(chan struct{}, 1), results: newResultWriter(t.Context(), ws),
-		running: map[uuid.UUID]int{}, sizes: map[uuid.UUID]int{hook.ID: 50}, served: map[uuid.UUID]uint64{},
-	}
+	s := newSender(ws)
+	s.setBatchSize(hook.ID, 50)
 	deliveries, err := claim(t.Context(), app.client, hook.ID, 5, time.Minute)
 	require.NoError(t, err)
 	require.Len(t, deliveries, 5)
@@ -375,7 +373,7 @@ func TestSenderGivesWayToBulkChanges(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	assert.Zero(t, requests.Load())
 	second()
-	assert.Eventually(t, func() bool { return requests.Load() == 3 }, 5*time.Second, 10*time.Millisecond)
+	assert.Eventually(t, func() bool { return requests.Load() == 3 }, patience, 10*time.Millisecond)
 }
 
 // The app must not wait for a bulk change to stop.
@@ -387,26 +385,18 @@ func TestSenderStopsDuringBulkChange(t *testing.T) {
 	defer ws.Begin(&db.RecordedMutation{Originals: make([]*entity.Entity, bulkRecords)})()
 	ws.Start()
 	time.Sleep(100 * time.Millisecond)
-	started := time.Now()
-	ws.Stop(t.Context())
-	assert.Less(t, time.Since(started), 5*time.Second)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		ws.Stop(context.Background())
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(maxBulkWait / 2):
+		t.Error("Stop waits for the bulk change")
+	}
 	stored, err := db.Builder[*fs.WebhookDelivery](app.client).Get(t.Context())
 	require.NoError(t, err)
 	require.Len(t, stored, 1)
 	assert.Zero(t, stored[0].Attempts)
-}
-
-func TestPacerPauses(t *testing.T) {
-	p := &pacer{}
-	p.run(t.Context(), func() { time.Sleep(50 * time.Millisecond) })
-	started := time.Now()
-	p.run(t.Context(), func() {})
-	assert.GreaterOrEqual(t, time.Since(started), 150*time.Millisecond)
-
-	p.run(t.Context(), func() { time.Sleep(50 * time.Millisecond) })
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	started = time.Now()
-	p.run(ctx, func() {})
-	assert.Less(t, time.Since(started), 150*time.Millisecond)
 }

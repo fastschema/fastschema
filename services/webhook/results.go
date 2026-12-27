@@ -13,7 +13,10 @@ import (
 const (
 	// resultDelay is how long a result waits for others at most.
 	resultDelay = 100 * time.Millisecond
-	maxResults  = maxBatch * maxRequestsPerWebhook
+	maxResults  = maxBatch * maxRequestsPerWebhook // of a transaction
+	// maxWaiting has space for all that is claimed at the same time, so that nobody has
+	// to wait for the writer.
+	maxWaiting = maxBatch * maxRequests
 )
 
 // result is a change of a delivery that this instance has claimed.
@@ -34,7 +37,7 @@ type resultWriter struct {
 
 func newResultWriter(ctx context.Context, service *WebhookService) *resultWriter {
 	w := &resultWriter{
-		service: service, ctx: ctx, results: make(chan result, maxResults), finished: make(chan struct{}),
+		service: service, ctx: ctx, results: make(chan result, maxWaiting), finished: make(chan struct{}),
 	}
 	go w.run()
 	return w
@@ -44,7 +47,11 @@ func (w *resultWriter) run() {
 	defer close(w.finished)
 	for first := range w.results {
 		results := w.collect(first)
-		w.service.pace.run(w.ctx, func() { w.service.storeResults(w.more(results)...) })
+		w.service.pace.run(w.ctx, waitLimit(), func() {
+			for chunk := range slices.Chunk(w.more(results), maxResults) {
+				w.service.storeResults(chunk...)
+			}
+		})
 	}
 }
 
@@ -67,7 +74,7 @@ func (w *resultWriter) collect(first result) []result {
 
 // more adds the results that arrived while the writer waited for its turn.
 func (w *resultWriter) more(results []result) []result {
-	for len(results) < maxResults {
+	for len(results) < maxWaiting {
 		select {
 		case next, open := <-w.results:
 			if !open {

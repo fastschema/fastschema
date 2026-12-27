@@ -176,13 +176,14 @@ func (s *sender) dispatch(ctx context.Context) error {
 
 	// Those that have waited longest are first.
 	slices.SortFunc(webhooks, func(a, b *fs.Webhook) int { return cmp.Compare(s.served[a.ID], s.served[b.ID]) })
+	wait := waitLimit()
 	var errs []error
 	for _, webhook := range webhooks {
 		if s.limit(webhook) <= 0 || ctx.Err() != nil {
 			continue
 		}
 
-		c, err := s.claim(ctx, webhook.ID)
+		c, err := s.claim(ctx, wait, webhook.ID)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -219,8 +220,8 @@ type claimed struct {
 
 // claim is not canceled by a shutdown, because deliveries that are claimed but not sent
 // would have to wait for the end of the lease.
-func (s *sender) claim(ctx context.Context, id uuid.UUID) (c claimed, err error) {
-	s.service.pace.run(ctx, func() {
+func (s *sender) claim(ctx context.Context, wait time.Time, id uuid.UUID) (c claimed, err error) {
+	s.service.pace.run(ctx, wait, func() {
 		if ctx.Err() != nil {
 			return
 		}

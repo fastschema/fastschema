@@ -7,7 +7,6 @@ import (
 	"entgo.io/ent/dialect/sql"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
-	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/google/uuid"
 )
 
@@ -87,26 +86,17 @@ func (s *sender) sendOne(webhook *fs.Webhook, delivery *fs.WebhookDelivery) bool
 		return true // it was deleted with its webhook
 	}
 
-	return s.service.deliver(s.abortCtx, webhook, stored[0], s.results.add)
+	return s.service.deliver(s.abortCtx, webhook, stored[0], func(r result) {
+		s.results.add(result{delivery, r.set}) // without the payload, because it may wait
+	})
 }
 
-// release gives deliveries back that were claimed, but not sent.
+// release gives deliveries back that were claimed, but not sent. They are stored with the
+// results, because every writer more would make the results wait longer for their turn.
 func (s *sender) release(deliveries []*fs.WebhookDelivery) {
-	if len(deliveries) == 0 {
-		return
+	for _, delivery := range deliveries {
+		s.results.add(result{delivery, giveBack})
 	}
-
-	ids := utils.Map(deliveries, func(d *fs.WebhookDelivery) any { return d.ID })
-	s.service.pace.run(s.ctx, func() {
-		s.service.store(deliveries[0], func(ctx context.Context) error {
-			client := s.service.app.DB()
-			update := sql.Dialect(client.Dialect()).Update(fs.WebhookDeliveryTable)
-			giveBack(update)
-			_, err := exec(ctx, client, update.Set("lease", "").
-				Where(sql.And(sql.In("id", ids...), sql.EQ("lease", deliveries[0].Lease))))
-			return err
-		})
-	})
 }
 
 // giveBack undoes the attempt of a claim.
