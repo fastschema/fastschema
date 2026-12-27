@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/fastschema/fastschema/fs"
@@ -70,6 +71,14 @@ func NewS3(config *RcloneS3Config) (fs.Disk, error) {
 	cfgMap.Set("endpoint", config.Endpoint)
 	cfgMap.Set("chunk_size", config.ChunkSize.String())
 	cfgMap.Set("copy_cutoff", config.CopyCutoff.String())
+	// Options that are not set are zero here, the defaults of rclone do not apply. Without a
+	// number of parts, each file is one part, whatever the chunk size is.
+	cfgMap.Set("max_upload_parts", "10000")
+	// Some servers reject the empty part of an empty file, so upload it without parts. Other
+	// files keep using parts, because rclone can only send those again after an error.
+	if !signsContent(config) {
+		cfgMap.Set("upload_cutoff", "1B")
+	}
 	cfgMap.Set("access_key_id", config.AccessKeyID)
 	cfgMap.Set("secret_access_key", config.SecretAccessKey)
 	cfgMap.Set("acl", config.ACL)
@@ -98,6 +107,13 @@ func NewS3(config *RcloneS3Config) (fs.Disk, error) {
 	rs3.Fs = fsDriver
 
 	return rs3, nil
+}
+
+// signsContent returns whether rclone signs the content of files. It cannot do that for a
+// file without parts. With https, it never has to.
+func signsContent(config *RcloneS3Config) bool {
+	return strings.HasPrefix(config.Endpoint, "http://") &&
+		slices.Contains([]string{"AWS", "Intercolo", "Zata"}, config.Provider)
 }
 
 func (r *RcloneS3) Root() string {
