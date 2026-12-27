@@ -144,6 +144,9 @@ func (s *JobService) finish(r *run, err error) {
 	// Without the change, the job can only run again when the lease has ended.
 	var storeErr error
 	for try := range 3 {
+		if try > 0 && s.abortCtx.Err() != nil {
+			break // The shutdown does not wait longer.
+		}
 		time.Sleep(time.Duration(try) * time.Second)
 		var ok bool
 		if ok, storeErr = s.store().leased(context.Background(), r, set); storeErr == nil {

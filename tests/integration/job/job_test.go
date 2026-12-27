@@ -26,6 +26,7 @@ var tests = map[string]func(t *testing.T, d *database){
 	"place-in-other-instance":         testPlaceInOtherInstance,
 	"times-without-an-instance":       testTimesWithoutAnInstance,
 	"stop":                            testStop,
+	"stop-without-database":           testStopWithoutDatabase,
 	"change-after-the-query":          testChangeAfterTheQuery,
 }
 
@@ -346,4 +347,21 @@ func testStop(t *testing.T, d *database) {
 	startInstance(t, d.second, w.clock(0), 4, d.newJob("* * * * *", "quick", nil))
 	w.add(time.Minute)
 	w.until(t, func() bool { return d.row(t, "quick").ScheduledAt == start.Add(3*time.Minute).UnixMilli() }, "other instance")
+}
+
+// The app does not wait for a database that is gone.
+func testStopWithoutDatabase(t *testing.T, d *database) {
+	w := newWorld()
+	job := d.newJob("* * * * *", "alone", until(nil))
+	i := startInstance(t, d.first, w.clock(0), 4, job)
+	w.add(time.Minute)
+	w.until(t, func() bool { return len(job.all()) == 1 }, "run")
+	i.setDB(brokenClient{d.first})
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	begin := time.Now()
+	i.Stop(ctx)
+	assert.Less(t, time.Since(begin), 2*time.Second)
+	assert.Len(t, i.log.with("the result of the run cannot be stored: no connection"), 1)
 }
