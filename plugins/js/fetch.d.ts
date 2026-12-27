@@ -6,7 +6,8 @@ export interface FsFetchOptions {
   // follow (default) follows up to 10 redirects, error rejects them and manual returns
   // the redirect itself. Other hosts do not get headers such as Authorization.
   redirect?: 'follow' | 'error' | 'manual';
-  // From an AbortController.
+  // From an AbortController, AbortSignal.timeout(ms), AbortSignal.any(signals) or
+  // AbortSignal.abort(reason).
   signal?: AbortSignal | null;
   // Milliseconds for the request and its response. APP_PLUGIN_FETCH_TIMEOUT is the
   // default and the maximum. Not a part of the web standard.
@@ -29,7 +30,12 @@ export interface FsFetchHeaders extends Iterable<[string, string]> {
 //   stream, and text(), json() and arrayBuffer() can be called more than once.
 // - A response with more than APP_PLUGIN_FETCH_MAX_SIZE bytes rejects the promise.
 // - With redirect: 'manual', the status and the headers of the redirect are readable.
-// - There are no Request, Response and Headers classes, no blob() and no formData().
+// - There are no Request, Response, Headers and FormData classes. The response has no
+//   blob(), bytes(), formData(), clone() and bodyUsed.
+// - The options credentials, mode, cache, keepalive, referrer and others that are not in
+//   FsFetchOptions have no effect.
+// - The errors are Error objects with a name such as AbortError, not DOMExceptions.
+// - statusText is also filled for HTTP/2.
 // - A request that runs when the function of the plugin ends is canceled. Use await.
 export interface FsFetchResponse {
   readonly ok: boolean;

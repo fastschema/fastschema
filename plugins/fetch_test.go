@@ -285,6 +285,51 @@ func TestFetchHosts(t *testing.T) {
 	assert.Equal(t, "ok", results[server.URL])
 }
 
+// The operator sets the maximum of the timeout option.
+func TestFetchTimeoutIsLimited(t *testing.T) {
+	start := time.Now()
+	result, err := runFetch(t, &fs.Config{PluginConfig: &fs.PluginConfig{FetchHosts: []string{"*"}, FetchTimeout: 1}}, slowHandler, `
+		return fetch(base, { timeout: 60000 }).then(() => 'response', e => e.name);
+	`)
+	require.NoError(t, err)
+	assert.Equal(t, "TimeoutError", result)
+	assert.Less(t, time.Since(start), 3*time.Second)
+}
+
+func slowHandler(_ http.ResponseWriter, r *http.Request) {
+	select {
+	case <-r.Context().Done():
+	case <-time.After(5 * time.Second):
+	}
+}
+
+func TestAbortSignals(t *testing.T) {
+	start := time.Now()
+	result, err := runFetch(t, &fs.Config{}, slowHandler, `
+		const failure = signal => fetch(base, { signal }).then(() => 'response', e => e.name + ' ' + e.message);
+		const controller = new AbortController();
+		const both = AbortSignal.any([controller.signal, AbortSignal.timeout(60000)]);
+		let events = 0;
+		both.addEventListener('abort', () => events++);
+		setTimeout(() => controller.abort(new Error('own reason')), 100);
+		return {
+			timeout: await failure(AbortSignal.timeout(100)),
+			controller: await failure(both),
+			limit: await failure(AbortSignal.any([new AbortController().signal, AbortSignal.timeout(50)])),
+			aborted: await failure(AbortSignal.any([AbortSignal.timeout(60000), AbortSignal.abort(new Error('before'))])),
+			events, none: AbortSignal.any([]).aborted,
+			invalid: [-1, NaN, 'a', undefined].map(ms => { try { AbortSignal.timeout(ms); return ''; } catch (e) { return e.name; } }).join(),
+		};
+	`)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{
+		"timeout": "TimeoutError The operation timed out", "controller": "Error own reason",
+		"limit": "TimeoutError The operation timed out", "aborted": "Error before",
+		"events": int64(1), "none": false, "invalid": "TypeError,TypeError,TypeError,TypeError",
+	}, result)
+	assert.Less(t, time.Since(start), 3*time.Second)
+}
+
 func TestFetchAbort(t *testing.T) {
 	aborted := make(chan struct{}, 1)
 	handler := func(_ http.ResponseWriter, r *http.Request) {

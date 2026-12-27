@@ -21,6 +21,30 @@
       return controller.signal;
     }
 
+    static timeout(ms) {
+      if (!(ms >= 0)) throw new TypeError('AbortSignal.timeout: the argument must be a number of milliseconds');
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(createError('TimeoutError', 'The operation timed out')), Number(ms));
+      return controller.signal;
+    }
+
+    static any(signals) {
+      const controller = new AbortController();
+      const sources = [...signals];
+      const aborted = sources.find((signal) => signal.aborted);
+      if (aborted) {
+        controller.abort(aborted.reason);
+        return controller.signal;
+      }
+
+      const onAbort = ({ target }) => {
+        for (const signal of sources) signal.removeEventListener('abort', onAbort);
+        controller.abort(target.reason);
+      };
+      for (const signal of sources) signal.addEventListener('abort', onAbort);
+      return controller.signal;
+    }
+
     addEventListener(type, listener) {
       if (type === 'abort') this.#listeners.add(listener);
     }
