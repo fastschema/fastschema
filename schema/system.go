@@ -300,6 +300,7 @@ func (s *Schema) CreateField(sf reflect.StructField) (*Field, error) {
 //		- enums: Only for string fields. Tag fs.enums=hjson -> []*FieldEnum
 //		- relation: Tag fs.relation=hjson -> *Relation
 //		- db: Tag fs.db=hjson -> *FieldDB
+//		- validation: Tag fs.validation=hjson -> *FieldValidation
 //
 // To extend other field properties, you can implement the CustomizableSchema interface.
 func (s *Schema) ExtendFieldByTag(sf reflect.StructField, field *Field) error {
@@ -393,6 +394,17 @@ func (s *Schema) ExtendFieldByTag(sf reflect.StructField, field *Field) error {
 		if db != nil {
 			field.DB = db
 		}
+	}
+
+	// Customize the rules for the values
+	validationTag := sf.Tag.Get("fs.validation")
+	if validationTag != "" {
+		validation, err := parseValidationTag(validationTag)
+		if err != nil {
+			return fmt.Errorf("%s.%s=%s: invalid validation format: %w", s.Name, field.Name, validationTag, err)
+		}
+
+		field.Validation = validation
 	}
 
 	// Custom setter for the field

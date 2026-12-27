@@ -18,6 +18,7 @@ func (m *Mutation) Create(ctx context.Context, e *entity.Entity) (_ any, err err
 		return nil, fmt.Errorf("model or schema %s not found", m.model.name)
 	}
 
+	values := newRuleChecker(m.model.schema, e)
 	if err := m.model.schema.ApplySetters(ctx, e, expr.Config{
 		DB: func() expr.DBLike {
 			return m.client
@@ -25,8 +26,13 @@ func (m *Mutation) Create(ctx context.Context, e *entity.Entity) (_ any, err err
 	}); err != nil {
 		return nil, err
 	}
+	values.settersApplied(e)
 
 	if err := runPreDBCreateHooks(ctx, m.client, m.model.schema, e); err != nil {
+		return nil, err
+	}
+
+	if err := schema.NewValidationError(values.check(e)); err != nil {
 		return nil, err
 	}
 

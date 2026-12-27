@@ -79,7 +79,11 @@ func (oas *OpenAPISpec) SchemaToOGenSchema(s *schema.Schema) {
 			zeroedField := utils.CreateZeroValue(field.Type.StructType())
 			fieldSchema := oas.TypeToOgenSchema(zeroedField)
 			ogenSchema.AddOptionalProperties(fieldSchema.ToProperty(field.Name))
-			ogenCreateSchema.AddOptionalProperties(fieldSchema.ToProperty(field.Name))
+
+			// Records that are older than the rules can break them, so only requests show them.
+			createSchema := oas.TypeToOgenSchema(zeroedField)
+			addFieldRules(createSchema, field)
+			ogenCreateSchema.AddOptionalProperties(createSchema.ToProperty(field.Name))
 			continue
 		}
 

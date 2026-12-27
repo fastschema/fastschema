@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"sync/atomic"
 
+	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/qjs"
 )
 
@@ -16,6 +18,20 @@ type pluginRuntime struct {
 
 	plugin *Plugin
 	call   atomic.Pointer[call] // nil if no function runs that can wait for requests
+
+	// refused is the last error for broken rules of fields, see refusedError.
+	refused atomic.Pointer[errors.Error]
+}
+
+// refusedError returns the error of the database if the script failed because of it. An
+// exception only has its text, but clients need the status and the invalid fields.
+func (r *pluginRuntime) refusedError(err error) error {
+	refused := r.refused.Swap(nil)
+	if refused != nil && err != nil && strings.Contains(err.Error(), refused.Error()) {
+		return refused
+	}
+
+	return err
 }
 
 func (r *pluginRuntime) setGlobals() error {
@@ -26,7 +42,9 @@ func (r *pluginRuntime) setGlobals() error {
 	})
 
 	ctx.SetFunc("$db", func(*qjs.This) (*qjs.Value, error) {
-		return qjs.ToJsValue(ctx, NewDB(app.DB))
+		pluginDB := NewDB(app.DB)
+		pluginDB.refused = r.refused.Store
+		return qjs.ToJsValue(ctx, pluginDB)
 	})
 
 	ctx.SetFunc("$logger", func(this *qjs.This) (*qjs.Value, error) {

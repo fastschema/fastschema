@@ -44,6 +44,9 @@ func (ss *SchemaService) Import(c fs.Context, _ any) (fs.Map, error) {
 		if _, ok := newSchemas[s.Name]; ok {
 			return nil, errors.BadRequest("schema '%s' is defined in two files", s.Name)
 		}
+		if err := s.ValidateRules(); err != nil {
+			return nil, invalidSchemaError(err)
+		}
 		newSchemas[s.Name] = s
 	}
 

@@ -10,6 +10,7 @@ import (
 	"github.com/fastschema/fastschema/logger"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/utils"
+	"github.com/fastschema/fastschema/schema"
 )
 
 type AppLike interface {
@@ -88,6 +89,15 @@ func checkRules(data *entity.Entity, field string, compile func(rule string) err
 	return nil
 }
 
+// saveError returns the error for a role or a permission that can't be saved.
+func saveError(err error) error {
+	if invalid := schema.AsValidationError(err); invalid != nil {
+		return invalid
+	}
+
+	return errors.InternalServerError().Wrap(err)
+}
+
 func updateRolePermissions(
 	ctx context.Context,
 	existingRole *fs.Role,
@@ -112,7 +122,7 @@ func updateRolePermissions(
 			db.EQ("role_id", existingRole.ID),
 			db.EQ("resource", permission.Resource),
 		}); err != nil {
-			return errors.InternalServerError().Wrap(err)
+			return saveError(err)
 		}
 	}
 
@@ -125,7 +135,7 @@ func updateRolePermissions(
 			Set("role_id", existingRole.ID)
 
 		if _, err := db.Create[*fs.Permission](ctx, tx, permissionEntity); err != nil {
-			return errors.InternalServerError().Wrap(err)
+			return saveError(err)
 		}
 	}
 

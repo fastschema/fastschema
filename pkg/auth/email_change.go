@@ -201,7 +201,7 @@ func (la *LocalProvider) ConfirmEmailChange(c fs.Context, payload *ConfirmEmailC
 			return nil, ERR_INVALID_TOKEN
 		}
 		c.Logger().Error(err)
-		return nil, ERR_SAVE_USER
+		return nil, saveUserError(err)
 	}
 
 	return &EmailChangeResponse{Message: MSG_EMAIL_CHANGED}, nil

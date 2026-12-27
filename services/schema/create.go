@@ -30,11 +30,7 @@ func (ss *SchemaService) Create(c fs.Context, newSchemaData *schema.Schema) (*sc
 	}
 
 	if err := newSchemaData.Validate(); err != nil {
-		var batch *schema.SchemaErrors
-		if stderrors.As(err, &batch) {
-			return nil, errors.UnprocessableEntity("schema validation failed").WithData(batch)
-		}
-		return nil, errors.UnprocessableEntity(err.Error())
+		return nil, invalidSchemaError(err)
 	}
 
 	updateSchemas[newSchemaData.Name] = newSchemaData
@@ -45,6 +41,15 @@ func (ss *SchemaService) Create(c fs.Context, newSchemaData *schema.Schema) (*sc
 	}
 
 	return newSchemaData, nil
+}
+
+func invalidSchemaError(err error) error {
+	var batch *schema.SchemaErrors
+	if stderrors.As(err, &batch) {
+		return errors.UnprocessableEntity("schema validation failed").WithData(batch)
+	}
+
+	return errors.UnprocessableEntity(err.Error())
 }
 
 func saveSchemas(dir string, schemas map[string]*schema.Schema) error {

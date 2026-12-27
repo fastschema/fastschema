@@ -290,6 +290,7 @@ func (p *Plugin) InvokeJsFunc(jsFuncName string, args ...any) (result any, err e
 		// Requests that still run must not settle promises in the next call.
 		unfinished := call.end()
 		rt.call.Store(nil)
+		err = rt.refusedError(err)
 
 		if r := recover(); r != nil {
 			// The state of the runtime is unknown, so it is not used again.
