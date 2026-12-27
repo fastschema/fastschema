@@ -47,7 +47,8 @@ var (
 		"AUDIT", "AUTH", "MAIL", "MAX_REQUEST_BODY_SIZE", "ROLE_PERMISSION_SETTINGS", "STORAGE",
 	}
 	reservedPrefixes = []string{
-		"APP_", "AUDIT_", "AUTH_", "CORS_", "DB_", "FASTSCHEMA_", "LOG_", "MAIL_", "OUTBOUND_", "PG", "WEBHOOK_",
+		"APP_", "AUDIT_", "AUTH_", "CORS_", "DB_", "FASTSCHEMA_", "LOG_", "MAIL_", "OUTBOUND_", "PG",
+		"STORAGE_", "WEBHOOK_",
 	}
 )
 

@@ -13,6 +13,10 @@ import (
 func NewFromConfig(diskConfigs []*fs.DiskConfig, localRoot string) ([]fs.Disk, error) {
 	var disks []fs.Disk
 
+	if err := checkPrivateDisks(diskConfigs); err != nil {
+		return nil, err
+	}
+
 	for _, diskConfig := range diskConfigs {
 		switch diskConfig.Driver {
 		case "s3":
@@ -31,6 +35,8 @@ func NewFromConfig(diskConfigs []*fs.DiskConfig, localRoot string) ([]fs.Disk, e
 				BaseURL:         diskConfig.BaseURL,
 				ACL:             diskConfig.ACL,
 				BucketACL:       diskConfig.BucketACL,
+				Private:         diskConfig.Private,
+				Proxy:           diskConfig.Proxy,
 			})
 
 			if err != nil {
@@ -55,6 +61,7 @@ func NewFromConfig(diskConfigs []*fs.DiskConfig, localRoot string) ([]fs.Disk, e
 				PublicPath: diskConfig.PublicPath,
 				BaseURL:    diskConfig.BaseURL,
 				GetBaseURL: diskConfig.GetBaseURL,
+				Private:    diskConfig.Private,
 			})
 
 			if err != nil {
@@ -65,5 +72,5 @@ func NewFromConfig(diskConfigs []*fs.DiskConfig, localRoot string) ([]fs.Disk, e
 		}
 	}
 
-	return disks, nil
+	return disks, checkPublishedRoots(disks)
 }

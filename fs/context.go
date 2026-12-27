@@ -62,6 +62,10 @@ type HTTPResponse struct {
 	Header     http.Header
 	File       string
 	Stream     *bytes.Buffer
+
+	// Content is sent without reading all of it into memory. Clients can ask for a part of
+	// it, or if it has changed. The status is set by the server then.
+	Content *FileContent
 }
 
 // Result is a struct that contains the result of a resolver

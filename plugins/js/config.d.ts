@@ -47,11 +47,14 @@ export interface FsDiskConfig {
   access_key_id: string;
   secret_access_key: string;
   acl: string;
+  private?: boolean;
+  proxy?: boolean;
 }
 
 export interface FsStorageConfig {
   default_disk: string;
   disks: (DiskConfig | undefined)[];
+  link_lifetime?: number;
 }
 
 export interface FsAuthConfig {

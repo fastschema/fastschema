@@ -189,7 +189,7 @@ func TestAPIKeyAuthentication(t *testing.T) {
 	// An invalid access token is still a guest.
 	assert.Equal(t, 200, a.send("GET", "/api/config/brand", "invalid", nil).status)
 
-	for _, message := range a.log.Messages {
+	for _, message := range a.log.All() {
 		for _, secret := range []string{key, bad, expired, revoked} {
 			assert.NotContains(t, message.String(), secret[17:])
 		}

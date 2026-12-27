@@ -98,8 +98,7 @@ func (w *deliveryWriter) flush() error {
 	return err
 }
 
-// dueWebhooks returns the active webhooks that have a delivery to send, with their
-// secrets.
+// dueWebhooks returns the active webhooks that have a delivery to send.
 func dueWebhooks(ctx context.Context, client db.Client, now time.Time) ([]*fs.Webhook, error) {
 	build := sql.Dialect(client.Dialect())
 	webhooks, deliveries := build.Table(fs.WebhookTable), build.Table(fs.WebhookDeliveryTable)
@@ -125,7 +124,10 @@ func dueWebhooks(ctx context.Context, client db.Client, now time.Time) ([]*fs.We
 		ids = append(ids, id)
 	}
 
-	return webhooksWithSecrets(ctx, client, db.In("id", ids), db.IsTrue("active"))
+	return db.Builder[*fs.Webhook](client).
+		Where(db.In("id", ids), db.IsTrue("active")).
+		Select("id", "failures").
+		Get(ctx)
 }
 
 func webhooksWithSecrets(ctx context.Context, client db.Client, predicates ...*db.Predicate) ([]*fs.Webhook, error) {
@@ -146,9 +148,8 @@ func parseID(value any) (id uuid.UUID, err error) {
 }
 
 // claim takes up to limit due deliveries of a webhook, and returns their IDs and the
-// lease. Until the lease ends, no other
-// instance sends them. It counts as an attempt now, so that a delivery which ends the
-// process is not sent forever.
+// lease. Until the lease ends, no other instance sends them. It counts as an attempt now,
+// so that a delivery which ends the process is not sent forever.
 //
 // The rows are found before the update and changed by their primary key: a subquery in
 // the update would lock ranges of the index on MySQL, and the requests that store new

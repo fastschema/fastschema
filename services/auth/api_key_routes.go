@@ -119,7 +119,7 @@ func (as *AuthService) ListAPIKeys(c fs.Context, _ any) (*APIKeyList, error) {
 
 	total, err := db.Builder[*fs.APIKey](as.DB()).Count(c)
 	if err != nil {
-		return nil, errors.InternalServerError().Wrap(err)
+		return nil, as.apiKeysFailed(c, err)
 	}
 
 	limit := c.ArgInt("limit", apiKeyDefaultLimit)
@@ -139,7 +139,7 @@ func (as *AuthService) ListAPIKeys(c fs.Context, _ any) (*APIKeyList, error) {
 			Offset(uint((page - 1) * limit)).
 			Get(c)
 		if err != nil {
-			return nil, errors.InternalServerError().Wrap(err)
+			return nil, as.apiKeysFailed(c, err)
 		}
 	}
 
@@ -174,7 +174,7 @@ func (as *AuthService) CreateAPIKey(c fs.Context, input *APIKeyCreate) (*APIKeyI
 		Where(db.Null("revoked_at", true), db.GT("expires_at", now)).
 		Count(c)
 	if err != nil {
-		return nil, errors.InternalServerError().Wrap(err)
+		return nil, as.apiKeysFailed(c, err)
 	}
 	if usable >= maxAPIKeys {
 		return nil, errors.UnprocessableEntity("There are already %d API keys. Revoke those that are not needed", usable)
@@ -192,7 +192,7 @@ func (as *AuthService) CreateAPIKey(c fs.Context, input *APIKeyCreate) (*APIKeyI
 		Set("created_at", now).
 		Set("expires_at", *data.ExpiresAt))
 	if err != nil {
-		return nil, errors.InternalServerError().Wrap(err)
+		return nil, as.apiKeysFailed(c, err)
 	}
 	data.ID = created.ID
 	as.forgetAPIKeys(data.ID)
@@ -225,7 +225,7 @@ func (as *AuthService) RevokeAPIKey(c fs.Context, _ any) (*APIKeyInfo, error) {
 		entity.New().Set("revoked_at", time.Now().UTC().Truncate(time.Second)),
 		[]*db.Predicate{db.EQ("id", id), db.Null("revoked_at", true)},
 	); err != nil && !db.IsNotFound(err) {
-		return nil, errors.InternalServerError().Wrap(err)
+		return nil, as.apiKeysFailed(c, err)
 	}
 
 	key, err := db.Builder[*fs.APIKey](as.DB()).Where(db.EQ("id", id)).Only(c)
@@ -233,7 +233,7 @@ func (as *AuthService) RevokeAPIKey(c fs.Context, _ any) (*APIKeyInfo, error) {
 		return nil, errors.NotFound("API key not found")
 	}
 	if err != nil {
-		return nil, errors.InternalServerError().Wrap(err)
+		return nil, as.apiKeysFailed(c, err)
 	}
 
 	items, err := as.describeAPIKeys(c, key)

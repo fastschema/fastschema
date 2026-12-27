@@ -100,10 +100,10 @@ func (oas *OpenAPISpec) CreateStructSchema(dtType reflect.Type, fieldNames ...st
 		schemaName = fmt.Sprintf("Schema%03d", oas.GetSchemaIndex())
 	}
 
-	oas.referenceSchemas[dtType.String()] = ReferenceSchemaType{
+	oas.referenceSchemas = append(oas.referenceSchemas, ReferenceSchemaType{
 		Name: schemaName,
 		Type: dtType,
-	}
+	})
 
 	return RefSchema(schemaName)
 }
@@ -169,9 +169,11 @@ func (oas *OpenAPISpec) GetElemSchema(rt reflect.Type) *ogen.Schema {
 //	These references need to be created so openapi can resolve them.
 //	While creating reference schema, there may be new reference schemas created.
 //	We need to resolve these new reference schemas as well.
+//	They are resolved in the order of their first use, so the spec is always the same.
 func (oas *OpenAPISpec) ResolveSchemaReferences() {
-	hasNewReferenceSchemas := false
-	for _, refSchema := range oas.referenceSchemas {
+	for len(oas.referenceSchemas) > 0 {
+		refSchema := oas.referenceSchemas[0]
+		oas.referenceSchemas = oas.referenceSchemas[1:]
 		sType := refSchema.Type
 		// Skip if this is not a struct
 		if sType.Kind() != reflect.Struct {
@@ -211,7 +213,6 @@ func (oas *OpenAPISpec) ResolveSchemaReferences() {
 
 			// If field is a struct, create reference schema for it
 			if fieldType.Kind() == reflect.Struct {
-				hasNewReferenceSchemas = true
 				fieldSchema := oas.CreateStructSchema(fieldType, refSchema.Name+"."+field.Name)
 				structSchema.AddOptionalProperties(fieldSchema.ToProperty(fieldName))
 				continue
@@ -225,10 +226,5 @@ func (oas *OpenAPISpec) ResolveSchemaReferences() {
 		}
 
 		oas.ogenSpec.Components.Schemas[refSchema.Name] = structSchema
-	}
-
-	if hasNewReferenceSchemas {
-		oas.ResolveSchemaReferences()
-		return
 	}
 }

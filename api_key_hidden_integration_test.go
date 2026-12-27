@@ -156,7 +156,7 @@ func TestAPIKeyHashIsNotLogged(t *testing.T) {
 	require.Equal(t, 200, a.send("GET", "/api/content/post", key, nil).status)
 	hash, logged := a.storedKey(id).GetString("key_hash"), false
 	require.Len(t, hash, 64)
-	for _, message := range a.log.Messages {
+	for _, message := range a.log.All() {
 		logged = logged || strings.Contains(message.String(), "INSERT INTO `_api_keys`")
 		assert.NotContains(t, message.String(), hash)
 		assert.NotContains(t, message.String(), key[17:])

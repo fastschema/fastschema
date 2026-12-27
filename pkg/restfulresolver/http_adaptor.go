@@ -8,22 +8,69 @@ import (
 	"net"
 	"net/http"
 
-	"github.com/gofiber/fiber/v2/middleware/adaptor"
+	"github.com/valyala/fasthttp"
 	"golang.org/x/net/http/httpguts"
 )
 
 // httpHandler serves the app with a server of net/http.
 func (s *Server) httpHandler() http.HandlerFunc {
-	handler := adaptor.FiberApp(s.App)
-
 	return func(w http.ResponseWriter, r *http.Request) {
 		if httpguts.HeaderValuesContainsToken(r.Header["Connection"], "upgrade") && r.Header.Get("Upgrade") != "" {
 			s.serveUpgrade(w, r)
 			return
 		}
 
-		handler(w, r)
+		s.serveHTTP(w, r)
 	}
+}
+
+// serveHTTP is adaptor.FiberApp of fiber, but it does not read a file into memory before
+// it is sent.
+func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	req := fasthttp.AcquireRequest()
+	defer fasthttp.ReleaseRequest(req)
+	if r.Body != nil {
+		n, err := io.Copy(req.BodyWriter(), r.Body)
+		req.Header.SetContentLength(int(n))
+		if err != nil {
+			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			return
+		}
+	}
+	req.Header.SetMethod(r.Method)
+	req.SetRequestURI(r.RequestURI)
+	req.SetHost(r.Host)
+	req.Header.SetHost(r.Host)
+	for key, values := range r.Header {
+		for _, value := range values {
+			req.Header.Set(key, value)
+		}
+	}
+
+	remoteAddr, err := net.ResolveTCPAddr("tcp", r.RemoteAddr)
+	if err != nil {
+		remoteAddr, err = net.ResolveTCPAddr("tcp", net.JoinHostPort(r.RemoteAddr, "80"))
+	}
+	if err != nil {
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
+
+	var ctx fasthttp.RequestCtx
+	ctx.Init(req, remoteAddr, nil)
+	s.Handler()(&ctx)
+
+	for key, value := range ctx.Response.Header.All() {
+		w.Header().Add(string(key), string(value))
+	}
+	w.WriteHeader(ctx.Response.StatusCode())
+
+	if content, ok := ctx.Response.BodyStream().(*contentReader); ok {
+		defer func() { _ = ctx.Response.CloseBodyStream() }()
+		_, _ = io.Copy(w, content)
+		return
+	}
+	_, _ = w.Write(ctx.Response.Body())
 }
 
 // serveUpgrade answers a request for a websocket. The adaptor of fiber only copies

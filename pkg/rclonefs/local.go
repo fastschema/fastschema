@@ -20,6 +20,7 @@ type RcloneLocalConfig struct {
 	BaseURL    string        `json:"base_url"`
 	PublicPath string        `json:"public_path"`
 	GetBaseURL func() string `json:"-"`
+	Private    bool          `json:"private"`
 }
 
 type RcloneLocal struct {
@@ -90,8 +91,13 @@ func (r *RcloneLocal) Delete(ctx context.Context, filePath string) error {
 }
 
 // URL returns the URL of a file. The files are served at the public path, which
-// is added to the base URL unless the base URL already ends with it.
+// is added to the base URL unless the base URL already ends with it. Private files have
+// no URL.
 func (r *RcloneLocal) URL(filepath string) string {
+	if r.config.Private {
+		return ""
+	}
+
 	baseURL := r.config.BaseURL
 	if r.config.GetBaseURL != nil {
 		baseURL = r.config.GetBaseURL()

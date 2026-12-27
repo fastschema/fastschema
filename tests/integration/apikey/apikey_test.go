@@ -99,7 +99,7 @@ func testUpgrade(t *testing.T, create createClient) {
 		status, _ := send("GET", "/api/content/user", token, nil)
 		assert.Equal(t, 200, status)
 		status, _ = send("GET", "/api/api-key", token, nil)
-		assert.Equal(t, 500, status)
+		assert.Equal(t, 503, status)
 		status, _ = send("GET", "/api/config/brand", unknown, nil)
 		assert.Equal(t, 500, status)
 	})
@@ -156,7 +156,7 @@ func testUpgrade(t *testing.T, create createClient) {
 		assert.Equal(t, 401, status)
 	})
 
-	for _, message := range log.Messages {
+	for _, message := range log.All() {
 		assert.NotContains(t, message.String(), hash)
 		assert.NotContains(t, message.String(), key[17:])
 	}

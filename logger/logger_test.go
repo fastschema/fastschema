@@ -86,6 +86,12 @@ func TestMockLoggerMessages(t *testing.T) {
 	assert.Equal(t, "Info", l.Messages[0].Type)
 	assert.Equal(t, "Error", l.Messages[1].Type)
 	assert.Equal(t, "Debug", l.Messages[2].Type)
+
+	all := l.All()
+	assert.Equal(t, l.Messages, all)
+	l.Info("later")
+	assert.Len(t, all, 3)
+	assert.Len(t, l.All(), 4)
 }
 
 func TestConfigClone(t *testing.T) {
