@@ -24,6 +24,8 @@ const itemSchema = `{"name": "item", "namespace": "items", "label_field": "title
 	{"type": "int64", "name": "balance", "label": "Balance", "optional": true, "validation": {"min": -10}},
 	{"type": "float32", "name": "weight", "label": "Weight", "optional": true, "validation": {"max": 0.3}},
 	{"type": "float64", "name": "price", "label": "Price", "optional": true, "validation": {"max": 0.8}},
+	{"type": "int64", "name": "points", "label": "Points", "optional": true, "validation": {"min": 0, "max": 100}},
+	{"type": "int64", "name": "big", "label": "Big", "optional": true, "validation": {"max": 9007199254740992}},
 	{"type": "string", "name": "code", "label": "Code", "optional": true, "size": 5}
 ]}`
 
@@ -60,6 +62,8 @@ func runTests(t *testing.T, clients []h.DBClient) {
 	for _, client := range clients {
 		t.Run(client.Name+"/sums", func(t *testing.T) { testSums(t, client.C) })
 		t.Run(client.Name+"/concurrent sums", func(t *testing.T) { testConcurrentSums(t, client.C) })
+		t.Run(client.Name+"/combined operations", func(t *testing.T) { testCombinedOperations(t, client.C) })
+		t.Run(client.Name+"/large numbers as text", func(t *testing.T) { testLargeNumbers(t, client.C) })
 		t.Run(client.Name+"/size", func(t *testing.T) { testSize(t, client.C) })
 	}
 }

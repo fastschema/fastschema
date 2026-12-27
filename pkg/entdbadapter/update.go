@@ -51,7 +51,10 @@ func (m *Mutation) Update(ctx context.Context, e *entity.Entity) (affected int, 
 	}
 
 	invalid := values.check(e)
-	added := values.addedFields(e)
+	added, err := values.addedFields(e)
+	if err != nil {
+		return 0, err
+	}
 	if len(invalid) > 0 && len(added) == 0 {
 		return 0, schema.NewValidationError(invalid)
 	}

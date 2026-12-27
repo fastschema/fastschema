@@ -136,6 +136,25 @@ func TestUpdateChecksRules(t *testing.T) {
 	}
 }
 
+// Nobody can know the sum, because the value of the expression is not known.
+func TestUpdateRefusesAddWithExpression(t *testing.T) {
+	ctx := context.Background()
+	client := newProductClient(t, nil)
+	model := utils.Must(client.Model("product"))
+	id := utils.Must(model.Create(ctx, fromJSON(t, `{"title": "Shirt", "stock": 10, "note": "x"}`)))
+	for _, data := range []string{
+		`{"$add": {"stock": 1}, "$expr": {"stock": "5"}}`,
+		`{"stock": 1, "$add": {"stock": 1}, "$expr": {"stock": "5"}}`,
+	} {
+		_, err := model.Mutation().Where(db.EQ("id", id)).Update(ctx, fromJSON(t, data))
+		assert.ErrorContains(t, err, "field stock has validation rules, so $add and $expr cannot be used together", data)
+	}
+	_, err := model.Mutation().Where(db.EQ("id", id)).
+		Update(ctx, fromJSON(t, `{"$add": {"stock": 1}, "$expr": {"note": "'y'"}}`))
+	assert.NoError(t, err)
+	assert.Equal(t, int64(11), utils.Must(model.Query(db.EQ("id", id)).First(ctx)).Get("stock"))
+}
+
 // All records are changed or none.
 func TestBulkAddChecksEveryRecord(t *testing.T) {
 	ctx := context.Background()

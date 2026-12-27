@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 
 	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/sql"
@@ -11,6 +12,9 @@ import (
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/schema"
 )
+
+// maxUpdateIDs limits the parameters of an update. PostgreSQL and MySQL allow 65535.
+const maxUpdateIDs = 1000
 
 // ruleChecker checks the data of a mutation against the rules of the fields. It runs
 // after the hooks, which can change the data. Setters run before them and can turn a
@@ -86,19 +90,24 @@ func (c *ruleChecker) check(e *entity.Entity) (invalid []*schema.InvalidField) {
 }
 
 // addedFields returns the fields with rules that $add changes.
-func (c *ruleChecker) addedFields(e *entity.Entity) (fields []*schema.Field) {
-	block := updateBlock(e, "$add")
-	if block == nil {
-		return nil
-	}
-
+func (c *ruleChecker) addedFields(e *entity.Entity) (fields []*schema.Field, err error) {
 	for _, field := range c.fields {
-		if getValue(block, field.Name).exists {
-			fields = append(fields, field)
+		if !blockHas(e, "$add", field.Name) {
+			continue
 		}
+		// MySQL adds to the result of the expression, which is not known here.
+		if blockHas(e, "$expr", field.Name) {
+			return nil, fmt.Errorf("field %s has validation rules, so $add and $expr cannot be used together", field.Name)
+		}
+		fields = append(fields, field)
 	}
 
-	return fields
+	return fields, nil
+}
+
+func blockHas(e *entity.Entity, block, field string) bool {
+	fields := updateBlock(e, block)
+	return fields != nil && getValue(fields, field).exists
 }
 
 func updateBlock(e *entity.Entity, name string) *entity.Entity {
@@ -108,7 +117,8 @@ func updateBlock(e *entity.Entity, name string) *entity.Entity {
 
 // updateChecked runs the update if the sums of $add do not break the rules of the
 // fields. The records are locked until the end of the update, so that no other
-// request can change them after the check.
+// request can change them after the check. Only these records are updated: others
+// can start to match the predicates after the check.
 func (m *Mutation) updateChecked(
 	ctx context.Context,
 	driver dialect.Driver,
@@ -131,7 +141,7 @@ func (m *Mutation) updateChecked(
 		return affected, tx.Commit()
 	}
 
-	sums, err := m.checkSums(ctx, driver, e, added)
+	ids, sums, err := m.checkSums(ctx, driver, e, added)
 	if err != nil {
 		return 0, err
 	}
@@ -139,31 +149,50 @@ func (m *Mutation) updateChecked(
 		return 0, err
 	}
 
-	return sqlgraph.UpdateNodes(ctx, driver, m.updateSpec)
+	// A transaction of SQLite already locks the database.
+	if driver.Dialect() == dialect.SQLite {
+		return sqlgraph.UpdateNodes(ctx, driver, m.updateSpec)
+	}
+
+	affected := 0
+	for chunk := range slices.Chunk(ids, maxUpdateIDs) {
+		m.updateSpec.Predicate = func(s *sql.Selector) {
+			s.Where(sql.In(s.C(m.updateSpec.Node.ID.Column), chunk...))
+		}
+		count, err := sqlgraph.UpdateNodes(ctx, driver, m.updateSpec)
+		if err != nil {
+			return 0, err
+		}
+		affected += count
+	}
+
+	return affected, nil
 }
 
+// checkSums also returns the primary keys of the checked records, except for SQLite.
 func (m *Mutation) checkSums(
 	ctx context.Context,
 	driver dialect.Driver,
 	e *entity.Entity,
 	fields []*schema.Field,
-) (invalid []*schema.InvalidField, err error) {
+) (ids []any, invalid []*schema.InvalidField, err error) {
+	isSQLite := driver.Dialect() == dialect.SQLite
 	selector := sql.Dialect(driver.Dialect()).Select().From(sql.Table(m.updateSpec.Node.Table)).WithContext(ctx)
+	selector.AppendSelect(selector.C(m.updateSpec.Node.ID.Column))
 	for _, field := range fields {
 		selector.AppendSelect(selector.C(field.Name))
 	}
 	if m.updateSpec.Predicate != nil {
 		m.updateSpec.Predicate(selector)
 	}
-	// A transaction of SQLite already locks the database.
-	if driver.Dialect() != dialect.SQLite {
+	if !isSQLite {
 		selector.ForUpdate()
 	}
 
 	query, args := selector.Query()
 	rows := &sql.Rows{}
 	if err := driver.Query(ctx, query, args, rows); err != nil {
-		return nil, fmt.Errorf("querying table %s: %w", m.updateSpec.Node.Table, err)
+		return nil, nil, fmt.Errorf("querying table %s: %w", m.updateSpec.Node.Table, err)
 	}
 	defer func() { _ = rows.Close() }()
 
@@ -172,28 +201,52 @@ func (m *Mutation) checkSums(
 		invalid = schema.MergeInvalidFields(invalid, field.CheckSum(current, added.Get(field.Name)))
 	}
 
-	// MySQL adds to the new value if the update also sets the field.
-	for _, block := range []*entity.Entity{e, set} {
-		for _, field := range fields {
+	// MySQL adds to the new value if the update also sets or clears the field, SQLite
+	// to the stored one.
+	for _, field := range fields {
+		isSet := false
+		for _, block := range []*entity.Entity{e, set} {
 			if block != nil && getValue(block, field.Name).exists {
+				isSet = true
 				check(field, block.Get(field.Name))
 			}
 		}
+		if !isSet && blockHas(e, "$clear", field.Name) {
+			check(field, nil)
+		}
 	}
 
-	values := make([]any, len(fields))
-	targets := make([]any, len(fields))
+	primaryField := m.model.schema.PrimaryField()
+	values := make([]any, len(fields)+1)
+	targets := make([]any, len(values))
 	for i := range values {
 		targets[i] = &values[i]
 	}
 	for rows.Next() {
 		if err := rows.Scan(targets...); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for i, field := range fields {
-			check(field, values[i])
+			check(field, values[i+1])
+		}
+		if !isSQLite {
+			id, err := storedID(primaryField, values[0])
+			if err != nil {
+				return nil, nil, err
+			}
+			ids = append(ids, id)
 		}
 	}
 
-	return invalid, rows.Err()
+	return ids, invalid, rows.Err()
+}
+
+// storedID returns a primary key in the type of its field. MySQL returns some as bytes,
+// and would compare them with a number as inexact floats.
+func storedID(field *schema.Field, id any) (any, error) {
+	if text, ok := id.([]byte); ok && field != nil && field.Type != schema.TypeBytes {
+		id = string(text)
+	}
+
+	return normalizeIDValue(field, id)
 }
