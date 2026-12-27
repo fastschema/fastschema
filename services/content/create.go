@@ -3,6 +3,7 @@ package contentservice
 import (
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/schema"
 )
 
 func (cs *ContentService) Create(c fs.Context, _ any) (any, error) {
@@ -27,6 +28,9 @@ func (cs *ContentService) Create(c fs.Context, _ any) (any, error) {
 	}
 
 	if _, err := model.Create(c, entity); err != nil {
+		if invalid := schema.AsValidationError(err); invalid != nil {
+			return nil, invalid
+		}
 		return nil, errors.BadRequest().Wrap(err)
 	}
 

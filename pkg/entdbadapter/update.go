@@ -11,6 +11,7 @@ import (
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/expr"
 	"github.com/fastschema/fastschema/pkg/utils"
+	"github.com/fastschema/fastschema/schema"
 )
 
 // Update updates the entity and returns the updated entity
@@ -24,6 +25,7 @@ func (m *Mutation) Update(ctx context.Context, e *entity.Entity) (affected int, 
 		return 0, errors.New("client is not an ent adapter")
 	}
 
+	values := newRuleChecker(m.model.schema, e)
 	if err := m.model.schema.ApplySetters(ctx, e, expr.Config{
 		DB: func() expr.DBLike {
 			return m.client
@@ -31,6 +33,7 @@ func (m *Mutation) Update(ctx context.Context, e *entity.Entity) (affected int, 
 	}); err != nil {
 		return 0, err
 	}
+	values.settersApplied(e)
 
 	var originalEntities []*entity.Entity
 	if m.client != nil {
@@ -45,6 +48,12 @@ func (m *Mutation) Update(ctx context.Context, e *entity.Entity) (affected int, 
 
 	if err := runPreDBUpdateHooks(ctx, m.client, m.model.schema, m.predicates, e); err != nil {
 		return 0, err
+	}
+
+	invalid := values.check(e)
+	added := values.addedFields(e)
+	if len(invalid) > 0 && len(added) == 0 {
+		return 0, schema.NewValidationError(invalid)
 	}
 
 	m.updateSpec = &sqlgraph.UpdateSpec{
@@ -121,7 +130,12 @@ func (m *Mutation) Update(ctx context.Context, e *entity.Entity) (affected int, 
 		})
 	}
 
-	if affected, err = sqlgraph.UpdateNodes(ctx, entAdapter.Driver(), m.updateSpec); err != nil {
+	if len(added) > 0 {
+		affected, err = m.updateChecked(ctx, entAdapter.Driver(), e, added, invalid)
+	} else {
+		affected, err = sqlgraph.UpdateNodes(ctx, entAdapter.Driver(), m.updateSpec)
+	}
+	if err != nil {
 		return 0, err
 	}
 

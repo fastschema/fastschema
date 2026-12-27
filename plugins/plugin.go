@@ -11,11 +11,13 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
+	fserrors "github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/qjs"
 )
@@ -41,6 +43,7 @@ type Plugin struct {
 	hooks            fs.Hooks
 	exportedNames    []string
 	runtimeSetupFunc func(rt *qjs.Runtime, inPool bool) error
+	refused          sync.Map // *qjs.Runtime -> *errors.Error, see refusedError.
 }
 
 type Manager struct {
@@ -220,7 +223,9 @@ func (p *Plugin) EvalPluginFile(rt *qjs.Runtime, inPool bool) (err error) {
 	})
 
 	rt.Context().SetFunc("$db", func(this *qjs.This) (*qjs.Value, error) {
-		return qjs.ToJsValue(rt.Context(), NewDB(p.app.DB))
+		pluginDB := NewDB(p.app.DB)
+		pluginDB.refused = func(err *fserrors.Error) { p.refused.Store(rt, err) }
+		return qjs.ToJsValue(rt.Context(), pluginDB)
 	})
 
 	rt.Context().SetFunc("$logger", func(this *qjs.This) (*qjs.Value, error) {
@@ -258,6 +263,7 @@ func (p *Plugin) InvokeJsFunc(jsFuncName string, args ...any) (result any, err e
 
 	start := time.Now()
 	defer func() {
+		err = p.refusedError(rt.Runtime, err)
 		if r := recover(); r != nil {
 			// The state of the runtime is unknown, so it is not used again.
 			result, err = nil, fmt.Errorf("plugin %s: %s: %v", p.name, jsFuncName, r)
@@ -303,6 +309,21 @@ func (p *Plugin) InvokeJsFunc(jsFuncName string, args ...any) (result any, err e
 	}
 
 	return plainResult(result, value), nil
+}
+
+// refusedError returns the error of the database if the script failed because of it. An
+// exception only has its text, but clients need the status and the invalid fields.
+func (p *Plugin) refusedError(rt *qjs.Runtime, err error) error {
+	refused, ok := p.refused.LoadAndDelete(rt)
+	if !ok || err == nil {
+		return err
+	}
+
+	if invalid := refused.(*fserrors.Error); strings.Contains(err.Error(), invalid.Error()) {
+		return invalid
+	}
+
+	return err
 }
 
 func (p *Plugin) Config() (err error) {

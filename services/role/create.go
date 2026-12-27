@@ -9,6 +9,7 @@ import (
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/utils"
+	"github.com/fastschema/fastschema/schema"
 )
 
 func (rs *RoleService) Create(c fs.Context, _ any) (_ *fs.Role, err error) {
@@ -61,6 +62,9 @@ func (rs *RoleService) Create(c fs.Context, _ any) (_ *fs.Role, err error) {
 	createRoleData := payload.Delete("permissions")
 	createdRole, err := db.Create[*fs.Role](c, tx, createRoleData)
 	if err != nil {
+		if invalid := schema.AsValidationError(err); invalid != nil {
+			return nil, invalid
+		}
 		// Wrap duplicate-name DB error with a user-visible message instead of a raw 500.
 		if strings.Contains(strings.ToLower(err.Error()), "unique") ||
 			strings.Contains(strings.ToLower(err.Error()), "duplicate") {
@@ -89,7 +93,7 @@ func (rs *RoleService) Create(c fs.Context, _ any) (_ *fs.Role, err error) {
 	}
 
 	if _, err := db.Update[*fs.Role](c, tx, updateRoleData, []*db.Predicate{db.EQ("id", createdRole.ID)}); err != nil {
-		return nil, errors.InternalServerError().Wrap(err)
+		return nil, saveError(err)
 	}
 
 	return db.Builder[*fs.Role](tx).

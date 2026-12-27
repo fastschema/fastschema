@@ -6,6 +6,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/schema"
 	"github.com/google/uuid"
 )
 
@@ -62,7 +63,11 @@ func (m *FileService) Upload(c fs.Context, _ any) (_ fs.Map, err error) {
 		savedFile, err := m.saveFile(c, file, user.ID)
 		if err != nil {
 			c.Logger().Errorf("Error saving file: %s", err)
-			fail(file, "The file could not be saved")
+			if invalid := schema.AsValidationError(err); invalid != nil {
+				fail(file, invalid.Message)
+			} else {
+				fail(file, "The file could not be saved")
+			}
 
 			// Nothing refers to the stored file.
 			if err := m.Disk().Delete(c, file.Path); err != nil {
