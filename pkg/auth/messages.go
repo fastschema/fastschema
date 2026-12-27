@@ -55,6 +55,8 @@ var (
 	MSG_USER_EXISTS                   = "User already exists"
 	MSG_EXISTING_USER_WITH_EMAIL      = "Looks like you already have an account with this email. Please log in using your existing sign-in method, or try signing up with a different email."
 
+	MSG_ACCOUNT_OF_OTHER_PERSON = "This account belongs to someone else at the login provider. Please ask an administrator"
+
 	// Registration policy messages. These describe the email domain / username
 	// (which is not yet in the system), so stating the reason does not leak
 	// account existence.

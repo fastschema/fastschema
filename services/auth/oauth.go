@@ -113,22 +113,21 @@ func (as *AuthService) createLoginResponse(c fs.Context, providerUser *fs.User) 
 		return nil, errors.Unauthorized("invalid user")
 	}
 
-	loginUser, err := db.Builder[*fs.User](as.DB()).
-		Where(db.And(
-			db.EQ("provider", providerUser.Provider),
-			db.EQ("provider_id", providerUser.ProviderID),
-		)).
-		Select("id", "username", "email", "provider", "provider_id", "provider_username", "active", "roles").
-		First(c)
-	if err != nil && !db.IsNotFound(err) {
+	loginUser, err := as.findProviderUser(c, providerUser)
+	if err != nil {
 		return nil, err
 	}
 
 	if loginUser == nil {
-		if loginUser, err = as.createUser(c, providerUser); err != nil {
-			return nil, err
+		var createErr error
+		if loginUser, createErr = as.createUser(c, providerUser); createErr != nil {
+			// Another login of the same person can have created the account meanwhile.
+			if loginUser, err = as.findProviderUser(c, providerUser); err != nil || loginUser == nil {
+				return nil, createErr
+			}
 		}
-	} else if !loginUser.Active {
+	}
+	if !loginUser.Active {
 		return nil, errors.Unauthorized(auth.MSG_USER_IS_INACTIVE)
 	}
 
@@ -165,15 +164,8 @@ func (as *AuthService) createUser(c fs.Context, providerUser *fs.User) (*fs.User
 		}
 	}
 
-	// Someone else can have the same username here.
-	if providerUser.Username != "" {
-		count, err := db.Builder[*fs.User](as.DB()).Where(db.EQ("username", providerUser.Username)).Count(c)
-		if err != nil {
-			return nil, err
-		}
-		if count > 0 {
-			providerUser.Username = providerUser.Provider + "_" + providerUser.ProviderID
-		}
+	if err := as.setFreeUsername(c, providerUser); err != nil {
+		return nil, err
 	}
 
 	// Resolve the role by name from cache; role name is the stable identifier across deployments.
@@ -210,6 +202,10 @@ func (as *AuthService) createUser(c fs.Context, providerUser *fs.User) (*fs.User
 
 	if providerUser.Email != "" {
 		userEntity["email"] = providerUser.Email
+	}
+
+	if providerUser.ProviderIssuer != "" {
+		userEntity["provider_issuer"] = providerUser.ProviderIssuer
 	}
 
 	if providerUser.FirstName != "" {
