@@ -20,8 +20,14 @@ import (
 // newAppWithClient returns an app that got a ready client instead of a DBConfig.
 func newAppWithClient(t *testing.T, client db.Client) *fastschema.App {
 	t.Helper()
+	return newAppWithConfig(t, &fs.Config{DB: client})
+}
+
+func newAppWithConfig(t *testing.T, config *fs.Config) *fastschema.App {
+	t.Helper()
 	clearEnvs(t)
-	app, err := fastschema.New(&fs.Config{Dir: t.TempDir(), HideResourcesInfo: true, DB: client})
+	config.Dir, config.HideResourcesInfo = t.TempDir(), true
+	app, err := fastschema.New(config)
 	require.NoError(t, err)
 	shutdownAfter(t, app)
 	return app
@@ -78,6 +84,19 @@ func TestReloadWithReadyClient(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, withoutForeignKeys, len(keys) == 0)
 		})
+	}
+}
+
+func TestReloadIgnoresDBConfigOfReadyClient(t *testing.T) {
+	for _, withoutForeignKeys := range []bool{true, false} {
+		app := newAppWithConfig(t, &fs.Config{
+			DB:       newReadyClient(t, func(config *db.Config) { config.DisableForeignKeys = withoutForeignKeys }),
+			DBConfig: &db.Config{Driver: "sqlite", DisableForeignKeys: !withoutForeignKeys},
+		})
+		require.NoError(t, app.Reload(t.Context(), nil))
+		keys, err := app.DB().Query(t.Context(), "SELECT * FROM pragma_foreign_key_list('permissions')")
+		require.NoError(t, err)
+		assert.Equal(t, withoutForeignKeys, len(keys) == 0)
 	}
 }
 
