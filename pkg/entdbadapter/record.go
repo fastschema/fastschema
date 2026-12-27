@@ -63,6 +63,12 @@ func (m *Mutation) record(
 	}
 
 	mutation.Schema = m.model.schema
+	for _, recorder := range recorders {
+		if observer, ok := recorder.(db.MutationObserver); ok {
+			defer observer.Begin(mutation)()
+		}
+	}
+
 	err = db.WithTx(m.client, ctx, func(tx db.Client) error {
 		txAdapter, ok := tx.(EntAdapter)
 		if !ok {

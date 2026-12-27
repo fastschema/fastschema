@@ -21,6 +21,14 @@ type noteRecorder struct {
 	mutations []*db.RecordedMutation
 	existing  []int // the roles in the transaction when Record is called
 	err       error
+	running   int // the mutations that have begun and not ended
+	begun     []int
+}
+
+func (r *noteRecorder) Begin(m *db.RecordedMutation) func() {
+	r.running++
+	r.begun = append(r.begun, len(m.Originals))
+	return func() { r.running-- }
 }
 
 func (r *noteRecorder) Records(s *schema.Schema, _ db.MutationAction) bool { return s.Name == "role" }
@@ -28,6 +36,9 @@ func (r *noteRecorder) Records(s *schema.Schema, _ db.MutationAction) bool { ret
 func (r *noteRecorder) Record(ctx context.Context, tx db.Client, m *db.RecordedMutation) error {
 	if db.TxFromContext(ctx) != tx || !tx.IsTx() {
 		return errors.New("the context must have the transaction")
+	}
+	if r.running != 1 {
+		return errors.New("the mutation must have begun")
 	}
 	count, err := db.Builder[*fs.Role](tx).Count(ctx)
 	if err != nil {
@@ -105,6 +116,8 @@ func TestRecorder(t *testing.T) {
 			require.NoError(t, err)
 			assert.Zero(t, affected)
 			assert.Len(t, r.notes(t), 4, "nothing was deleted")
+			assert.Equal(t, []int{0, 0, 1, 1, 0}, r.begun)
+			assert.Zero(t, r.running)
 		})
 	}
 }
@@ -135,6 +148,7 @@ func TestRecorderErrorUndoesMutation(t *testing.T) {
 	}))
 	assert.ElementsMatch(t, []string{"one", "four"}, names())
 	assert.Len(t, r.notes(t), 2)
+	assert.Zero(t, r.running)
 }
 
 func TestRecorderInTransaction(t *testing.T) {

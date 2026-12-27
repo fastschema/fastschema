@@ -41,6 +41,7 @@ type WebhookService struct {
 	changes      atomic.Int64 // counts the changes of webhooks by this instance
 
 	maxPending int
+	pace       pacer // of the sender
 
 	senderMu sync.Mutex // protects sender
 	sender   *sender

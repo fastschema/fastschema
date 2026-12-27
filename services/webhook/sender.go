@@ -68,7 +68,7 @@ func (ws *WebhookService) Start() {
 	abortCtx, abort := context.WithCancel(context.Background())
 	ws.sender = &sender{
 		service: ws, wake: make(chan struct{}, 1), ctx: ctx, stop: stop, stopped: make(chan struct{}),
-		abort: abort, abortCtx: abortCtx, results: newResultWriter(ws), refresh: time.Now(),
+		abort: abort, abortCtx: abortCtx, results: newResultWriter(ctx, ws), refresh: time.Now(),
 		running: map[uuid.UUID]int{}, sizes: map[uuid.UUID]int{}, served: map[uuid.UUID]uint64{},
 	}
 	go ws.sender.run(ctx)
@@ -208,11 +208,20 @@ func (s *sender) due(ctx context.Context, client db.Client) ([]*fs.Webhook, erro
 
 // claim is not canceled by a shutdown, because deliveries that are claimed but not sent
 // would have to wait for the end of the lease.
-func (s *sender) claim(ctx context.Context, client db.Client, webhook *fs.Webhook, limit int) ([]*fs.WebhookDelivery, error) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), queryTimeout)
-	defer cancel()
+func (s *sender) claim(
+	ctx context.Context, client db.Client, webhook *fs.Webhook, limit int,
+) (deliveries []*fs.WebhookDelivery, err error) {
+	s.service.pace.run(ctx, func() {
+		if ctx.Err() != nil {
+			return
+		}
 
-	return claim(ctx, client, webhook.ID, limit, s.service.lease())
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), queryTimeout)
+		defer cancel()
+		deliveries, err = claim(ctx, client, webhook.ID, limit, s.service.lease())
+	})
+
+	return deliveries, err
 }
 
 func (s *sender) free() int {

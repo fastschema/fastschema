@@ -57,7 +57,7 @@ func (s *sender) send(webhook *fs.Webhook, deliveries []*fs.WebhookDelivery, cha
 		sent++
 		if !s.sendOne(webhook, delivery) {
 			s.setBatchSize(webhook.ID, 1)
-			s.service.release(deliveries[sent:])
+			s.release(deliveries[sent:])
 			return
 		}
 	}
@@ -67,7 +67,7 @@ func (s *sender) send(webhook *fs.Webhook, deliveries []*fs.WebhookDelivery, cha
 	} else {
 		s.setBatchSize(webhook.ID, sent/2)
 	}
-	s.service.release(deliveries[sent:])
+	s.release(deliveries[sent:])
 }
 
 // sendOne returns false if the receiver has not accepted the message. The payload is
@@ -80,7 +80,7 @@ func (s *sender) sendOne(webhook *fs.Webhook, delivery *fs.WebhookDelivery) bool
 		Get(ctx)
 	if err != nil {
 		s.service.app.Logger().Errorf("webhook: delivery %s cannot be loaded: %v", delivery.ID, err)
-		s.service.release([]*fs.WebhookDelivery{delivery})
+		s.release([]*fs.WebhookDelivery{delivery})
 		return false
 	}
 	if len(stored) == 0 {
@@ -91,19 +91,21 @@ func (s *sender) sendOne(webhook *fs.Webhook, delivery *fs.WebhookDelivery) bool
 }
 
 // release gives deliveries back that were claimed, but not sent.
-func (ws *WebhookService) release(deliveries []*fs.WebhookDelivery) {
+func (s *sender) release(deliveries []*fs.WebhookDelivery) {
 	if len(deliveries) == 0 {
 		return
 	}
 
 	ids := utils.Map(deliveries, func(d *fs.WebhookDelivery) any { return d.ID })
-	ws.store(deliveries[0], func(ctx context.Context) error {
-		client := ws.app.DB()
-		update := sql.Dialect(client.Dialect()).Update(fs.WebhookDeliveryTable)
-		giveBack(update)
-		_, err := exec(ctx, client, update.Set("lease", "").
-			Where(sql.And(sql.In("id", ids...), sql.EQ("lease", deliveries[0].Lease))))
-		return err
+	s.service.pace.run(s.ctx, func() {
+		s.service.store(deliveries[0], func(ctx context.Context) error {
+			client := s.service.app.DB()
+			update := sql.Dialect(client.Dialect()).Update(fs.WebhookDeliveryTable)
+			giveBack(update)
+			_, err := exec(ctx, client, update.Set("lease", "").
+				Where(sql.And(sql.In("id", ids...), sql.EQ("lease", deliveries[0].Lease))))
+			return err
+		})
 	})
 }
 

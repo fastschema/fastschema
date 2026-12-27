@@ -40,3 +40,12 @@ type MutationRecorder interface {
 	// updated and before they are deleted. An error undoes the mutation.
 	Record(ctx context.Context, tx Client, mutation *RecordedMutation) error
 }
+
+// MutationObserver is a MutationRecorder that also needs to know when a mutation that it
+// records runs, for example to keep other work off the database meanwhile.
+type MutationObserver interface {
+	// Begin is called before the statement. The function that it returns is called after
+	// the transaction of the recorders, also if the mutation has failed. If the mutation
+	// is part of a larger transaction, that one can go on.
+	Begin(mutation *RecordedMutation) (end func())
+}

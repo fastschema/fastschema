@@ -13,7 +13,7 @@ import (
 const (
 	// resultDelay is how long a result waits for others at most.
 	resultDelay = 100 * time.Millisecond
-	maxResults  = 100
+	maxResults  = maxBatch * maxRequestsPerWebhook
 )
 
 // result is a change of a delivery that this instance has claimed.
@@ -27,12 +27,15 @@ type result struct {
 // other writers waiting.
 type resultWriter struct {
 	service  *WebhookService
+	ctx      context.Context // ends when the app stops
 	results  chan result
 	finished chan struct{}
 }
 
-func newResultWriter(service *WebhookService) *resultWriter {
-	w := &resultWriter{service: service, results: make(chan result, maxResults), finished: make(chan struct{})}
+func newResultWriter(ctx context.Context, service *WebhookService) *resultWriter {
+	w := &resultWriter{
+		service: service, ctx: ctx, results: make(chan result, maxResults), finished: make(chan struct{}),
+	}
 	go w.run()
 	return w
 }
@@ -40,7 +43,8 @@ func newResultWriter(service *WebhookService) *resultWriter {
 func (w *resultWriter) run() {
 	defer close(w.finished)
 	for first := range w.results {
-		w.service.storeResults(w.collect(first)...)
+		results := w.collect(first)
+		w.service.pace.run(w.ctx, func() { w.service.storeResults(w.more(results)...) })
 	}
 }
 
@@ -54,6 +58,23 @@ func (w *resultWriter) collect(first result) []result {
 			}
 			results = append(results, next)
 		case <-timeout:
+			return results
+		}
+	}
+
+	return results
+}
+
+// more adds the results that arrived while the writer waited for its turn.
+func (w *resultWriter) more(results []result) []result {
+	for len(results) < maxResults {
+		select {
+		case next, open := <-w.results:
+			if !open {
+				return results
+			}
+			results = append(results, next)
+		default:
 			return results
 		}
 	}

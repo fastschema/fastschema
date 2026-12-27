@@ -1,11 +1,13 @@
 package webhookservice
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -310,7 +312,7 @@ func TestBatchEndsWithFailure(t *testing.T) {
 		require.NoError(t, err)
 	}
 	s := &sender{
-		service: ws, ctx: t.Context(), abortCtx: t.Context(), wake: make(chan struct{}, 1), results: newResultWriter(ws),
+		service: ws, ctx: t.Context(), abortCtx: t.Context(), wake: make(chan struct{}, 1), results: newResultWriter(t.Context(), ws),
 		running: map[uuid.UUID]int{}, sizes: map[uuid.UUID]int{hook.ID: 50}, served: map[uuid.UUID]uint64{},
 	}
 	deliveries, err := claim(t.Context(), app.client, hook.ID, 5, time.Minute)
@@ -337,10 +339,74 @@ func TestBatchEndsWithFailure(t *testing.T) {
 	deliveries, err = claim(t.Context(), app.client, hook.ID, 5, time.Minute)
 	require.NoError(t, err)
 	require.Len(t, deliveries, 3)
-	s.results = newResultWriter(ws)
+	s.results = newResultWriter(t.Context(), ws)
 	ws.changed(t.Context())
 	s.begin(hook.ID)
 	s.send(hook, deliveries, 0)
 	s.results.close()
 	assert.Equal(t, 3, requests, "only the first one")
+}
+
+func pendingNotes(t *testing.T, app *testApp, count int) {
+	t.Helper()
+	for range count {
+		_, err := db.Builder[*entity.Entity](app.client, "note").Create(t.Context(), entity.New().Set("title", "one"))
+		require.NoError(t, err)
+	}
+}
+
+// On SQLite, a bulk change becomes much slower if the sender waits for the lock, too.
+func TestSenderGivesWayToBulkChanges(t *testing.T) {
+	var requests atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
+	defer server.Close()
+	ws, app := newTestService(t, fs.WebhookConfig{})
+	app.createWebhook(t, server.URL)
+	ws.Refresh(t.Context())
+	pendingNotes(t, app, 3)
+
+	small := ws.Begin(&db.RecordedMutation{Originals: make([]*entity.Entity, bulkRecords-1)})
+	defer small()
+	first := ws.Begin(&db.RecordedMutation{Originals: make([]*entity.Entity, bulkRecords)})
+	second := ws.Begin(&db.RecordedMutation{Originals: make([]*entity.Entity, bulkRecords)})
+	ws.Start()
+	defer ws.Stop(t.Context())
+	first()
+	time.Sleep(300 * time.Millisecond)
+	assert.Zero(t, requests.Load())
+	second()
+	assert.Eventually(t, func() bool { return requests.Load() == 3 }, 5*time.Second, 10*time.Millisecond)
+}
+
+// The app must not wait for a bulk change to stop.
+func TestSenderStopsDuringBulkChange(t *testing.T) {
+	ws, app := newTestService(t, fs.WebhookConfig{})
+	app.createWebhook(t, "https://a.example/")
+	ws.Refresh(t.Context())
+	pendingNotes(t, app, 1)
+	defer ws.Begin(&db.RecordedMutation{Originals: make([]*entity.Entity, bulkRecords)})()
+	ws.Start()
+	time.Sleep(100 * time.Millisecond)
+	started := time.Now()
+	ws.Stop(t.Context())
+	assert.Less(t, time.Since(started), 5*time.Second)
+	stored, err := db.Builder[*fs.WebhookDelivery](app.client).Get(t.Context())
+	require.NoError(t, err)
+	require.Len(t, stored, 1)
+	assert.Zero(t, stored[0].Attempts)
+}
+
+func TestPacerPauses(t *testing.T) {
+	p := &pacer{}
+	p.run(t.Context(), func() { time.Sleep(50 * time.Millisecond) })
+	started := time.Now()
+	p.run(t.Context(), func() {})
+	assert.GreaterOrEqual(t, time.Since(started), 150*time.Millisecond)
+
+	p.run(t.Context(), func() { time.Sleep(50 * time.Millisecond) })
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	started = time.Now()
+	p.run(ctx, func() {})
+	assert.Less(t, time.Since(started), 150*time.Millisecond)
 }
