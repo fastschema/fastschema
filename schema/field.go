@@ -33,6 +33,10 @@ type Field struct {
 	Relation   *Relation    `json:"relation,omitempty"`   // relation of the field.
 	DB         *FieldDB     `json:"db,omitempty"`         // db config for the field.
 
+	// Validation has the rules for the values of the field.
+	Validation *FieldValidation `json:"validation,omitempty"`
+	rules      *validationRules // Parsed rules of Validation
+
 	// SystemField is field created from Go code, not from user schema.
 	IsSystemField bool `json:"is_system_field,omitempty"` // Is a system field.
 }
@@ -58,6 +62,12 @@ func (f *Field) Init(schemaNames ...string) (err error) {
 		if f.Relation.TargetFieldName == "" {
 			f.Relation.TargetFieldName = fmt.Sprintf("%s_%s", schemaNames[0], f.Name)
 		}
+	}
+
+	// Schema.Validate reports the mistakes in the rules.
+	f.rules = nil
+	if f.Validation != nil {
+		f.rules, _ = f.Validation.compile(f)
 	}
 
 	if f.setterProgram, err = expr.Compile[SetterArgs, any](f.Setter); err != nil {
@@ -90,6 +100,7 @@ func (f *Field) Clone() *Field {
 		Immutable:     f.Immutable,
 		Relation:      f.Relation.Clone(),
 		DB:            f.DB.Clone(),
+		Validation:    f.Validation.Clone(),
 	}
 
 	if f.Enums != nil {
@@ -252,6 +263,10 @@ func MergeFields(f1, f2 *Field) {
 
 	if f2.DB != nil {
 		f1.DB = f2.DB.Clone()
+	}
+
+	if f2.Validation != nil {
+		f1.Validation = f2.Validation.Clone()
 	}
 
 	f1.IsMultiple = f2.IsMultiple

@@ -58,6 +58,9 @@ func (ss *SchemaService) Update(
 	if su.updateData.Data == nil {
 		return nil, errors.BadRequest("schema update data is required")
 	}
+	if err := su.updateData.Data.ValidateRules(); err != nil {
+		return nil, invalidSchemaError(err)
+	}
 
 	if su.updateData.Data.Name != su.currentSchema.Name {
 		if err := checkSchemaName(su.updateData.Data.Name); err != nil {

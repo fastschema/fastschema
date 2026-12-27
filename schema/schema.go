@@ -391,6 +391,8 @@ func (s *Schema) Validate() error {
 			}
 		}
 
+		fieldErrors = append(fieldErrors, field.validateRules()...)
+
 		if field.Type == TypeEnum && len(field.Enums) == 0 {
 			fieldErrors = append(fieldErrors, FieldEnumRequired(field.Name))
 		}
