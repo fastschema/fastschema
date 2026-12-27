@@ -45,6 +45,7 @@ func oidcEntry(idp *oidctest.Provider, settings fs.Map) fs.Map {
 func newOIDCApp(t *testing.T, dir string, authConfig *fs.AuthConfig, change ...func(config *fs.Config)) *oidcApp {
 	t.Helper()
 	clearEnvs(t)
+	t.Setenv("APP_DASH_BASE_NAME", "") // another test leaves a value
 	log := logger.CreateMockLogger(true)
 	config := &fs.Config{
 		HideResourcesInfo: true, Dir: dir, Logger: log, AuthConfig: authConfig, BaseURL: "http://localhost:8000",
