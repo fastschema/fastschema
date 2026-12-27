@@ -43,7 +43,7 @@ func TestValidateConfig(t *testing.T) {
 			"api.example.com", "*.example.com", "API.example.com:8443", "*", "*:8443", "localhost", "bücher.example",
 			"10.0.0.1", "10.0.0.1:80", "[::1]", "[::1]:8080",
 		},
-		Secrets: []string{"STRIPE_KEY", "stripe_key", "_KEY2", "MAILCHIMP_KEY", "DBX_KEY", "STORAGE_KEY"},
+		Secrets: []string{"STRIPE_KEY", "stripe_key", "_KEY2", "MAILCHIMP_KEY", "DBX_KEY", "STORE_KEY"},
 	}
 	require.NoError(t, plugins.ValidateConfig(valid))
 	require.NoError(t, plugins.ValidateConfig(nil))
@@ -61,7 +61,7 @@ func TestValidateConfig(t *testing.T) {
 		"MAIL_RECOVERY_BODY", "STORAGE", "AUDIT", "FASTSCHEMA_MAIL", "FASTSCHEMA_ANYTHING", "LOG_LEVEL", "CORS_MAX_AGE",
 		"MAX_REQUEST_BODY_SIZE", "ROLE_PERMISSION_SETTINGS", "OUTBOUND_ALLOWED_NETWORKS",
 		"WEBHOOK_ENABLED", "webhook_timeout",
-		"PGPASSWORD", "PGSSLROOTCERT", "pgservice",
+		"PGPASSWORD", "PGSSLROOTCERT", "pgservice", "STORAGE_LINK_LIFETIME", "STORAGE_KEY",
 	} {
 		err := plugins.ValidateConfig(&fs.PluginConfig{Secrets: []string{"STRIPE_KEY", name}})
 		assert.ErrorContains(t, err, "APP_PLUGIN_SECRETS", name)

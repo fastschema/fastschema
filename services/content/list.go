@@ -146,5 +146,9 @@ func (cs *ContentService) List(c fs.Context, _ any) (*Pagination, error) {
 		return nil, queryError(err)
 	}
 
+	if err := cs.addFileLinks(model.Schema(), records...); err != nil {
+		return nil, err
+	}
+
 	return NewPagination(uint(total), limit, page, records), nil
 }

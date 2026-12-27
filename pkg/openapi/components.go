@@ -11,7 +11,10 @@ const SchemaCreate = "Create"
 
 // mimeJSON is the media type of requests and responses. The constant of ogen is in its
 // code generator, which adds the Go type checker and a Markdown parser to the binary.
-const mimeJSON = "application/json"
+const (
+	mimeJSON   = "application/json"
+	mimeBinary = "application/octet-stream"
+)
 
 // IDOnlySchema accepts integer IDs and string IDs, e.g. UUIDs.
 var IDOnlySchema = ogen.NewSchema().AddRequiredProperties(

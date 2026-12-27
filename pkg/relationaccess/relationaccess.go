@@ -22,6 +22,17 @@ func SetPermissionCheck(c fs.Context, can func(resourceID string) bool) {
 	c.Local(localPermissionCheck, can)
 }
 
+// Can reports whether the user of the request has the permission for a resource.
+func Can(c fs.Context, resourceID string) bool {
+	if c.User().IsRoot() {
+		return true
+	}
+
+	can, ok := c.Local(localPermissionCheck).(func(string) bool)
+
+	return !ok || can(resourceID)
+}
+
 const localReauthorize = "reauthorize"
 
 // SetReauthorize stores the function that authorizes the request again, with the

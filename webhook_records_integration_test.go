@@ -119,3 +119,23 @@ func TestWebhookUpdateOfFieldWithRules(t *testing.T) {
 	assert.Contains(t, updates[0], `"stock":3`)
 	assert.Contains(t, updates[0], `"changed":["stock"]`)
 }
+
+// Whoever runs the receiver must not get a link that opens the file.
+func TestWebhookPrivateFileHasNoLink(t *testing.T) {
+	a := newWebhookApp(t, func(config *fs.Config) {
+		config.StorageConfig = &fs.StorageConfig{DefaultDisk: "public", Disks: []*fs.DiskConfig{
+			{Name: "public", Driver: "local", Root: "public", PublicPath: "/files"},
+			{Name: "documents", Driver: "local", Root: "documents", Private: true},
+		}}
+	})
+	a.createWebhook("file")
+	resp := a.upload("/api/file/upload?disk=documents", "notes.txt", "Some notes")
+	require.Equal(t, 200, resp.status, resp.body)
+	assert.Contains(t, resp.body, "signature=")
+
+	deliveries := a.deliveries()
+	require.Len(t, deliveries, 1)
+	assert.Contains(t, deliveries[0].Payload, "notes.txt")
+	assert.NotContains(t, deliveries[0].Payload, "signature")
+	assert.NotContains(t, deliveries[0].Payload, "/file/content/")
+}
