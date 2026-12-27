@@ -37,6 +37,7 @@ var SystemSchemaTypes = []any{
 	APIKey{},
 	Webhook{},
 	WebhookDelivery{},
+	PluginJob{},
 }
 
 type Arg struct {

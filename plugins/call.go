@@ -147,6 +147,10 @@ func (c *call) finish(id int64) {
 // the function goes on without it.
 func (c *call) wait(run func() error) error {
 	c.mu.Lock()
+	if c.ctx.Err() != nil {
+		c.mu.Unlock()
+		return errCallEnded
+	}
 	err := c.takePlace()
 	c.watch()
 	c.mu.Unlock()

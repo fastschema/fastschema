@@ -18,6 +18,9 @@ type AppConfig struct {
 	config *fs.Config
 	plugin *Plugin
 	app    AppLike
+
+	jobError error // of all calls of AddJob
+	closed   bool  // after Config
 }
 
 func NewAppConfig(plugin *Plugin, app AppLike, set map[string]any) *AppConfig {
