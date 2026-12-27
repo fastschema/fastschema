@@ -49,8 +49,8 @@ func (s *sender) send(webhook *fs.Webhook, deliveries []*fs.WebhookDelivery, cha
 	defer s.end(webhook.ID)
 
 	started, sent := time.Now(), 0
-	for i, delivery := range deliveries {
-		if i > 0 && (s.ctx.Err() != nil || time.Since(started) > maxBatchTime || s.service.changes.Load() != changes) {
+	for _, delivery := range deliveries {
+		if s.ctx.Err() != nil || time.Since(started) > maxBatchTime || s.service.changes.Load() != changes {
 			break
 		}
 

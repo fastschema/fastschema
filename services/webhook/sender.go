@@ -64,14 +64,19 @@ func (ws *WebhookService) Start() {
 	}
 
 	ws.Refresh(context.Background())
+	ws.sender = newSender(ws)
+	go ws.sender.run(ws.sender.ctx)
+}
+
+func newSender(ws *WebhookService) *sender {
 	ctx, stop := context.WithCancel(context.Background())
 	abortCtx, abort := context.WithCancel(context.Background())
-	ws.sender = &sender{
+
+	return &sender{
 		service: ws, wake: make(chan struct{}, 1), ctx: ctx, stop: stop, stopped: make(chan struct{}),
 		abort: abort, abortCtx: abortCtx, results: newResultWriter(ctx, ws), refresh: time.Now(),
 		running: map[uuid.UUID]int{}, sizes: map[uuid.UUID]int{}, served: map[uuid.UUID]uint64{},
 	}
-	go ws.sender.run(ctx)
 }
 
 // StopClaiming ends the search for deliveries. Requests that are running go on.
@@ -164,8 +169,7 @@ func (s *sender) dispatch(ctx context.Context) error {
 		return nil // the end of a request wakes the loop
 	}
 
-	client, changes := s.service.app.DB(), s.service.changes.Load()
-	webhooks, err := s.due(ctx, client)
+	webhooks, err := s.due(ctx)
 	if err != nil {
 		return err
 	}
@@ -174,12 +178,11 @@ func (s *sender) dispatch(ctx context.Context) error {
 	slices.SortFunc(webhooks, func(a, b *fs.Webhook) int { return cmp.Compare(s.served[a.ID], s.served[b.ID]) })
 	var errs []error
 	for _, webhook := range webhooks {
-		limit := s.limit(webhook)
-		if limit <= 0 || ctx.Err() != nil {
+		if s.limit(webhook) <= 0 || ctx.Err() != nil {
 			continue
 		}
 
-		deliveries, err := s.claim(ctx, client, webhook, limit*s.batchSize(webhook))
+		c, err := s.claim(ctx, webhook.ID)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -187,30 +190,36 @@ func (s *sender) dispatch(ctx context.Context) error {
 
 		s.turn++
 		s.served[webhook.ID] = s.turn
-		if len(deliveries) == 0 {
+		if len(c.deliveries) == 0 {
 			continue
 		}
-		for batch := range slices.Chunk(deliveries, (len(deliveries)+limit-1)/limit) {
+		for batch := range slices.Chunk(c.deliveries, (len(c.deliveries)+c.requests-1)/c.requests) {
 			s.begin(webhook.ID)
-			go s.send(webhook, batch, changes)
+			go s.send(c.webhook, batch, c.changes)
 		}
 	}
 
 	return errors.Join(errs...)
 }
 
-func (s *sender) due(ctx context.Context, client db.Client) ([]*fs.Webhook, error) {
+func (s *sender) due(ctx context.Context) ([]*fs.Webhook, error) {
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
-	return dueWebhooks(ctx, client, time.Now())
+	return dueWebhooks(ctx, s.service.app.DB(), time.Now())
+}
+
+// claimed are deliveries of a webhook, and the webhook as it was right before the claim.
+type claimed struct {
+	webhook    *fs.Webhook
+	changes    int64 // of the webhooks until then
+	requests   int   // for the deliveries, at the same time
+	deliveries []*fs.WebhookDelivery
 }
 
 // claim is not canceled by a shutdown, because deliveries that are claimed but not sent
 // would have to wait for the end of the lease.
-func (s *sender) claim(
-	ctx context.Context, client db.Client, webhook *fs.Webhook, limit int,
-) (deliveries []*fs.WebhookDelivery, err error) {
+func (s *sender) claim(ctx context.Context, id uuid.UUID) (c claimed, err error) {
 	s.service.pace.run(ctx, func() {
 		if ctx.Err() != nil {
 			return
@@ -218,10 +227,21 @@ func (s *sender) claim(
 
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), queryTimeout)
 		defer cancel()
-		deliveries, err = claim(ctx, client, webhook.ID, limit, s.service.lease())
+		// The webhook can be different after the wait for the turn. Another instance may
+		// have changed it, too, so it has to be read again.
+		client := s.service.app.DB()
+		c.changes = s.service.changes.Load()
+		var webhooks []*fs.Webhook
+		if webhooks, err = webhooksWithSecrets(ctx, client, db.EQ("id", id), db.IsTrue("active")); err != nil || len(webhooks) == 0 {
+			return
+		}
+		c.webhook = webhooks[0]
+		if c.requests = s.limit(c.webhook); c.requests > 0 {
+			c.deliveries, err = claim(ctx, client, id, c.requests*s.batchSize(c.webhook), s.service.lease())
+		}
 	})
 
-	return deliveries, err
+	return c, err
 }
 
 func (s *sender) free() int {

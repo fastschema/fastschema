@@ -344,7 +344,7 @@ func TestBatchEndsWithFailure(t *testing.T) {
 	s.begin(hook.ID)
 	s.send(hook, deliveries, 0)
 	s.results.close()
-	assert.Equal(t, 3, requests, "only the first one")
+	assert.Equal(t, 2, requests, "not even the first one")
 }
 
 func pendingNotes(t *testing.T, app *testApp, count int) {
