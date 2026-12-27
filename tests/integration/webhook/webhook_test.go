@@ -148,7 +148,7 @@ func testWebhooks(t *testing.T, create createClient) {
 	status, _ := manual.send("GET", "/api/webhook", nil)
 	assert.Equal(t, 503, status)
 	require.NoError(t, manual.Shutdown())
-	warnings := u.Filter(manual.log.Messages, func(m *logger.MockLoggerMessage) bool { return strings.Contains(m.String(), "webhook:") })
+	warnings := u.Filter(manual.log.All(), func(m *logger.MockLoggerMessage) bool { return strings.Contains(m.String(), "webhook:") })
 	assert.NotEmpty(t, warnings)
 
 	first, second := start("auto"), start("auto")
@@ -239,7 +239,7 @@ func testWebhooks(t *testing.T, create createClient) {
 	assert.Zero(t, stored)
 
 	for _, i := range []*instance{first, second} {
-		for _, message := range i.log.Messages {
+		for _, message := range i.log.All() {
 			assert.False(t, strings.Contains(message.String(), "webhook:"), message.String())
 		}
 	}

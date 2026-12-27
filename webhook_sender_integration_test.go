@@ -123,7 +123,7 @@ func TestWebhookSenderWritesTogether(t *testing.T) {
 		}
 		return nil
 	}))
-	before := len(a.log.Messages)
+	before := len(a.log.All())
 	a.start()
 	a.target.wait(t, count)
 	require.Eventually(t, func() bool {
@@ -135,7 +135,7 @@ func TestWebhookSenderWritesTogether(t *testing.T) {
 	a.Services().Webhook().Stop(ctx)
 
 	writes := 0
-	for _, message := range a.log.Messages[before:] {
+	for _, message := range a.log.All()[before:] {
 		text := message.String()
 		if strings.Contains(text, "committed") || strings.Contains(text, "driver.Exec: query=UPDATE `_webhook_deliveries`") {
 			writes++

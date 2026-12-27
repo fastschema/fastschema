@@ -499,7 +499,7 @@ func TestPrivateFileLinksAreNotLogged(t *testing.T) {
 	require.Equal(t, 200, a.send("DELETE", "/api/content/file/"+id, a.user, nil).status)
 	require.Equal(t, 404, a.open(link).status)
 
-	require.NotEmpty(t, a.log.Messages)
+	require.NotEmpty(t, a.log.All())
 	assert.NotContains(t, a.logText(), signature)
 	activities, err := db.Builder[*entity.Entity](a.DB(), "_activity").Get(context.Background())
 	require.NoError(t, err)
@@ -517,7 +517,7 @@ func TestPrivateFileLinksAreNotLogged(t *testing.T) {
 
 func (a *privateFilesApp) logText() string {
 	text := new(strings.Builder)
-	for _, message := range a.log.Messages {
+	for _, message := range a.log.All() {
 		text.WriteString(message.String())
 		for _, param := range message.Params {
 			if values, err := json.Marshal(param); err == nil {

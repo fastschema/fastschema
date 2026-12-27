@@ -156,7 +156,7 @@ func testUpgrade(t *testing.T, create createClient) {
 		assert.Equal(t, 401, status)
 	})
 
-	for _, message := range log.Messages {
+	for _, message := range log.All() {
 		assert.NotContains(t, message.String(), hash)
 		assert.NotContains(t, message.String(), key[17:])
 	}

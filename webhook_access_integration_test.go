@@ -165,7 +165,7 @@ func TestWebhookSecrets(t *testing.T) {
 	assert.Contains(t, activity, a.target.URL+"/[REDACTED]")
 	assert.NotContains(t, activity, "url-token")
 	log, logged := strings.Builder{}, false
-	for _, message := range a.log.Messages {
+	for _, message := range a.log.All() {
 		log.WriteString(message.String())
 		logged = logged || strings.Contains(message.String(), "INSERT INTO `_webhooks`")
 	}

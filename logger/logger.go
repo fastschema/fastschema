@@ -2,6 +2,7 @@ package logger
 
 import (
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 )
@@ -79,6 +80,14 @@ func (l *MockLogger) Last() MockLoggerMessage {
 		return MockLoggerMessage{}
 	}
 	return *l.Messages[len(l.Messages)-1]
+}
+
+// All returns the messages until now. Unlike the field, it can be used while others log.
+func (l *MockLogger) All() []*MockLoggerMessage {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+
+	return slices.Clone(l.Messages)
 }
 
 func (l *MockLogger) Info(params ...any) {
