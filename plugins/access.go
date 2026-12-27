@@ -39,11 +39,12 @@ var (
 	hostPatternRegexp = regexp.MustCompile(`^(\*\.)?([a-z0-9_]([a-z0-9_-]*[a-z0-9_])?)(\.[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?)*$`)
 	secretNameRegexp  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-	// The variables of FastSchema, which have the keys and passwords of the app.
+	// The variables of FastSchema, which have the keys and passwords of the app. Those of
+	// the PostgreSQL client begin with PG.
 	reservedVariables = []string{
-		"AUDIT", "AUTH", "MAIL", "MAX_REQUEST_BODY_SIZE", "PGPASSWORD", "ROLE_PERMISSION_SETTINGS", "STORAGE",
+		"AUDIT", "AUTH", "MAIL", "MAX_REQUEST_BODY_SIZE", "ROLE_PERMISSION_SETTINGS", "STORAGE",
 	}
-	reservedPrefixes = []string{"APP_", "AUDIT_", "AUTH_", "CORS_", "DB_", "FASTSCHEMA_", "LOG_", "MAIL_", "OUTBOUND_"}
+	reservedPrefixes = []string{"APP_", "AUDIT_", "AUTH_", "CORS_", "DB_", "FASTSCHEMA_", "LOG_", "MAIL_", "OUTBOUND_", "PG"}
 )
 
 // ValidateConfig returns an error if the config has a host or a secret that is not
