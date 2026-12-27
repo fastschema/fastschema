@@ -12,6 +12,7 @@ import (
 const maxParallelFetches = 10
 
 var (
+	errCallEnded    = errors.New("the time limit of the function ended")
 	errNoCall       = errors.New("fetch can only be used in Init, hooks and resources")
 	errTooManyCalls = errors.New("too many plugin calls use fetch or $mailer at the same time, see APP_PLUGIN_MAX_EXTERNAL_CALLS")
 )
@@ -160,7 +161,8 @@ func (c *call) wait(run func() error) error {
 	case err := <-result:
 		return err
 	case <-c.ctx.Done():
-		return c.ctx.Err()
+		// Not the error of the context, which can also be one of the function.
+		return errCallEnded
 	}
 }
 

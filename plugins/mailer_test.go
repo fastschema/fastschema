@@ -1,16 +1,22 @@
 package plugins_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/mail"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/fastschema/fastschema"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/logger"
 	"github.com/fastschema/fastschema/pkg/mailer"
+	"github.com/fastschema/fastschema/plugins"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -105,11 +111,41 @@ func TestMailerIsOffOrMissing(t *testing.T) {
 	require.ErrorContains(t, err, "no mail client is configured")
 	require.ErrorContains(t, plugin.Config(), "no mail client is configured")
 
-	// The address of the mail server must not reach a user.
-	_, plugin = newAccessPlugin(t, mailConfig("127.0.0.1", 1), mailPlugin)
-	_, err = plugin.InvokeJsFunc("send", mail)
-	require.ErrorContains(t, err, "the mail could not be sent")
-	assert.NotContains(t, err.Error(), "127.0.0.1")
+}
+
+// failingMailApp has a mail client whose connection fails.
+type failingMailApp struct {
+	*fastschema.App
+
+	err error
+}
+
+type failingMailer struct {
+	fs.Mailer
+
+	err error
+}
+
+func (a *failingMailApp) Mailer(...string) fs.Mailer { return &failingMailer{err: a.err} }
+
+func (m *failingMailer) Send(*fs.Mail, ...mail.Address) error { return m.err }
+
+// The reason is only in the log, because it has the address of the mail server. The time
+// limit of the mail client is not the one of the function.
+func TestMailerError(t *testing.T) {
+	log := logger.CreateMockLogger(true)
+	config := mailConfig("127.0.0.1", 1)
+	config.Logger = log
+	app, _ := newAccessPlugin(t, config, mailPlugin)
+	for _, reason := range []error{errors.New("refused"), context.DeadlineExceeded, context.Canceled} {
+		connection := &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 25}, Err: reason}
+		plugin, err := plugins.NewPlugin(&failingMailApp{App: app, err: connection}, "data/plugins/test-plugin", nil, nil)
+		require.NoError(t, err)
+		_, err = plugin.InvokeJsFunc("send", map[string]any{"to": "a@site.local", "subject": "s", "body": "b"})
+		require.ErrorContains(t, err, "the mail could not be sent, see the log")
+		assert.NotContains(t, err.Error(), "127.0.0.1")
+		assert.Contains(t, log.Last().String(), connection.Error())
+	}
 }
 
 // A plugin can keep everything that it got in an earlier call.

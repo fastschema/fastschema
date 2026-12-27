@@ -1,7 +1,6 @@
 package plugins
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"html"
@@ -48,7 +47,7 @@ func (m *Mailer) Send(fields map[string]any) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+	case errors.Is(err, errCallEnded):
 		return errors.New("$mailer: the time limit of the function ended before the mail was sent")
 	case errors.Is(err, errTooManyCalls):
 		return fmt.Errorf("$mailer: %w", err)

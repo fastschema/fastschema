@@ -1,6 +1,7 @@
 package plugins_test
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -63,7 +64,7 @@ func TestExternalCallsAreLimited(t *testing.T) {
 	dir := filepath.Join(app.Dir(), "data", "plugins")
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "other"), 0755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "other", "plugin.js"), []byte(externalPlugin), 0600))
-	manager, err := plugins.NewManager(app, dir, nil)
+	manager, err := plugins.NewManager(&failingMailApp{App: app, err: errors.New("refused")}, dir, nil)
 	require.NoError(t, err)
 	first, _ := manager.Get("test-plugin")
 	other, _ := manager.Get("other")
