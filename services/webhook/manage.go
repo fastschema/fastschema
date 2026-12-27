@@ -27,7 +27,7 @@ func (ws *WebhookService) List(c fs.Context, _ any) (*WebhookList, error) {
 
 	webhooks, err := db.Builder[*fs.Webhook](ws.app.DB()).Order("-id").Get(c)
 	if err != nil {
-		return nil, errors.InternalServerError().Wrap(err)
+		return nil, ws.failed(c, err)
 	}
 
 	return &WebhookList{Items: utils.Map(webhooks, describeWebhook)}, nil
@@ -46,7 +46,7 @@ func (ws *WebhookService) Create(c fs.Context, input *WebhookInput) (*WebhookInf
 
 	count, err := db.Builder[*fs.Webhook](ws.app.DB()).Count(c)
 	if err != nil {
-		return nil, errors.InternalServerError().Wrap(err)
+		return nil, ws.failed(c, err)
 	}
 	if count >= maxWebhooks {
 		return nil, errors.UnprocessableEntity("There are already %d webhooks. Delete those that are not needed", count)
@@ -63,7 +63,7 @@ func (ws *WebhookService) Create(c fs.Context, input *WebhookInput) (*WebhookInf
 	data.Set("secret", encrypted).Set("created_by", c.User().ID)
 	created, err := db.Create[*fs.Webhook](c, ws.app.DB(), data)
 	if err != nil {
-		return nil, errors.InternalServerError().Wrap(err)
+		return nil, ws.failed(c, err)
 	}
 	ws.Refresh(c)
 
@@ -83,7 +83,7 @@ func (ws *WebhookService) Update(c fs.Context, input *WebhookInput) (*WebhookInf
 	}
 	if !data.Empty() {
 		if _, err := db.Update[*fs.Webhook](c, ws.app.DB(), data, []*db.Predicate{db.EQ("id", current.ID)}); err != nil {
-			return nil, errors.InternalServerError().Wrap(err)
+			return nil, ws.failed(c, err)
 		}
 		ws.Refresh(c)
 		ws.wake()
@@ -113,7 +113,7 @@ func (ws *WebhookService) Delete(c fs.Context, _ any) (*WebhookInfo, error) {
 		return err
 	})
 	if err != nil {
-		return nil, errors.InternalServerError().Wrap(err)
+		return nil, ws.failed(c, err)
 	}
 	ws.Refresh(c)
 
@@ -142,14 +142,14 @@ func (ws *WebhookService) Rotate(c fs.Context, _ any) (*WebhookInfo, error) {
 
 	model, err := ws.app.DB().Model(fs.WebhookSchema)
 	if err != nil {
-		return nil, errors.InternalServerError().Wrap(err)
+		return nil, ws.failed(c, err)
 	}
 	// Of two rotations at the same time, one would store a secret that nobody has seen.
 	affected, err := model.Mutation().
 		Where(db.EQ("id", current.ID), db.EQ("secret", current.Secret)).
 		Update(c, data)
 	if err != nil {
-		return nil, errors.InternalServerError().Wrap(err)
+		return nil, ws.failed(c, err)
 	}
 	if affected == 0 {
 		return nil, errors.UnprocessableEntity("The secret was rotated by another request at the same time")
@@ -184,7 +184,7 @@ func (ws *WebhookService) webhook(c fs.Context) (*fs.Webhook, error) {
 
 	webhooks, err := webhooksWithSecrets(c, ws.app.DB(), db.EQ("id", id))
 	if err != nil {
-		return nil, errors.InternalServerError().Wrap(err)
+		return nil, ws.failed(c, err)
 	}
 	if len(webhooks) == 0 {
 		return nil, errors.NotFound("Webhook not found")
@@ -197,7 +197,7 @@ func (ws *WebhookService) webhook(c fs.Context) (*fs.Webhook, error) {
 func (ws *WebhookService) withSecret(c fs.Context, id uuid.UUID, secret string) (*WebhookInfo, error) {
 	stored, err := db.Builder[*fs.Webhook](ws.app.DB()).Where(db.EQ("id", id)).First(c)
 	if err != nil {
-		return nil, errors.InternalServerError().Wrap(err)
+		return nil, ws.failed(c, err)
 	}
 
 	info := describeWebhook(stored)

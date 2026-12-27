@@ -146,7 +146,7 @@ func testWebhooks(t *testing.T, create createClient) {
 	_, err := manual.create(manual.DB(), "before the migration")
 	require.NoError(t, err)
 	status, _ := manual.send("GET", "/api/webhook", nil)
-	assert.Equal(t, 500, status)
+	assert.Equal(t, 503, status)
 	require.NoError(t, manual.Shutdown())
 	warnings := u.Filter(manual.log.Messages, func(m *logger.MockLoggerMessage) bool { return strings.Contains(m.String(), "webhook:") })
 	assert.NotEmpty(t, warnings)

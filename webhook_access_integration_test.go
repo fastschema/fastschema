@@ -3,6 +3,7 @@ package fastschema_test
 import (
 	"context"
 	"encoding/base64"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/utils"
+	"github.com/fastschema/fastschema/schema"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -222,7 +224,18 @@ func TestWebhookSchemasAreHidden(t *testing.T) {
 		method, path string
 		body         any
 	}
+	// The table of a many-to-many relation can also be the name of a schema.
+	withJunction := func(names map[string]any) map[string]any {
+		note := schemaWith("note", "notes", "article")
+		relation := note["fields"].([]map[string]any)[1]["relation"].(map[string]any)
+		maps.Copy(relation, names)
+		return note
+	}
 	requests := []request{
+		{"POST", "/api/schema", withJunction(map[string]any{"junction_table": "_webhook"})},
+		{"POST", "/api/schema", withJunction(map[string]any{"junction_table": "_Webhook_Delivery"})},
+		{"POST", "/api/schema", withJunction(map[string]any{"junction_table": "_webhook_deliveries"})},
+		{"POST", "/api/schema", withJunction(map[string]any{"source_column": "_webhook", "target_column": "delivery"})},
 		{"POST", "/api/schema", schemaWith("note", "_WEBHOOKS", "article")},
 		{"PUT", "/api/schema/article", renamed("_webhook_deliveries", "stolen")},
 		{"PUT", "/api/schema/article", renamed("articles", "_webhooks")},
@@ -360,4 +373,57 @@ func TestWebhookErrorsHaveNoAddress(t *testing.T) {
 	assert.NotContains(t, test.body, "127.0.0.1")
 	assert.NotContains(t, test.body, "::1")
 	assert.Equal(t, http.StatusOK, test.status)
+}
+
+// Until the migration is applied, the answer says what is missing.
+func TestWebhookWithoutTables(t *testing.T) {
+	for _, table := range []string{"_webhooks", "_webhook_deliveries"} {
+		a := newWebhookApp(t)
+		webhookID, _ := a.createWebhook("article")
+		a.createArticle("one")
+		delivery := a.deliveries()[0].ID.String()
+		_, err := a.DB().Exec(t.Context(), "ALTER TABLE "+table+" RENAME TO moved")
+		require.NoError(t, err)
+		unavailable := 0
+		for _, route := range webhookRoutes(webhookID, delivery) {
+			body := map[string]any{
+				"name": "hook", "url": "https://example.com/", "schemas": []string{"*"}, "events": allEvents,
+			}
+			resp := a.send(route[0], route[1], a.root, body)
+			if resp.status == 200 {
+				continue // needs only the other table
+			}
+			unavailable++
+			assert.Equal(t, 503, resp.status, "%s %v: %s", table, route, resp.body)
+			assert.Contains(t, resp.body, "migration", "%v", route)
+			assert.NotContains(t, resp.body, "no such table")
+			assert.Equal(t, 403, a.send(route[0], route[1], a.user, body).status)
+		}
+		assert.GreaterOrEqual(t, unavailable, 5, table)
+	}
+}
+
+// Of two rotations at the same time, only one answers with a secret that is stored.
+func TestWebhookRotationsAtTheSameTime(t *testing.T) {
+	other := func(context.Context) {}
+	hooks := &fs.Hooks{DBHooks: &db.Hooks{}}
+	hooks.DBHooks.PreDBUpdate = append(hooks.DBHooks.PreDBUpdate,
+		func(ctx context.Context, s *schema.Schema, _ *[]*db.Predicate, _ *entity.Entity) error {
+			if s.Name == fs.WebhookSchema {
+				other(ctx)
+			}
+			return nil
+		})
+	a := newWebhookApp(t, func(config *fs.Config) { config.Hooks = hooks })
+	id, _ := a.createWebhook("article")
+	other = func(ctx context.Context) {
+		_, err := a.DB().Exec(ctx, "UPDATE _webhooks SET secret = 'of the other one'")
+		require.NoError(t, err)
+	}
+	resp := a.send("POST", "/api/webhook/"+id+"/rotate", a.root, nil)
+	assert.Equal(t, 422, resp.status, resp.body)
+	assert.NotContains(t, resp.body, "whsec_")
+	rows, err := a.DB().Query(t.Context(), "SELECT secret FROM _webhooks")
+	require.NoError(t, err)
+	assert.Equal(t, "of the other one", rows[0].Get("secret"))
 }

@@ -23,6 +23,17 @@ func Is(name string) bool {
 	return ok
 }
 
+// isName is like Is, but upper and lower case are the same.
+func isName(name string) bool {
+	for hidden := range tables {
+		if strings.EqualFold(name, hidden) {
+			return true
+		}
+	}
+
+	return false
+}
+
 // IsTable reports whether the table belongs to a hidden schema. Not every database
 // distinguishes upper and lower case in the names of tables.
 func IsTable(name string) bool {
@@ -64,8 +75,9 @@ func CheckSchemas(builder *schema.Builder) error {
 				continue
 			}
 
-			target := field.Relation.TargetSchemaName
-			if Is(s.Name) || Is(target) || IsTable(field.Relation.JunctionTable) {
+			// The builder uses the schema with the name of a junction table, if there is one.
+			target, junction := field.Relation.TargetSchemaName, field.Relation.JunctionTable
+			if Is(s.Name) || Is(target) || isName(junction) || IsTable(junction) {
 				return errors.BadRequest("Relation '%s.%s' cannot use a system schema that is not available", s.Name, field.Name)
 			}
 		}

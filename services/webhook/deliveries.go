@@ -43,7 +43,7 @@ func (ws *WebhookService) Deliveries(c fs.Context, _ any) (*DeliveryList, error)
 
 	total, err := db.Builder[*fs.WebhookDelivery](ws.app.DB()).Where(predicates...).Count(c)
 	if err != nil {
-		return nil, errors.InternalServerError().Wrap(err)
+		return nil, ws.failed(c, err)
 	}
 
 	limit := c.ArgInt("limit", defaultPageSize)
@@ -69,7 +69,7 @@ func (ws *WebhookService) Deliveries(c fs.Context, _ any) (*DeliveryList, error)
 		Offset(uint((list.CurrentPage - 1) * limit)).
 		Get(c)
 	if err != nil {
-		return nil, errors.InternalServerError().Wrap(err)
+		return nil, ws.failed(c, err)
 	}
 	list.Items = utils.Map(deliveries, describeDelivery)
 
@@ -96,7 +96,7 @@ func (ws *WebhookService) delivery(ctx context.Context, id uuid.UUID) (*Delivery
 		return nil, errors.NotFound("Delivery not found")
 	}
 	if err != nil {
-		return nil, errors.InternalServerError().Wrap(err)
+		return nil, ws.failed(ctx, err)
 	}
 
 	return describeDelivery(delivery), nil
@@ -113,7 +113,7 @@ func (ws *WebhookService) Resend(c fs.Context, _ any) (*DeliveryInfo, error) {
 		Where(db.EQ("id", delivery.WebhookID), db.IsTrue("active")).
 		Count(c)
 	if err != nil {
-		return nil, errors.InternalServerError().Wrap(err)
+		return nil, ws.failed(c, err)
 	}
 	if active == 0 {
 		return nil, errors.BadRequest("The webhook of this delivery is turned off")
@@ -132,7 +132,7 @@ func (ws *WebhookService) Resend(c fs.Context, _ any) (*DeliveryInfo, error) {
 			sql.Or(sql.EQ("lease", ""), sql.LTE("next_attempt_at", now)),
 		)))
 	if err != nil {
-		return nil, errors.InternalServerError().Wrap(err)
+		return nil, ws.failed(c, err)
 	}
 	if affected == 0 {
 		return nil, errors.UnprocessableEntity("The delivery is being sent at the moment")
@@ -159,14 +159,14 @@ func (ws *WebhookService) Test(c fs.Context, _ any) (*DeliveryInfo, error) {
 
 	id, err := newID()
 	if err != nil {
-		return nil, errors.InternalServerError().Wrap(err)
+		return nil, ws.failed(c, err)
 	}
 	now := time.Now()
 	test := &message{event: testEvent}
 	if err := test.encode(messageBody{
 		Type: testEvent, CreatedAt: now.UTC().Format(timeFormat), Data: map[string]any{"webhook_id": webhook.ID},
 	}); err != nil {
-		return nil, errors.InternalServerError().Wrap(err)
+		return nil, ws.failed(c, err)
 	}
 
 	delivery := &fs.WebhookDelivery{
@@ -175,7 +175,7 @@ func (ws *WebhookService) Test(c fs.Context, _ any) (*DeliveryInfo, error) {
 		NextAttemptAt: now.Add(ws.lease()).UnixMilli(),
 	}
 	if err := insertDeliveries(c, ws.app.DB(), delivery); err != nil {
-		return nil, errors.InternalServerError().Wrap(err)
+		return nil, ws.failed(c, err)
 	}
 	ws.attempt(context.WithoutCancel(c), webhook, delivery)
 
