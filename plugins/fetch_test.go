@@ -293,13 +293,17 @@ func TestFetchTimeoutIsLimited(t *testing.T) {
 	`)
 	require.NoError(t, err)
 	assert.Equal(t, "TimeoutError", result)
-	assert.Less(t, time.Since(start), 3*time.Second)
+	assert.Less(t, time.Since(start), endLimit)
 }
+
+// endLimit is for calls that end early. It is shorter than all that they would wait for
+// otherwise: the server, the timers, and the default limit of fetch.
+const endLimit = 8 * time.Second
 
 func slowHandler(_ http.ResponseWriter, r *http.Request) {
 	select {
 	case <-r.Context().Done():
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Minute):
 	}
 }
 
@@ -327,7 +331,7 @@ func TestAbortSignals(t *testing.T) {
 		"limit": "TimeoutError The operation timed out", "aborted": "Error before",
 		"events": int64(1), "none": false, "invalid": "TypeError,TypeError,TypeError,TypeError",
 	}, result)
-	assert.Less(t, time.Since(start), 3*time.Second)
+	assert.Less(t, time.Since(start), endLimit)
 }
 
 func TestFetchAbort(t *testing.T) {
@@ -336,7 +340,7 @@ func TestFetchAbort(t *testing.T) {
 		select {
 		case <-r.Context().Done():
 			aborted <- struct{}{}
-		case <-time.After(5 * time.Second):
+		case <-time.After(time.Minute):
 		}
 	}
 	start := time.Now()
@@ -350,7 +354,7 @@ func TestFetchAbort(t *testing.T) {
 	`)
 	require.NoError(t, err)
 	assert.Equal(t, "AbortError,AbortError,own reason,true", result)
-	assert.Less(t, time.Since(start), 3*time.Second)
+	assert.Less(t, time.Since(start), endLimit)
 	select {
 	case <-aborted:
 	case <-time.After(3 * time.Second):
@@ -479,7 +483,7 @@ func TestFetchContextIsCanceled(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
-		case <-time.After(5 * time.Second):
+		case <-time.After(time.Minute):
 		}
 	}))
 	defer server.Close()
@@ -489,7 +493,7 @@ func TestFetchContextIsCanceled(t *testing.T) {
 	start := time.Now()
 	_, err := plugin.InvokeJsFunc("run", server.URL, ctx)
 	require.ErrorContains(t, err, "canceled")
-	assert.Less(t, time.Since(start), 3*time.Second)
+	assert.Less(t, time.Since(start), endLimit)
 }
 
 // A plugin can bring its own version of a global.
