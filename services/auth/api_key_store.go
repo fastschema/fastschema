@@ -146,7 +146,7 @@ func (as *AuthService) loadAPIKeys(
 ) (map[string]apiKeyState, error) {
 	now := time.Now()
 	// The getter of the hash asks for this value.
-	ctx = context.WithValue(ctx, "keepapikeyhash", "true") //nolint:revive,staticcheck
+	ctx = context.WithValue(ctx, "keepapikeyhash", "true") //nolint:revive
 	stored, err := db.Builder[*fs.APIKey](as.DB()).
 		Where(db.Null("revoked_at", true), db.GT("expires_at", now)).
 		Where(predicates...).
