@@ -26,6 +26,7 @@ var tests = map[string]func(t *testing.T, d *database){
 	"place-in-other-instance":         testPlaceInOtherInstance,
 	"times-without-an-instance":       testTimesWithoutAnInstance,
 	"stop":                            testStop,
+	"change-after-the-query":          testChangeAfterTheQuery,
 }
 
 func testMigration(t *testing.T, d *database) {
