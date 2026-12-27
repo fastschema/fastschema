@@ -1,6 +1,7 @@
 package fastschema_test
 
 import (
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/utils"
+	"github.com/fastschema/fastschema/schema"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -71,6 +73,35 @@ func TestAPIKeySchemaIsHidden(t *testing.T) {
 			assert.NotContains(t, resp.body, hash)
 		}
 	}
+	// An update that is valid for any other schema.
+	keys := utils.Must(a.SchemaBuilder().Schema("_api_key")).Clone()
+	keys.Fields = append(keys.Fields, &schema.Field{Type: schema.TypeString, Name: "note", Label: "Note", Optional: true})
+	for name, token := range map[string]string{"root": a.root, "user": a.user, "key": key} {
+		resp := a.send("PUT", "/api/schema/_api_key", token, map[string]any{"schema": keys})
+		assert.Equal(t, 404, resp.status, "%s: %s", name, resp.body)
+	}
+	assert.NoFileExists(t, filepath.Join(a.Config().Dir, "data", "schemas", "_api_key.json"))
+
+	// The schema builder uses an existing schema with the name of the junction table.
+	for _, junction := range []map[string]any{
+		{"junction_table": "_api_key"},
+		{"junction_table": "_api_keys"},
+		{"junction_table": "_API_KEYS"},
+		{"source_column": "_api", "target_column": "key"},
+		{"source_column": "key", "target_column": "_api"},
+	} {
+		linked := relation("linked", "linkeds", "post")
+		maps.Copy(linked["fields"].([]map[string]any)[1]["relation"].(map[string]any), junction)
+		resp := a.send("POST", "/api/schema", a.root, linked)
+		assert.Equal(t, 400, resp.status, "%v: %s", junction, resp.body)
+		assert.Regexp(t, `(?i)cannot use the (schema|table) '_api_key`, resp.body)
+
+		changed := utils.Must(utils.ParseHJSON[map[string]any]([]byte(postSchema)))
+		changed["fields"] = append(changed["fields"].([]any), linked["fields"].([]map[string]any)[1])
+		resp = a.send("PUT", "/api/schema/post", a.root, map[string]any{"schema": changed})
+		assert.Equal(t, 400, resp.status, "%v: %s", junction, resp.body)
+	}
+
 	for name, status := range map[string]int{"_api_key.json": 400, "related.json": 400, "secrets.json": 200} {
 		resp := a.upload("/api/schema/import", a.root, name)
 		assert.Equal(t, status, resp.status, "%s: %s", name, resp.body)
@@ -95,8 +126,15 @@ func TestAPIKeySchemaIsHidden(t *testing.T) {
 
 func TestAPIKeySchemaCannotBeChangedByFiles(t *testing.T) {
 	for name, content := range map[string]string{
-		"table":    `{"name": "note", "namespace": "_api_keys", "label_field": "title", "fields": [{"type": "string", "name": "title", "label": "Title"}]}`,
-		"_api_key": `{"name": "_api_key", "namespace": "other", "label_field": "name", "fields": []}`,
+		"table": `{"name": "note", "namespace": "_api_keys", "label_field": "title", "fields": [{"type": "string", "name": "title", "label": "Title"}]}`,
+		"junction": `{"name": "junction", "namespace": "junctions", "label_field": "title", "fields": [
+			{"type": "string", "name": "title", "label": "Title"},
+			{"type": "relation", "name": "next", "label": "Next", "optional": true, "relation": {
+				"schema": "junction", "field": "previous", "type": "m2m", "owner": true, "junction_table": "_api_key"}},
+			{"type": "relation", "name": "previous", "label": "Previous", "optional": true, "relation": {
+				"schema": "junction", "field": "next", "type": "m2m", "junction_table": "_api_key"}}]}`,
+		"own fields": `{"name": "_api_key", "namespace": "_api_keys", "label_field": "title", "fields": [{"type": "string", "name": "title", "label": "Title"}]}`,
+		"_api_key":   `{"name": "_api_key", "namespace": "other", "label_field": "name", "fields": []}`,
 	} {
 		clearEnvs(t)
 		dir := tempDir(t)
