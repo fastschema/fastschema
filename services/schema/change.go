@@ -7,6 +7,7 @@ import (
 	"regexp"
 
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/apikey"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
@@ -18,6 +19,11 @@ import (
 var validSchemaName = regexp.MustCompile(`^[\p{L}\p{N}_][\p{L}\p{N}_ -]*$`)
 
 func checkSchemaName(name string) error {
+	// Every system schema has a file as soon as it is changed, but this one must not.
+	if apikey.IsSchema(name) {
+		return errors.BadRequest("schema already exists")
+	}
+
 	if !validSchemaName.MatchString(name) {
 		return errors.UnprocessableEntity(
 			"invalid schema name '%s': use letters, numbers, spaces, hyphens and underscores", name,
@@ -60,6 +66,9 @@ func (ss *SchemaService) change(c fs.Context, edit func(dir string) error) (err 
 	// Find mistakes before the database is changed.
 	builder, err := schema.NewBuilderFromDir(dir, ss.app.SystemSchemas()...)
 	if err != nil {
+		return err
+	}
+	if err = apikey.CheckSchemas(builder); err != nil {
 		return err
 	}
 	if err = checkJunctionTables(ss.app.SchemaBuilder(), builder); err != nil {

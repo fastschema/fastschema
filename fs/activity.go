@@ -14,10 +14,11 @@ const (
 	ActivityActionDelete = "delete"
 )
 
-// Activity actor types: a real authenticated user, an anonymous guest, or the
-// system itself (background jobs, migrations, non-HTTP mutations).
+// Activity actor types: a real authenticated user, an API key, an anonymous guest, or
+// the system itself (background jobs, migrations, non-HTTP mutations).
 const (
 	ActivityActorUser   = "user"
+	ActivityActorAPIKey = "api_key"
 	ActivityActorGuest  = "guest"
 	ActivityActorSystem = "system"
 )

@@ -37,7 +37,7 @@ func isRootUser(e *entity.Entity) bool {
 
 func (cs *ContentService) Delete(c fs.Context, _ any) (any, error) {
 	schemaName := c.Arg("schema")
-	model, err := cs.DB().Model(schemaName)
+	model, err := cs.model(schemaName)
 	if err != nil {
 		return nil, errors.BadRequest(err.Error())
 	}
@@ -83,7 +83,7 @@ func (cs *ContentService) Delete(c fs.Context, _ any) (any, error) {
 
 func (cs *ContentService) BulkDelete(c fs.Context, _ any) (int, error) {
 	schemaName := c.Arg("schema")
-	model, err := cs.DB().Model(schemaName)
+	model, err := cs.model(schemaName)
 	if err != nil {
 		return 0, errors.BadRequest(err.Error())
 	}

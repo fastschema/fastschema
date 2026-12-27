@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 
 	atlasMigrate "ariga.io/atlas/sql/migrate"
@@ -116,7 +117,7 @@ func createEntColumn(f *schema.Field) *entSchema.Column {
 
 func CreateDebugFN(config *db.Config) func(ctx context.Context, args ...any) {
 	return func(ctx context.Context, args ...any) {
-		msg := fmt.Sprintf("%v", args)
+		msg := withoutAPIKeyHash(fmt.Sprintf("%v", args))
 		args = []any{msg}
 		traceable, ok := ctx.(fs.Traceable)
 		if ok {
@@ -140,6 +141,17 @@ func CreateDebugFN(config *db.Config) func(ctx context.Context, args ...any) {
 			fmt.Println(args...)
 		}
 	}
+}
+
+// withoutAPIKeyHash removes the arguments of a statement that uses the API keys. They
+// contain the hash of a new key.
+func withoutAPIKeyHash(msg string) string {
+	if !strings.Contains(msg, fs.APIKeyTable) {
+		return msg
+	}
+
+	statement, _, _ := strings.Cut(msg, " args=")
+	return statement + " args=[REDACTED]"
 }
 
 func GetEntDialect(config *db.Config) (string, error) {

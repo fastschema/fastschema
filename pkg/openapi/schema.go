@@ -3,6 +3,7 @@ package openapi
 import (
 	"reflect"
 
+	"github.com/fastschema/fastschema/pkg/apikey"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 	"github.com/ogen-go/ogen"
@@ -53,7 +54,9 @@ func (oas *OpenAPISpec) SchemasToOGenSchemas() {
 	}
 
 	for _, s := range oas.config.SchemaBuilder.Schemas() {
-		oas.SchemaToOGenSchema(s)
+		if !apikey.IsSchema(s.Name) {
+			oas.SchemaToOGenSchema(s)
+		}
 	}
 }
 

@@ -700,6 +700,10 @@ func (a *App) shutdown() (err error) {
 		}
 	}
 
+	if a.services != nil {
+		a.services.Auth().StopAPIKeyUses()
+	}
+
 	if a.DB() != nil {
 		err = errors.Join(err, a.DB().Close())
 	}

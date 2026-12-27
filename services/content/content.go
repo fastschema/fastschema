@@ -1,8 +1,11 @@
 package contentservice
 
 import (
+	"fmt"
+
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/apikey"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/schema"
 )
@@ -56,6 +59,15 @@ func (cs *ContentService) CreateResource(api *fs.Resource) {
 			Delete: "/:id",
 			Args:   fs.Args{"id": fs.CreateArg(fs.TypeString, "The content ID")},
 		}))
+}
+
+// model returns the model of a schema in the URL.
+func (cs *ContentService) model(name string) (db.Model, error) {
+	if apikey.IsSchema(name) {
+		return nil, fmt.Errorf("model %s not found", name)
+	}
+
+	return cs.DB().Model(name)
 }
 
 // queryError returns the error for a query. Errors with a status, such as those of an

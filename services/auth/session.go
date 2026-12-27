@@ -458,6 +458,9 @@ func (as *AuthService) LogoutAll(c fs.Context, _ any) (bool, error) {
 	if user == nil {
 		return false, errors.Unauthorized("user not authenticated")
 	}
+	if user.IsAPIKey() {
+		return false, errors.Forbidden("API keys have no sessions")
+	}
 
 	// The user is updated first, which makes a refresh at the same time wait: its new
 	// session would not be deleted.

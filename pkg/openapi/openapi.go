@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/apikey"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
@@ -91,7 +92,7 @@ func NewSpec(config *OpenAPISpecConfig) (*OpenAPISpec, error) {
 					bearerAuth: {
 						Type:        "http",
 						Scheme:      "bearer",
-						Description: "The access token of a login",
+						Description: "The access token of a login or an API key",
 					},
 				},
 				Responses: ogen.Responses{
@@ -196,7 +197,7 @@ func (oas *OpenAPISpec) CreateResourcesForSchemas() {
 	}
 
 	for _, s := range schemas {
-		if s.IsJunctionSchema {
+		if s.IsJunctionSchema || apikey.IsSchema(s.Name) {
 			continue
 		}
 

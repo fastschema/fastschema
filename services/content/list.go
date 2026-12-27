@@ -64,7 +64,7 @@ func withCount(c fs.Context) (bool, error) {
 }
 
 func (cs *ContentService) List(c fs.Context, _ any) (*Pagination, error) {
-	model, err := cs.DB().Model(c.Arg("schema"))
+	model, err := cs.model(c.Arg("schema"))
 	if err != nil {
 		return nil, errors.BadRequest(err.Error())
 	}

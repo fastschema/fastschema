@@ -153,6 +153,7 @@ type AuthConfig struct {
 	RateLimit            *RateLimitConfig    `json:"rate_limit"`             // limits for login, recovery and OTP attempts, on by default
 	Registration         *RegistrationPolicy `json:"registration"`           // opt-in signup policy
 	CLILogin             *CLILoginConfig     `json:"cli_login"`              // opt-in CLI / native-app login
+	APIKey               *APIKeyConfig       `json:"api_key"`                // API keys for programs, on by default
 
 	// DisableLocalLogin turns off password-based (and passwordless OTP) login so
 	// only federated providers remain. Password and OTP are single- or
@@ -184,6 +185,7 @@ func (ac *AuthConfig) Clone() *AuthConfig {
 		RateLimit:            ac.RateLimit.Clone(),
 		Registration:         ac.Registration.Clone(),
 		CLILogin:             ac.CLILogin.Clone(),
+		APIKey:               ac.APIKey.Clone(),
 		DisableLocalLogin:    ac.DisableLocalLogin,
 	}
 

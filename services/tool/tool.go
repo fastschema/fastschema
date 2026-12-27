@@ -8,6 +8,8 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/apikey"
+	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 )
 
@@ -41,6 +43,7 @@ type SchemaCount struct {
 
 type StatsData struct {
 	// TotalSchemas counts ALL schemas (including system schemas) for backward compatibility.
+	// Only the schema of the API keys is left out, as in the list of schemas.
 	TotalSchemas int `json:"totalSchemas"`
 	TotalUsers   int `json:"totalUsers"`
 	TotalRoles   int `json:"totalRoles"`
@@ -52,7 +55,9 @@ type StatsData struct {
 }
 
 func (s *ToolService) Stats(c fs.Context, _ any) (_ *StatsData, err error) {
-	totalSchemas := len(s.DB().SchemaBuilder().Schemas())
+	totalSchemas := len(utils.Filter(s.DB().SchemaBuilder().Schemas(), func(sch *schema.Schema) bool {
+		return !apikey.IsSchema(sch.Name)
+	}))
 	totalUsers := 0
 	totalRoles := 0
 	totalFiles := 0
