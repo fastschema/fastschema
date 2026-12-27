@@ -19,6 +19,7 @@ import {
   postResolve,
 } from './hooks';
 
+import { mail, remote } from './remote';
 import { hello, ping, submit, world } from './resources';
 
 /** @param {FsAppConfig} config */
@@ -53,7 +54,9 @@ const Init = (plugin) => {
     .Add(ping, { public: true })
     .Add(submit, { public: true, post: '/submit' })
     .Add(hello, { public: true })
-    .Add(world, { public: true });
+    .Add(world, { public: true })
+    .Add(remote)
+    .Add(mail, { post: '/mail' });
   $logger().Info('Hello plugin initialized');
 };
 
@@ -78,4 +81,6 @@ export default {
   submit,
   hello,
   world,
+  remote,
+  mail,
 };

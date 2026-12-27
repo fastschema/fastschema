@@ -37,6 +37,14 @@ func init() {
 }
 
 func (a *App) init() (err error) {
+	if err = a.prepareOutbound(); err != nil {
+		return err
+	}
+
+	if err = a.preparePlugins(); err != nil {
+		return err
+	}
+
 	if a.pluginsManager, err = plugins.NewManager(a, a.pluginsDir, nil); err != nil {
 		return err
 	}

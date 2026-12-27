@@ -1,7 +1,6 @@
 package plugins
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -16,6 +15,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
+	"github.com/fastschema/fastschema/pkg/outbound"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/qjs"
 )
@@ -36,7 +36,11 @@ type Plugin struct {
 	file             string
 	dir              string
 	bytecode         []byte
-	runtime          *qjs.Runtime
+	runtime          *pluginRuntime
+	limitInit        *qjs.Value // see limitScript
+	access           *access
+	outbound         *outbound.Client
+	places           chan struct{} // see call.places
 	pool             *runtimePool
 	hooks            fs.Hooks
 	exportedNames    []string
@@ -47,6 +51,7 @@ type Manager struct {
 	app              AppLike
 	pluginsDir       string
 	plugins          map[string]*Plugin
+	places           chan struct{} // of all plugins
 	runtimeSetupFunc func(rt *qjs.Runtime, inPool bool) error
 }
 
@@ -60,10 +65,10 @@ func NewManager(
 	}
 
 	return (&Manager{
-		app,
-		dir,
-		map[string]*Plugin{},
-		runtimeSetupFunc,
+		app:              app,
+		pluginsDir:       dir,
+		plugins:          map[string]*Plugin{},
+		runtimeSetupFunc: runtimeSetupFunc,
 	}).load()
 }
 
@@ -89,6 +94,11 @@ func (m *Manager) load() (*Manager, error) {
 			return nil, err
 		}
 
+		// All plugins have the same config, so the places of the first one are enough.
+		if m.places == nil {
+			m.places = plugin.places
+		}
+		plugin.places = m.places
 		m.plugins[plugin.name] = plugin
 	}
 
@@ -150,12 +160,27 @@ func NewPlugin(
 		runtimeSetupFunc: runtimeSetupFunc,
 	}
 
-	if p.runtime, err = qjs.New(qjs.Option{
-		CWD:              app.Dir(),
-		QuickJSWasmBytes: qjsWasmBytes,
-	}); err != nil {
+	if p.access, err = newAccess(app.Config().PluginConfig); err != nil {
 		return nil, err
 	}
+
+	p.places = make(chan struct{}, p.access.maxCalls)
+
+	if owner, ok := app.(interface{ OutboundClient() *outbound.Client }); ok {
+		p.outbound = owner.OutboundClient()
+	}
+	if p.outbound == nil {
+		p.outbound = outbound.New(outbound.Config{})
+	}
+
+	rt, err := qjs.New(qjs.Option{
+		CWD:              app.Dir(),
+		QuickJSWasmBytes: qjsWasmBytes,
+	})
+	if err != nil {
+		return nil, err
+	}
+	p.runtime = &pluginRuntime{Runtime: rt, plugin: p}
 
 	// Compile plugin file to bytecode
 	if p.bytecode, err = p.runtime.Compile(pluginFile, qjs.TypeModule()); err != nil {
@@ -163,7 +188,7 @@ func NewPlugin(
 	}
 
 	// Create pool
-	p.pool = newRuntimePool(func() (*qjs.Runtime, error) {
+	p.pool = newRuntimePool(func() (*pluginRuntime, error) {
 		rt, err := qjs.New(qjs.Option{
 			CWD:              app.Dir(),
 			QuickJSWasmBytes: qjsWasmBytes,
@@ -173,16 +198,20 @@ func NewPlugin(
 			return nil, err
 		}
 
-		if err := p.EvalPluginFile(rt, true); err != nil {
+		result := &pluginRuntime{Runtime: rt, plugin: p}
+		if err := p.evalPluginFile(result, true); err != nil {
 			rt.Close()
 			return nil, err
 		}
 
-		return rt, nil
+		return result, nil
 	})
 
 	// Eval to get exported names
-	if err := p.EvalPluginFile(p.runtime, false); err != nil {
+	if err := p.evalPluginFile(p.runtime, false); err != nil {
+		return nil, err
+	}
+	if err := p.prepareInit(); err != nil {
 		return nil, err
 	}
 
@@ -203,29 +232,27 @@ func (p *Plugin) Name() string {
 	return p.name
 }
 
+// EvalPluginFile runs the file of the plugin and sets the globals.
 func (p *Plugin) EvalPluginFile(rt *qjs.Runtime, inPool bool) (err error) {
+	return p.evalPluginFile(&pluginRuntime{Runtime: rt, plugin: p}, inPool)
+}
+
+func (p *Plugin) evalPluginFile(rt *pluginRuntime, inPool bool) (err error) {
 	result, err := rt.Eval(p.file, qjs.Bytecode(p.bytecode), qjs.TypeModule())
 	if err != nil {
 		return err
 	}
 
 	if p.runtimeSetupFunc != nil {
-		if err := p.runtimeSetupFunc(rt, inPool); err != nil {
+		if err := p.runtimeSetupFunc(rt.Runtime, inPool); err != nil {
 			return fmt.Errorf("plugin %s runtime setup error: %w", p.name, err)
 		}
 	}
 
-	rt.Context().SetFunc("$context", func(this *qjs.This) (*qjs.Value, error) {
-		return rt.Context().NewProxyValue(context.Background()), nil
-	})
+	if err := rt.setGlobals(); err != nil {
+		return fmt.Errorf("plugin %s globals: %w", p.name, err)
+	}
 
-	rt.Context().SetFunc("$db", func(this *qjs.This) (*qjs.Value, error) {
-		return qjs.ToJsValue(rt.Context(), NewDB(p.app.DB))
-	})
-
-	rt.Context().SetFunc("$logger", func(this *qjs.This) (*qjs.Value, error) {
-		return qjs.ToJsValue(this.Context(), p.app.Logger())
-	})
 	rt.Context().Global().SetPropertyStr("defaultExports", result)
 	return nil
 }
@@ -257,7 +284,13 @@ func (p *Plugin) InvokeJsFunc(jsFuncName string, args ...any) (result any, err e
 	}
 
 	start := time.Now()
+	call := newCall(p.places, p.timeout(), args...)
+	rt.call.Store(call)
 	defer func() {
+		// Requests that still run must not settle promises in the next call.
+		unfinished := call.end()
+		rt.call.Store(nil)
+
 		if r := recover(); r != nil {
 			// The state of the runtime is unknown, so it is not used again.
 			result, err = nil, fmt.Errorf("plugin %s: %s: %v", p.name, jsFuncName, r)
@@ -269,6 +302,16 @@ func (p *Plugin) InvokeJsFunc(jsFuncName string, args ...any) (result any, err e
 		if timeout := p.timeout(); err != nil && timeout > 0 && time.Since(start) >= timeout {
 			// The timers and promises of the stopped function would go on in the next call.
 			rt.Close()
+
+			return
+		}
+
+		if unfinished {
+			// The code after these requests would run in the next call.
+			rt.Close()
+			if err == nil {
+				p.warnUnfinished(jsFuncName)
+			}
 
 			return
 		}
@@ -305,6 +348,14 @@ func (p *Plugin) InvokeJsFunc(jsFuncName string, args ...any) (result any, err e
 	return plainResult(result, value), nil
 }
 
+func (p *Plugin) warnUnfinished(jsFuncName string) {
+	if logger := p.app.Logger(); logger != nil {
+		logger.Warn(fmt.Sprintf(
+			"plugin %s: %s ended before its requests, which are canceled. Use await with fetch", p.name, jsFuncName,
+		))
+	}
+}
+
 func (p *Plugin) Config() (err error) {
 	defaultExports := p.runtime.Context().Global().GetPropertyStr("defaultExports")
 	jsConfig := defaultExports.GetPropertyStr("Config")
@@ -318,22 +369,5 @@ func (p *Plugin) Config() (err error) {
 
 	p.appConfig = NewAppConfig(p, p.app, nil)
 	_, err = defaultExports.Invoke("Config", p.appConfig)
-	return err
-}
-
-func (p *Plugin) Init() (err error) {
-	defaultExports := p.runtime.Context().Global().GetPropertyStr("defaultExports")
-	jsConfig := defaultExports.GetPropertyStr("Init")
-	if jsConfig.IsUndefined() {
-		return nil
-	}
-
-	if !jsConfig.IsFunction() {
-		return fmt.Errorf("%s/plugin.js Plugin export 'Init' is not a function", p.name)
-	}
-
-	_, err = defaultExports.Invoke("Init", map[string]any{
-		"resources": NewResource(p.app.Resources().Resource, p),
-	})
 	return err
 }
