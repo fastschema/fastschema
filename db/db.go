@@ -6,7 +6,6 @@ import (
 	"database/sql/driver"
 	"slices"
 
-	_ "github.com/DATA-DOG/go-sqlmock"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/logger"
 	"github.com/fastschema/fastschema/schema"
