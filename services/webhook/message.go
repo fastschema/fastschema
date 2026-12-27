@@ -30,7 +30,7 @@ type messageBody struct {
 	Schema    string   `json:"schema"`
 	CreatedAt string   `json:"created_at"`
 	Data      any      `json:"data"`
-	Changed   []string `json:"changed,omitempty"`
+	Changed   []string `json:"changed,omitzero"` // of an update, also if it is empty
 	Truncated bool     `json:"truncated,omitempty"`
 }
 

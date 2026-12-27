@@ -10,17 +10,28 @@ import (
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
+	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/schema"
 )
 
 // readSize is how many records are read again at once.
 const readSize = 500
 
-// cleanContext has the end of a context, but not its values. A getter must not see the
-// user of the request, who may read more or less than others.
-type cleanContext struct{ context.Context }
+// withoutValues has the end of a context, but not its values.
+type withoutValues struct{ context.Context }
 
-func (cleanContext) Value(any) any { return nil }
+func (withoutValues) Value(any) any { return nil }
+
+// readContext is the context to read the records of a mutation. A getter must not see
+// the user of the request, who may read more or less than others: it gets the same
+// answer as for a request without a user. The hooks still get the transaction.
+type readContext struct{ context.Context }
+
+func newReadContext(ctx context.Context, tx db.Client) readContext {
+	return readContext{db.ContextWithTx(withoutValues{ctx}, tx)}
+}
+
+func (readContext) User() *fs.User { return nil }
 
 type recordFn func(id any, data *entity.Entity, changed []string) error
 
@@ -88,7 +99,7 @@ func (ws *WebhookService) readRecords(
 	model, err := tx.Model(s.Name)
 	if err == nil {
 		var found []*entity.Entity
-		found, err = model.Query(db.In(s.PrimaryKeyName(), ids)).WithTrashed().Get(cleanContext{ctx})
+		found, err = model.Query(db.In(s.PrimaryKeyName(), ids)).WithTrashed().Get(newReadContext(ctx, tx))
 		for _, record := range found {
 			records[fmt.Sprint(recordID(s, record))] = withoutSecrets(s, record)
 		}
