@@ -14,7 +14,7 @@ const (
 
 // Both locals are only set for requests to the health addresses.
 const (
-	localProbe         = "fastschema.probe"          // no resource has the address
+	localProbe         = "fastschema.probe"          // nothing of the app has the address
 	localProbeAnswered = "fastschema.probe_answered" // the answer is the one of answerProbe
 )
 
@@ -41,6 +41,18 @@ func (r *RestfulResolver) registerHealth() {
 		}
 	}
 
+	// Statics are not in the list of routes. Whether a file exists is only known during
+	// the request, so all addresses below their path are left out.
+	for _, static := range r.config.StaticFSs {
+		pattern := strings.TrimSuffix(static.BasePath, "/") + "*"
+		for _, path := range []string{healthLivePath, healthReadyPath} {
+			if fiber.RoutePatternMatch(path, pattern, app.Config()) {
+				delete(r.probes, fiber.MethodGet+path)
+				delete(r.probes, fiber.MethodHead+path)
+			}
+		}
+	}
+
 	// Routes for GET would change the answer to other methods, too.
 	app.Use("/health", func(c *fiber.Ctx) error {
 		if method := c.Method(); method != fiber.MethodGet && method != fiber.MethodHead {
@@ -58,8 +70,8 @@ func (r *RestfulResolver) registerHealth() {
 	})
 }
 
-// markProbe marks the requests that no resource answers. Their token is ignored,
-// because checking it can need the database.
+// markProbe marks the requests that no resource or static of the app can answer. Their
+// token is ignored, because checking it can need the database.
 func (r *RestfulResolver) markProbe(c *Context) error {
 	path := c.ctx.Path()
 	if strings.HasPrefix(path, "/health/") && r.probes[c.ctx.Method()+strings.TrimRight(path, "/")] {

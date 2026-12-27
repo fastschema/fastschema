@@ -3,6 +3,7 @@ package restfulresolver_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/fastschema/fastschema/fs"
@@ -100,7 +101,7 @@ func TestHealthIgnoresTokens(t *testing.T) {
 	tokens := []string{}
 	resources := fs.NewResourcesManager()
 	resources.Middlewares = append(resources.Middlewares, func(c fs.Context) error {
-		tokens = append(tokens, c.AuthToken())
+		tokens = append(tokens, strings.Clone(c.AuthToken()))
 		return c.Next()
 	})
 	resources.Group("health").Add(fs.Get("ready", func(c fs.Context, _ any) (string, error) {
@@ -116,6 +117,34 @@ func TestHealthIgnoresTokens(t *testing.T) {
 	_, body := h.request("GET", "/health/ready", "Authorization", "Bearer secret")
 	assert.Equal(t, `{"data":"secret"}`, body)
 	assert.Equal(t, []string{"", "", "secret"}, tokens)
+}
+
+// Middlewares can protect files, so they need the token.
+func TestHealthKeepsTokensForFiles(t *testing.T) {
+	dir := tempDir(t)
+	for name, test := range map[string]struct {
+		static *fs.StaticFs
+		token  string
+	}{
+		"directory":      {&fs.StaticFs{BasePath: "/", RootDir: dir}, "secret"},
+		"file system":    {&fs.StaticFs{BasePath: "/", RootFS: http.Dir(dir)}, "secret"},
+		"below":          {&fs.StaticFs{BasePath: "/health/", RootDir: dir}, "secret"},
+		"part of a name": {&fs.StaticFs{BasePath: "/heal", RootDir: dir}, "secret"},
+		"other path":     {&fs.StaticFs{BasePath: "/files", RootDir: dir}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tokens := []string{}
+			resources := fs.NewResourcesManager()
+			resources.Middlewares = append(resources.Middlewares, func(c fs.Context) error {
+				tokens = append(tokens, strings.Clone(c.AuthToken()))
+				return c.Next()
+			})
+			h := newHealthTest(t, resources, test.static)
+			h.request("GET", "/health/live", "Authorization", "Bearer secret")
+			h.request("HEAD", "/health/live", "Cookie", "token=secret")
+			assert.Equal(t, []string{test.token, test.token}, tokens)
+		})
+	}
 }
 
 func TestHealthDoesNotReplaceResources(t *testing.T) {
