@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
@@ -47,9 +49,6 @@ func (ss *SchemaService) Import(c fs.Context, _ any) (fs.Map, error) {
 		if err := s.ValidateRules(); err != nil {
 			return nil, invalidSchemaError(err)
 		}
-		if err := ss.checkDefaults(s); err != nil {
-			return nil, err
-		}
 		newSchemas[s.Name] = s
 	}
 
@@ -84,6 +83,8 @@ func (ss *SchemaService) Import(c fs.Context, _ any) (fs.Map, error) {
 	}); err != nil {
 		return nil, err
 	}
+
+	WarnInvalidDefaults(c.Logger(), ss.app.DB(), slices.Collect(maps.Values(newSchemas))...)
 
 	return fs.Map{"message": "Schema imported"}, nil
 }

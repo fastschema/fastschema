@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 
 	"github.com/fastschema/fastschema/fs"
-	"github.com/fastschema/fastschema/pkg/entdbadapter"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
@@ -45,25 +44,6 @@ func (ss *SchemaService) Create(c fs.Context, newSchemaData *schema.Schema) (*sc
 	}
 
 	return newSchemaData, nil
-}
-
-// checkDefaults refuses the defaults that new records could not be read with.
-func (ss *SchemaService) checkDefaults(s *schema.Schema) error {
-	client := ss.app.DB()
-	if client == nil {
-		return nil
-	}
-
-	return invalidDefaults(s, entdbadapter.InvalidDefaults(client.Dialect(), s))
-}
-
-func invalidDefaults(s *schema.Schema, errs []*schema.FieldError) error {
-	if len(errs) == 0 {
-		return nil
-	}
-
-	return errors.BadRequest("schema validation failed").
-		WithData(&schema.SchemaErrors{Schema: s.Name, FieldErrors: errs})
 }
 
 func invalidSchemaError(err error) error {

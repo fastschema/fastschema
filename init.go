@@ -27,6 +27,7 @@ import (
 	"github.com/fastschema/fastschema/pkg/zaplogger"
 	"github.com/fastschema/fastschema/plugins"
 	"github.com/fastschema/fastschema/schema"
+	schemaservice "github.com/fastschema/fastschema/services/schema"
 	ts "github.com/fastschema/fastschema/services/tool"
 	"github.com/joho/godotenv"
 )
@@ -96,7 +97,7 @@ func (a *App) init() (err error) {
 	if err = a.createDBClient(); err != nil {
 		return err
 	}
-	a.warnInvalidDefaults()
+	schemaservice.WarnInvalidDefaults(a.Logger(), a.DB(), a.schemaBuilder.Schemas()...)
 
 	// An app that is not started with Start can also change content.
 	if !a.migrationsNeeded {
@@ -900,20 +901,6 @@ func (a *App) newSchemaBuilder() (*schema.Builder, error) {
 	}
 
 	return builder, nil
-}
-
-// warnInvalidDefaults logs the defaults that the API does not accept for a new schema. A
-// schema that exists still loads.
-func (a *App) warnInvalidDefaults() {
-	client := a.DB()
-	if client == nil {
-		return
-	}
-	for _, s := range a.schemaBuilder.Schemas() {
-		for _, err := range entdbadapter.InvalidDefaults(client.Dialect(), s) {
-			a.Logger().Warn(fmt.Sprintf("schema '%s', field '%s': %s. Correct the default in the schema", s.Name, err.Field, err.Message))
-		}
-	}
 }
 
 func (a *App) createDBClient() (err error) {

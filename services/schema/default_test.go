@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fastschema/fastschema/logger"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,7 +19,7 @@ func categoryWith(name string, fields ...string) string {
 }
 
 func TestSchemaServiceInvalidDefaults(t *testing.T) {
-	_, _, server := createSchemaService(t, &testSchemaSeviceConfig{
+	app, _, server := createSchemaService(t, &testSchemaSeviceConfig{
 		extraSchemas: map[string]string{"old": categoryWith("old", defaultField)},
 	})
 	send := func(status int, method, target, contentType, body string) string {
@@ -37,17 +38,25 @@ func TestSchemaServiceInvalidDefaults(t *testing.T) {
 
 	added := `{"type": "int", "name": "size", "label": "Size", "optional": true, "default": 1.5}`
 	other := categoryWith("other", defaultField, added)
-	for _, response := range []string{
-		send(400, "POST", "/schema", "application/json", other),
-		send(400, "POST", "/schema/import", "multipart/form-data; boundary=x",
-			"--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"other.json\"\r\n\r\n"+other+"\r\n--x--\r\n"),
-	} {
-		assert.Contains(t, response, `"code":"field.default_invalid","field":"done"`)
-		assert.Contains(t, response, `"code":"field.default_invalid","field":"size"`)
+	response := send(400, "POST", "/schema", "application/json", other)
+	assert.Contains(t, response, `"code":"field.default_invalid","field":"done"`)
+	assert.Contains(t, response, `"code":"field.default_invalid","field":"size"`)
+	warnings := func() []*logger.MockLoggerMessage {
+		return utils.Filter(app.log.Messages, func(m *logger.MockLoggerMessage) bool {
+			return strings.Contains(m.String(), "the default cannot be used")
+		})
 	}
+	assert.Empty(t, warnings())
+
+	// The export of an app can have such a default.
+	send(200, "POST", "/schema/import", "multipart/form-data; boundary=x",
+		"--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"other.json\"\r\n\r\n"+other+"\r\n--x--\r\n")
+	require.Len(t, warnings(), 2)
+	assert.Contains(t, warnings()[0].String(), "schema 'other', field 'done': the default cannot be used: Done must be true or false")
+	assert.Contains(t, warnings()[1].String(), "schema 'other', field 'size'")
 
 	// A default that the schema already has does not prevent other changes.
-	response := update(400, "", "old", defaultField, added)
+	response = update(400, "", "old", defaultField, added)
 	assert.NotContains(t, response, `"field":"done"`)
 	assert.Contains(t, response, `"field":"size"`)
 	assert.Contains(t, update(400, "", "old", strings.Replace(defaultField, "yes", "no", 1)), `"field":"done"`)
