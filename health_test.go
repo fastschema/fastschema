@@ -163,16 +163,17 @@ func TestHealthWithBrokenSQLiteFile(t *testing.T) {
 
 	info, err := os.Stat(name)
 	require.NoError(t, err)
-	file, err := os.OpenFile(name, os.O_WRONLY, 0)
-	require.NoError(t, err)
-	_, err = file.Write(bytes.Repeat([]byte("x"), int(info.Size())))
-	require.NoError(t, err)
-	require.NoError(t, file.Close())
-	require.NoError(t, app.DB().DB().PingContext(context.Background()))
+	garbage := bytes.Repeat([]byte("x"), int(info.Size()))
 	require.Eventually(t, func() bool {
+		// The cleanup starts with the app. If it is just writing, it puts a good first page
+		// back when it commits, so once is not always enough.
+		if !assert.NoError(t, os.WriteFile(name, garbage, 0o600)) {
+			return false
+		}
 		status, _ := app.get("/health/ready")
 		return status == 503
 	}, 5*time.Second, 100*time.Millisecond)
+	assert.NoError(t, app.DB().DB().PingContext(context.Background()), "a ping does not notice it")
 }
 
 // Anybody can send a token that has to be looked up in the database.
