@@ -39,6 +39,9 @@ func (rs *RoleService) Update(c fs.Context, _ any) (_ *fs.Role, err error) {
 	if err := checkRootRole(c, role); err != nil {
 		return nil, err
 	}
+	if err := checkRoleFlags(role, updateRoleData); err != nil {
+		return nil, err
+	}
 
 	return rs.UpdateRole(c, id, updateRoleData)
 }
