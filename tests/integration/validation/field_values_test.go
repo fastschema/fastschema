@@ -95,8 +95,14 @@ func testTimes(t *testing.T, client db.Client) {
 		time.Date(12000, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(-5, 1, 1, 0, 0, 0, 0, time.UTC),
 		time.Date(9999, 12, 31, 23, 0, 0, 0, time.FixedZone("", -3600)), uint64(math.MaxUint64),
 	}
-	if !isSQLite {
-		refused = nil
+	switch client.Dialect() {
+	case dialect.Postgres:
+		refused = []any{
+			"10000-01-01T00:00:00Z", "10000-01-01 00:00:00", "infinity", "-infinity", "Infinity", "0044-03-15 BC",
+			time.Date(12000, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(-5, 1, 1, 0, 0, 0, 0, time.UTC),
+		}
+	case dialect.MySQL:
+		refused = nil // it refuses them on its own
 	}
 	first, second := u.Must(create(sampleTime)), u.Must(create(sampleTime))
 	for _, value := range refused {
@@ -134,6 +140,11 @@ func testTimes(t *testing.T, client db.Client) {
 		accepted["2000-01-01T12:00:00Z"] = []any{2451545.0}
 		accepted["0000-01-01T00:00:00Z"] = []any{"0000-01-01T00:00:00Z", -62167219200}
 		accepted["9999-12-31T23:59:59Z"] = []any{"9999-12-31T23:59:59Z", 253402300799}
+	}
+	if client.Dialect() == dialect.Postgres {
+		accepted[sampleTime] = append(accepted[sampleTime], "January 2, 2026 03:04:05 UTC", "20260102T030405Z")
+		accepted["0001-06-01T00:00:00Z"] = []any{"0001-06-01T00:00:00Z", "0001-06-01 00:00:00+00"}
+		accepted["9999-06-01T00:00:00Z"] = []any{"9999-06-01T00:00:00Z"}
 	}
 	for want, values := range accepted {
 		for _, value := range values {
