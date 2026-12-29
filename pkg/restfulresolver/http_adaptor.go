@@ -29,13 +29,9 @@ func (s *Server) httpHandler() http.HandlerFunc {
 func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	req := fasthttp.AcquireRequest()
 	defer fasthttp.ReleaseRequest(req)
-	if r.Body != nil {
-		n, err := io.Copy(req.BodyWriter(), r.Body)
-		req.Header.SetContentLength(int(n))
-		if err != nil {
-			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
-			return
-		}
+	if err := s.copyBody(w, r, req); err != nil {
+		refuseBody(w, err)
+		return
 	}
 	req.Header.SetMethod(r.Method)
 	req.SetRequestURI(r.RequestURI)

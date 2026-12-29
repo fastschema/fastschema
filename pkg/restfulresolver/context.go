@@ -29,6 +29,7 @@ type Context struct {
 	resource *fs.Resource
 	result   *fs.Result
 	entity   *entity.Entity
+	bodyErr  error // of decodeBody
 	logger   logger.Logger
 }
 
