@@ -60,6 +60,24 @@ func TestGetErrorByStatus(t *testing.T) {
 	})
 }
 
+func TestInvalidBody(t *testing.T) {
+	for _, tt := range []struct {
+		err     error
+		status  int
+		message string
+	}{
+		{errors.New("invalid 100%"), 400, "invalid 100%"},
+		{NotFound("missing"), 400, NotFound("missing").Error()},
+		{RequestEntityTooLarge("too large"), 413, "too large"},
+		{fmt.Errorf("read: %w", RequestEntityTooLarge("too large")), 413, "too large"},
+		{UnsupportedMediaType("unknown"), 415, "unknown"},
+	} {
+		result := InvalidBody(tt.err)
+		assert.Equal(t, tt.status, result.Status)
+		assert.Equal(t, tt.message, result.Message)
+	}
+}
+
 func TestNew(t *testing.T) {
 	err := New("Something went wrong", "detail", "code")
 

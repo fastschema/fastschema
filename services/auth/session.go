@@ -415,7 +415,7 @@ func (as *AuthService) RefreshToken(c fs.Context, req *RefreshTokenRequest) (*fs
 func (as *AuthService) logoutRequest(c fs.Context, _ any) (bool, error) {
 	body, err := c.Body()
 	if err != nil {
-		return false, errors.BadRequest(err.Error())
+		return false, errors.InvalidBody(err)
 	}
 	if len(body) == 0 {
 		return as.Logout(c, nil)
@@ -423,7 +423,7 @@ func (as *AuthService) logoutRequest(c fs.Context, _ any) (bool, error) {
 
 	req := &RefreshTokenRequest{}
 	if err := c.Bind(req); err != nil {
-		return false, errors.BadRequest(err.Error())
+		return false, errors.InvalidBody(err)
 	}
 
 	return as.Logout(c, req)

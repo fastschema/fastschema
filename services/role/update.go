@@ -19,7 +19,7 @@ func (rs *RoleService) Update(c fs.Context, _ any) (_ *fs.Role, err error) {
 	}
 	updateRoleData, err := c.Payload()
 	if err != nil {
-		return nil, errors.BadRequest(err.Error())
+		return nil, errors.InvalidBody(err)
 	}
 	if updateRoleData == nil {
 		return nil, errors.BadRequest("The request has no body")
