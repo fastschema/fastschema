@@ -246,7 +246,7 @@ func (m *Mutation) ProcessFieldAdd(entAdapter EntAdapter, k string, v any) error
 		}
 
 		spec := &sqlgraph.FieldSpec{Column: c.entColumn.Name, Type: c.entColumn.Type, Value: v}
-		if c.field.Type.IsInteger() && entAdapter.Dialect() == dialect.SQLite {
+		if c.field.Type.IsInteger() {
 			spec.Value = wholeAmount(v)
 			m.integerSums = append(m.integerSums, spec)
 		} else {

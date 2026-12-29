@@ -2,21 +2,50 @@ package entdbadapter
 
 import (
 	"math"
-	"strings"
 
 	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/sql"
-	"entgo.io/ent/dialect/sql/sqlgraph"
 	"github.com/fastschema/fastschema/entity"
-	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 )
 
-func integerColumn(dialectName string) schema.IntegerColumn {
-	return schema.IntegerColumn{
-		Max:     utils.If[uint64](dialectName == dialect.MySQL, math.MaxUint64, math.MaxInt64),
-		AnyType: dialectName == dialect.SQLite,
+// integerColumn returns what can be stored for an integer field and read again. SQLite and
+// PostgreSQL have no unsigned types.
+func integerColumn(dialectName string, fieldType schema.FieldType) schema.IntegerColumn {
+	column := schema.IntegerColumn{
+		Min: math.MinInt64, Max: math.MaxInt64, Limit: math.MaxInt64, AnyType: dialectName == dialect.SQLite,
 	}
+	switch dialectName {
+	case dialect.MySQL:
+		if fieldType.IsUnsignedInteger() {
+			column.Min = 0
+		}
+		switch fieldType {
+		case schema.TypeUint64:
+			column.Max, column.Limit = math.MaxUint64, math.MaxUint64
+		case schema.TypeInt8:
+			column.Min, column.Max = math.MinInt8, math.MaxInt8
+		case schema.TypeInt16:
+			column.Min, column.Max = math.MinInt16, math.MaxInt16
+		case schema.TypeInt32:
+			column.Min, column.Max = math.MinInt32, math.MaxInt32
+		case schema.TypeUint8:
+			column.Max = math.MaxUint8
+		case schema.TypeUint16:
+			column.Max = math.MaxUint16
+		case schema.TypeUint32:
+			column.Max = math.MaxUint32
+		}
+	case dialect.Postgres:
+		switch fieldType {
+		case schema.TypeInt8, schema.TypeInt16, schema.TypeUint8:
+			column.Min, column.Max = math.MinInt16, math.MaxInt16
+		case schema.TypeInt32, schema.TypeUint16:
+			column.Min, column.Max = math.MinInt32, math.MaxInt32
+		}
+	}
+
+	return column
 }
 
 // checkIntegers returns an error if a value for an integer field is no whole number, or
@@ -32,7 +61,7 @@ func (m *Mutation) checkIntegers(e *entity.Entity) error {
 			continue
 		}
 
-		column := integerColumn(m.client.Dialect())
+		column := integerColumn(m.client.Dialect(), field.Type)
 		amount := column
 		amount.AnyType = false // only numbers can be added
 		if rules := field.Validation; rules != nil && (rules.Min != "" || rules.Max != "") {
@@ -74,57 +103,13 @@ func nonNil(invalid *schema.InvalidField) []*schema.InvalidField {
 // wholeAmount returns the number to add to an integer field as an integer. The numbers
 // of JSON are floats, and the sum with a float loses digits.
 func wholeAmount(value any) any {
-	if amount, ok := value.(float64); ok && math.Abs(amount) < 1<<63 && amount == math.Trunc(amount) {
+	amount, ok := value.(float64)
+	switch {
+	case !ok || amount != math.Trunc(amount) || amount < math.MinInt64 || amount >= 1<<64:
+		return value
+	case amount >= 1<<63:
+		return uint64(amount)
+	default:
 		return int64(amount)
 	}
-
-	return value
-}
-
-// errSumTooLarge is a part of the error of SQLite for the last case of integerSum.
-const errSumTooLarge = "integer overflow"
-
-// integerSum adds to an integer column of SQLite, which would store a float for a sum
-// beyond 64 bits. The statement fails instead: abs has no result for the smallest integer.
-func integerSum(table, column string, amount any) sql.Querier {
-	return sql.ExprFunc(func(b *sql.Builder) {
-		sum := func() {
-			b.WriteString("COALESCE").Wrap(func(b *sql.Builder) {
-				b.Ident(sql.Table(table).C(column)).Comma().WriteByte('0')
-			})
-			b.WriteString(" + ").Arg(amount)
-		}
-		b.WriteString("CASE typeof(")
-		sum()
-		b.WriteString(") WHEN 'integer' THEN ")
-		sum()
-		b.WriteString(" ELSE abs(-9223372036854775807 - 1) END")
-	})
-}
-
-// addIntegerSums adds the sums to the statement. They come last, like those of other
-// databases, and replace a new value of the same field.
-func (m *Mutation) addIntegerSums() {
-	for _, sum := range m.integerSums {
-		m.updateSpec.Fields.Set = append(m.updateSpec.Fields.Set, &sqlgraph.FieldSpec{
-			Column: sum.Column,
-			Type:   sum.Type,
-			Value:  integerSum(m.updateSpec.Node.Table, sum.Column, sum.Value),
-		})
-	}
-}
-
-// sumError returns the error for the client if a sum is too large.
-func (m *Mutation) sumError(err error) error {
-	if len(m.integerSums) == 0 || !strings.Contains(err.Error(), errSumTooLarge) {
-		return err
-	}
-
-	invalid := make([]*schema.InvalidField, 0, len(m.integerSums))
-	for _, sum := range m.integerSums {
-		field := m.model.schema.Field(sum.Column)
-		invalid = append(invalid, field.InvalidRange(integerColumn(m.client.Dialect())))
-	}
-
-	return schema.NewInputError(invalid)
 }

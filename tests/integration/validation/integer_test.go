@@ -83,9 +83,6 @@ func testIntegers(t *testing.T, client db.Client) {
 		{9007199254740993, 1.0, 9007199254740994}, {9007199254740993, 2.0, 9007199254740995},
 		{math.MaxInt64 - 1, 1.0, math.MaxInt64}, {math.MinInt64 + 1, -1.0, math.MinInt64}, {5, -7.0, -2},
 	} {
-		if client.Dialect() == dialect.MySQL {
-			test.amount = int(test.amount.(float64)) // MySQL adds a float inexactly
-		}
 		id := create(test.start)
 		_, err := model.Mutation().Where(db.EQ("id", id)).
 			Update(h.Ctx(), entity.New().Set("$add", entity.New().Set("count", test.amount)))
@@ -97,10 +94,7 @@ func testIntegers(t *testing.T, client db.Client) {
 	other, largest := create(5), create(int64(math.MaxInt64))
 	_, err := model.Mutation().Where(db.In("id", []any{other, largest})).
 		Update(h.Ctx(), entity.New().Set("$add", entity.New().Set("count", 1)))
-	assert.Error(t, err)
-	if isSQLite {
-		assertNoInteger(t, err, "count")
-	}
+	assertNoInteger(t, err, "count")
 	assert.EqualValues(t, 5, stored(other))
 	assert.EqualValues(t, int64(math.MaxInt64), stored(largest))
 	_ = u.Must(model.Query().Get(h.Ctx()))

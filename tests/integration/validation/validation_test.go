@@ -29,6 +29,8 @@ const itemSchema = `{"name": "item", "namespace": "items", "label_field": "title
 	{"type": "string", "name": "code", "label": "Code", "optional": true, "size": 5},
 	{"type": "int64", "name": "count", "label": "Count", "optional": true},
 	{"type": "uint64", "name": "total", "label": "Total", "optional": true},
+	{"type": "uint", "name": "visits", "label": "Visits", "optional": true},
+	{"type": "int32", "name": "medium", "label": "Medium", "optional": true},
 	{"type": "int8", "name": "small", "label": "Small", "optional": true},
 	{"type": "string", "name": "secret", "label": "Secret", "optional": true,
 		"setter": "$args.Exist && $args.Value != '' ? 'hash of ' + $args.Value : $undefined"}
@@ -73,6 +75,8 @@ func runTests(t *testing.T, clients []h.DBClient) {
 		t.Run(client.Name+"/size", func(t *testing.T) { testSize(t, client.C) })
 		t.Run(client.Name+"/setters", func(t *testing.T) { testSetters(t, client.C) })
 		t.Run(client.Name+"/integers", func(t *testing.T) { testIntegers(t, client.C) })
+		t.Run(client.Name+"/exact sums", func(t *testing.T) { testExactSums(t, client.C) })
+		t.Run(client.Name+"/integer limits", func(t *testing.T) { testIntegerLimits(t, client.C) })
 	}
 }
 

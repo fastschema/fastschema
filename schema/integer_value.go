@@ -11,9 +11,13 @@ import (
 // maxExactFloat is the limit up to which a float64 holds every integer.
 const maxExactFloat = 1 << 53
 
-// IntegerColumn says what the integer columns of a database can hold.
+// IntegerColumn says what the column of an integer field can hold.
 type IntegerColumn struct {
-	Max uint64 // largest value of the unsigned types
+	Min int64
+	Max uint64
+	// Limit is the largest value that CheckInteger accepts. It can be more than Max,
+	// because the databases refuse values for small columns on their own.
+	Limit uint64
 	// AnyType is true if the column also stores values that are no integers. Records
 	// with such a value could not be read again.
 	AnyType bool
@@ -90,11 +94,7 @@ func ExactInteger(value any) any {
 }
 
 func (f *Field) checkIntegerRange(column IntegerColumn, number *big.Int) *InvalidField {
-	limit := uint64(math.MaxInt64)
-	if f.Type.IsUnsignedInteger() {
-		limit = column.Max
-	}
-	if number.Cmp(big.NewInt(math.MinInt64)) < 0 || number.Cmp(new(big.Int).SetUint64(limit)) > 0 {
+	if number.Cmp(big.NewInt(math.MinInt64)) < 0 || number.Cmp(new(big.Int).SetUint64(column.Limit)) > 0 {
 		return f.InvalidRange(column)
 	}
 
@@ -103,12 +103,7 @@ func (f *Field) checkIntegerRange(column IntegerColumn, number *big.Int) *Invali
 
 // InvalidRange is the error for a number that is too large for the integer field.
 func (f *Field) InvalidRange(column IntegerColumn) *InvalidField {
-	limit := uint64(math.MaxInt64)
-	if f.Type.IsUnsignedInteger() {
-		limit = column.Max
-	}
-
-	return f.invalidInteger("must be a whole number from %d to %d", int64(math.MinInt64), limit)
+	return f.invalidInteger("must be a whole number from %d to %d", column.Min, column.Max)
 }
 
 func (f *Field) invalidInteger(format string, args ...any) *InvalidField {
