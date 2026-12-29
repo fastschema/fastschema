@@ -37,6 +37,7 @@ var (
 	BadRequest          = CreateErrorFn(http.StatusBadRequest)
 	Forbidden           = CreateErrorFn(http.StatusForbidden)
 	NotFound            = CreateErrorFn(http.StatusNotFound)
+	MethodNotAllowed    = CreateErrorFn(http.StatusMethodNotAllowed)
 	BadGateway          = CreateErrorFn(http.StatusBadGateway)
 	UnprocessableEntity = CreateErrorFn(http.StatusUnprocessableEntity)
 	TooManyRequests     = CreateErrorFn(http.StatusTooManyRequests)
@@ -49,6 +50,7 @@ var errStatusMap = map[int]func(msgs ...any) *Error{
 	http.StatusBadRequest:          BadRequest,
 	http.StatusForbidden:           Forbidden,
 	http.StatusNotFound:            NotFound,
+	http.StatusMethodNotAllowed:    MethodNotAllowed,
 	http.StatusBadGateway:          BadGateway,
 	http.StatusUnprocessableEntity: UnprocessableEntity,
 	http.StatusTooManyRequests:     TooManyRequests,
