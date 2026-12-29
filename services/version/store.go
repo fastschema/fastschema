@@ -138,8 +138,9 @@ func batches(versions []*fs.ContentVersion) [][]*fs.ContentVersion {
 	return result
 }
 
-// remove deletes the versions that match. A predicate can be used only once. It reads their IDs first: on MySQL, a delete by
-// other columns also locks the gap to the versions of the next record.
+// remove deletes the versions that match. It reads their IDs first: on MySQL, a delete by other
+// columns also locks the gap to the versions of the next record. A predicate can be used only
+// once, so where makes a new one for each statement.
 func remove(ctx context.Context, client db.Client, where func() *sql.Predicate) (total int, err error) {
 	build := sql.Dialect(client.Dialect())
 	for {

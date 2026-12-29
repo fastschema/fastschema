@@ -5,6 +5,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,6 +24,8 @@ func TestMeasure(t *testing.T) {
 	const records, updates = 1000, 200
 	off := strings.Replace(noteSchema, `"versions": {"keep": 5}, `, "", 1)
 	on := strings.Replace(noteSchema, `{"keep": 5}`, `{"keep": 30}`, 1)
+	// Only one database is measured at a time. What is not measured may run next to others.
+	var turn sync.RWMutex
 	onDatabases(t, func(t *testing.T, d *target) {
 		for name, content := range map[string]string{"off": off, "on": on} {
 			config := d.config
@@ -38,45 +41,59 @@ func TestMeasure(t *testing.T) {
 			body := strings.Repeat("A sentence of the text. ", 80) // about 2 KB
 			ids := []any{}
 			for i := range records {
-				ids = append(ids, u.Must(model.Create(t.Context(), entity.New().Set("title", fmt.Sprint(i)).Set("body", body).Set("views", 0))))
+				turn.RLock()
+				id, err := model.Create(t.Context(), entity.New().Set("title", fmt.Sprint(i)).Set("body", body).Set("views", 0))
+				turn.RUnlock()
+				require.NoError(t, err)
+				ids = append(ids, id)
 			}
 
-			single := make([]time.Duration, 0, updates)
-			for i := range updates {
-				start := time.Now()
-				_, err := model.Mutation().Where(db.EQ("id", ids[i])).Update(t.Context(), entity.New().Set("views", i+1))
-				require.NoError(t, err)
-				single = append(single, time.Since(start))
-			}
-			slices.Sort(single)
+			const rounds = 5
+			single, bulk := make([]time.Duration, 0, updates), make([]time.Duration, 0, rounds)
+			func() {
+				turn.Lock()
+				defer turn.Unlock()
+				for i := range updates {
+					start := time.Now()
+					_, err := model.Mutation().Where(db.EQ("id", ids[i])).Update(t.Context(), entity.New().Set("views", i+1))
+					require.NoError(t, err)
+					single = append(single, time.Since(start))
+				}
+				slices.Sort(single)
 
-			rounds := u.If(name == "on", 31, 5)
-			bulk := make([]time.Duration, 0, rounds)
-			for i := range rounds {
-				start := time.Now()
-				_, err := model.Mutation().Where(db.GTE("views", 0)).Update(t.Context(), entity.New().Set("views", 1000+i))
-				require.NoError(t, err)
-				bulk = append(bulk, time.Since(start))
-			}
+				for i := range rounds {
+					start := time.Now()
+					_, err := model.Mutation().Where(db.GTE("views", 0)).Update(t.Context(), entity.New().Set("views", 1000+i))
+					require.NoError(t, err)
+					bulk = append(bulk, time.Since(start))
+				}
+			}()
 			first := bulk[0]
 			slices.Sort(bulk)
 			t.Logf("MEASURE %s versions %s: update median %s p95 %s, update of %d records first %s median %s", d.name, name,
 				single[updates/2].Round(10*time.Microsecond), single[updates*95/100].Round(10*time.Microsecond),
 				records, first.Round(time.Millisecond), bulk[rounds/2].Round(time.Millisecond))
 			if name == "on" {
+				for i := range 30 {
+					turn.RLock()
+					_, err := model.Mutation().Where(db.GTE("views", 0)).Update(t.Context(), entity.New().Set("views", 2000+i))
+					turn.RUnlock()
+					require.NoError(t, err)
+				}
 				t.Logf("MEASURE %s size with 30 versions: %s", d.name, a.size())
 			}
 		}
 	})
 }
 
+// size also counts the records on SQLite, which only knows the size of the file.
 func (i *instance) size() string {
 	i.t.Helper()
 	count, data, bytes := 0, 0, 0
 	client := i.DB().DB()
 	require.NoError(i.t, client.QueryRow("SELECT COUNT(*), SUM(size) FROM _content_versions").Scan(&count, &data))
 	query := map[string]string{
-		"sqlite":   "SELECT SUM(pgsize) FROM dbstat WHERE name IN (SELECT name FROM sqlite_master WHERE tbl_name = '_content_versions')",
+		"sqlite":   "SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()",
 		"mysql":    "SELECT data_length + index_length FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '_content_versions'",
 		"postgres": "SELECT pg_total_relation_size('_content_versions')",
 	}[i.DB().Dialect()]
