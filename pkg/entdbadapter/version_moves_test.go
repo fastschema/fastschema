@@ -65,7 +65,11 @@ func TestVersionMoves(t *testing.T) {
 
 	plan = renamePlan("a", "A")
 	moves("a").add(plan)
-	assert.Equal(t, []string{"RENAME a A", move("a", "A")}, statements(plan), "MySQL would delete the versions of a")
+	assert.Equal(t, []string{remove("A"), "RENAME a A", move("a", "A")}, statements(plan), "the column is binary, so A is another table")
+
+	plan = renamePlan("A", "a")
+	moves("A", "a").back(plan)
+	assert.Equal(t, []string{"RENAME A a"}, statements(plan), "the versions of a are its own")
 
 	plan = renamePlan("b", "a", "c", "b")
 	moves("b", "c").back(plan)

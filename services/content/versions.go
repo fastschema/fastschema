@@ -6,16 +6,15 @@ import (
 	"math"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/contentversion"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/relationaccess"
 	"github.com/fastschema/fastschema/schema"
 	versionservice "github.com/fastschema/fastschema/services/version"
-	"github.com/google/uuid"
 )
 
 // HeaderContentVersion has the number of the newest version of a record.
@@ -28,19 +27,22 @@ func (cs *ContentService) UseVersions(versions *versionservice.VersionService) {
 
 func (cs *ContentService) addVersionResources(content *fs.Resource) {
 	id := fs.CreateArg(fs.TypeString, "The content ID")
-	number := fs.CreateArg(fs.TypeInt64, "The number of the version")
+	number := contentversion.NumberArg
 	content.
 		Add(fs.NewResource("versions", cs.Versions, &fs.Meta{
 			Get:  "/:id/versions",
-			Args: fs.Args{"id": id},
+			Args: fs.Args{"id": id, "page": contentversion.PageArg, "limit": contentversion.LimitArg},
 		})).
 		Add(fs.NewResource("version", cs.Version, &fs.Meta{
 			Get:  "/:id/versions/:number",
-			Args: fs.Args{"id": id, "number": number},
+			Args: fs.Args{"id": id, "number": number, "compare": contentversion.CompareArg},
 		})).
 		Add(fs.NewResource("restore", cs.Restore, &fs.Meta{
 			Post: "/:id/versions/:number/restore",
-			Args: fs.Args{"id": id, "number": number},
+			Args: fs.Args{
+				"id": id, "number": number, "base_version": contentversion.BaseArg,
+				"dry_run": contentversion.DryRunArg, "fields": contentversion.FieldsArg,
+			},
 		})).
 		Add(fs.NewResource("versions-delete", cs.DeleteVersions, &fs.Meta{
 			Delete: "/:id/versions",
@@ -61,67 +63,15 @@ func HasResource(s *schema.Schema, name string) bool {
 	}
 }
 
-// VersionInfo is what the API tells about a version.
-type VersionInfo struct {
-	Number       int64      `json:"number"`
-	Action       string     `json:"action"`
-	Draft        bool       `json:"draft"`
-	RestoredFrom int64      `json:"restored_from"`
-	ActorID      *uuid.UUID `json:"actor_id"`
-	ActorType    string     `json:"actor_type"`
-	Size         int64      `json:"size"`
-	CreatedAt    *time.Time `json:"created_at"`
-}
-
-func infoOf(v *fs.ContentVersion) *VersionInfo {
-	return &VersionInfo{
-		Number: v.Number, Action: v.Action, Draft: v.Draft, RestoredFrom: v.RestoredFrom,
-		ActorID: v.ActorID, ActorType: v.ActorType, Size: v.Size, CreatedAt: v.CreatedAt,
+func infoOf(c fs.Context, v *fs.ContentVersion) *contentversion.Info {
+	info := &contentversion.Info{
+		Number: v.Number, Action: v.Action, RestoredFrom: v.RestoredFrom, ActorID: v.ActorID, ActorType: v.ActorType, CreatedAt: v.CreatedAt,
 	}
-}
+	if c.User().IsRoot() {
+		info.Size = &v.Size
+	}
 
-type VersionPagination struct {
-	Total       uint           `json:"total"`
-	PerPage     uint           `json:"per_page"`
-	CurrentPage uint           `json:"current_page"`
-	LastPage    uint           `json:"last_page"`
-	Items       []*VersionInfo `json:"items"`
-}
-
-// SkippedField is a field of a version that is not shown or not restored.
-type SkippedField struct {
-	Field  string `json:"field"`
-	Reason string `json:"reason"`
-}
-
-// The reasons for a skipped field.
-const (
-	skippedRemoved      = "field_removed"   // the schema does not have it anymore, or by another name
-	skippedNotInVersion = "not_in_version"  // it was added later, or the version did not store it
-	skippedExcluded     = "excluded"        // versions do not store it anymore
-	skippedHidden       = "hidden"          // the caller cannot see it
-	skippedType         = "type_changed"    // the value does not fit the type of the field
-	skippedInvalid      = "invalid"         // the field does not allow the value anymore
-	skippedRelated      = "related_missing" // some or all of the related records are gone
-	skippedChanged      = "changed"         // a setter or a hook has stored another value
-)
-
-type VersionData struct {
-	*VersionInfo
-
-	Data    map[string]any  `json:"data"`
-	Skipped []*SkippedField `json:"skipped,omitempty"`
-}
-
-type VersionChange struct {
-	Old any `json:"old"`
-	New any `json:"new"`
-}
-
-type VersionChanges struct {
-	Changes map[string]*VersionChange `json:"changes"`
-	Changed []string                  `json:"changed"`
-	Skipped []*SkippedField           `json:"skipped,omitempty"`
+	return info
 }
 
 // versionedRecord is a record that the caller can read.
@@ -163,6 +113,9 @@ func (cs *ContentService) versionedRecord(c fs.Context) (*versionedRecord, error
 	if err != nil || !relationaccess.Can(c, "api.content."+s.Name+".detail") {
 		return nil, errNoRecord("The record does not exist")
 	}
+	if id, err = cs.versions.Key(c, s, id); err != nil {
+		return nil, queryError(err)
+	}
 	// The hooks of the app can limit which records a user finds.
 	if _, err := model.Query(db.EQ(s.PrimaryKeyName(), id)).First(c); db.IsNotFound(err) {
 		return nil, errNoRecord("The record does not exist")
@@ -174,7 +127,7 @@ func (cs *ContentService) versionedRecord(c fs.Context) (*versionedRecord, error
 }
 
 // Versions lists the versions of a record without their data, the newest first.
-func (cs *ContentService) Versions(c fs.Context, _ any) (*VersionPagination, error) {
+func (cs *ContentService) Versions(c fs.Context, _ any) (*contentversion.List, error) {
 	record, err := cs.versionedRecord(c)
 	if err != nil {
 		return nil, err
@@ -188,13 +141,13 @@ func (cs *ContentService) Versions(c fs.Context, _ any) (*VersionPagination, err
 		return nil, err
 	}
 
-	items := make([]*VersionInfo, 0, len(versions))
+	items := make([]*contentversion.Info, 0, len(versions))
 	for _, version := range versions {
-		items = append(items, infoOf(version))
+		items = append(items, infoOf(c, version))
 	}
 	pages := NewPagination(total, limit, page, nil)
 
-	return &VersionPagination{
+	return &contentversion.List{
 		Total: pages.Total, PerPage: pages.PerPage, CurrentPage: pages.CurrentPage, LastPage: pages.LastPage, Items: items,
 	}, nil
 }
@@ -209,7 +162,7 @@ func (cs *ContentService) Version(c fs.Context, _ any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	version, data, err := cs.versionData(c, record, number)
+	version, data, _, err := cs.versionData(c, record, number)
 	if err != nil {
 		return nil, err
 	}
@@ -218,74 +171,107 @@ func (cs *ContentService) Version(c fs.Context, _ any) (any, error) {
 		return nil, err
 	}
 
-	target := c.Arg("compare", "")
-	if target == "" {
-		result := &VersionData{VersionInfo: infoOf(version)}
-		if data == nil {
-			return result, nil // too large to be stored, as the size tells
-		}
-		shown, err := cs.view(c, record, data)
-		if err != nil {
-			return nil, err
-		}
-		result.Data, result.Skipped = shown.without(current)
-
-		return result, nil
+	if target := c.Arg("compare", ""); target != "" {
+		return cs.compare(c, record, version, data, current, target)
 	}
-
+	result := &contentversion.Version{Info: infoOf(c, version)}
 	if data == nil {
-		return nil, errVersionTooLarge(version)
+		return result, nil // too large to be stored
 	}
-	before, err := cs.view(c, record, data)
+	shown, err := cs.view(c, record, data, current.record)
 	if err != nil {
 		return nil, err
 	}
-	after := current
+	result.Data, result.Skipped = shown.without(current)
+
+	return result, nil
+}
+
+// compare returns the changes from a version to another one or to the current state.
+func (cs *ContentService) compare(
+	c fs.Context,
+	record *versionedRecord,
+	version *fs.ContentVersion,
+	data map[string]any,
+	current *versionView,
+	target string,
+) (*contentversion.Changes, error) {
+	if data == nil {
+		return nil, errVersionTooLarge(c, version)
+	}
+	before, err := cs.view(c, record, data, current.record)
+	if err != nil {
+		return nil, err
+	}
+	after, last := current, int64(math.MaxInt64)
 	if target != "current" {
-		if number, err = parseVersion(target); err != nil {
+		if last, err = parseVersion(target); err != nil {
 			return nil, err
 		}
-		other, data, err := cs.versionData(c, record, number)
+		other, data, _, err := cs.versionData(c, record, last)
 		if err != nil {
 			return nil, err
 		}
 		if data == nil {
-			return nil, errVersionTooLarge(other)
+			return nil, errVersionTooLarge(c, other)
 		}
-		if after, err = cs.view(c, record, data); err != nil {
+		if after, err = cs.view(c, record, data, current.record); err != nil {
 			return nil, err
 		}
 	}
 
-	return compareViews(record.schema, before, after, current), nil
+	result := compareViews(record.schema, before, after, current)
+	keys, err := cs.versions.NotStored(c, record.schema, record.id, min(version.Number, last), max(version.Number, last))
+	if err != nil {
+		return nil, err
+	}
+	result.NotStored = len(keys) > 0
+	names := record.schema.VersionFields()
+	for _, key := range keys {
+		// The name of a relation that is a column is the one of the column here.
+		if name := names[key]; name != "" && record.schema.Versions.Excludes(record.schema, name) && !current.hidden[name] {
+			result.NotStoredFields = append(result.NotStoredFields, name)
+		}
+	}
+
+	return result, nil
 }
 
-func errVersionTooLarge(version *fs.ContentVersion) error {
+func errVersionTooLarge(c fs.Context, version *fs.ContentVersion) error {
+	if !c.User().IsRoot() {
+		return errors.UnprocessableEntity("Version %d has no data, because it was too large", version.Number)
+	}
+
 	return errors.UnprocessableEntity("Version %d has no data, because its %d bytes were over the limit", version.Number, version.Size)
 }
 
-// versionData returns a version and its values, which are nil if it was too large.
-func (cs *ContentService) versionData(c fs.Context, record *versionedRecord, number int64) (*fs.ContentVersion, map[string]any, error) {
-	version, err := cs.versions.Get(c, record.schema, record.id, number)
+// versionData returns a version and its values, which are nil if it was too large, and the names
+// of the fields in it that the schema does not have anymore.
+func (cs *ContentService) versionData(
+	c fs.Context,
+	record *versionedRecord,
+	number int64,
+) (version *fs.ContentVersion, data map[string]any, removed []string, err error) {
+	version, err = cs.versions.Get(c, record.schema, record.id, number)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if version == nil {
-		return nil, nil, errors.NotFound("The record has no version %d", number)
+		return nil, nil, nil, errors.NotFound("The record has no version %d", number)
 	}
 	if version.Data == "" {
-		return version, nil, nil
+		return version, nil, nil, nil
 	}
-	data, err := versionservice.Decode(version.Data)
+	data, removed, err = versionservice.Values(record.schema, version.Data)
 	if err != nil {
-		return nil, nil, errors.InternalServerError().Wrap(err)
+		return nil, nil, nil, errors.InternalServerError().Wrap(err)
 	}
 
-	return version, data, nil
+	return version, data, removed, nil
 }
 
 // DeleteVersions deletes the history of a record except for the newest version.
-func (cs *ContentService) DeleteVersions(c fs.Context, _ any) (fs.Map, error) {
+func (cs *ContentService) DeleteVersions(c fs.Context, _ any) (*contentversion.Deleted, error) {
 	if !c.User().IsRoot() {
 		return nil, errors.Forbidden("Only root users can delete versions")
 	}
@@ -298,7 +284,7 @@ func (cs *ContentService) DeleteVersions(c fs.Context, _ any) (fs.Map, error) {
 		return nil, err
 	}
 
-	return fs.Map{"deleted": deleted}, nil
+	return &contentversion.Deleted{Deleted: deleted}, nil
 }
 
 func parseVersion(value string) (int64, error) {
@@ -312,7 +298,7 @@ func parseVersion(value string) (int64, error) {
 
 // baseVersion returns the version that the client has changed, or nil if it does not say.
 func baseVersion(c fs.Context, enabled bool, s *schema.Schema) (*int64, error) {
-	if value := c.Arg("base_version", ""); value != "" {
+	if value, ok := c.Args()["base_version"]; ok {
 		if !enabled {
 			// Without an error, the client would believe that nothing is overwritten.
 			return nil, errors.BadRequest("versions are not enabled for schema %s", s.Name)
@@ -331,14 +317,28 @@ func baseVersion(c fs.Context, enabled bool, s *schema.Schema) (*int64, error) {
 	return &number, err
 }
 
-// expectVersion tells the recorder of the versions which one the client has changed. It
-// returns nil if the schema has no versions.
-func (cs *ContentService) expectVersion(c fs.Context, s *schema.Schema, id any) (*contentversion.Request, error) {
+// refuseBase is for requests that can change many records. Without an error, the client would
+// believe that the version is compared.
+func (cs *ContentService) refuseBase(c fs.Context, s *schema.Schema) error {
+	base, err := baseVersion(c, cs.hasVersions(s), s)
+	if err == nil && base != nil {
+		return errors.BadRequest("The version of a record can only be compared if the request is about a single one")
+	}
+
+	return err
+}
+
+// expectVersion tells the recorder of the versions which one the client has changed. The data are
+// the ones of the update, or nil for a delete. It returns nil if the schema has no versions.
+func (cs *ContentService) expectVersion(c fs.Context, s *schema.Schema, id any, data *entity.Entity) (*contentversion.Request, error) {
 	base, err := baseVersion(c, cs.hasVersions(s), s)
 	if err != nil || !cs.hasVersions(s) {
 		return nil, err
 	}
-	request := &contentversion.Request{Schema: s.Name, RecordID: versionservice.RecordKey(id), Base: base}
+	if id, err = cs.versions.Key(c, s, id); err != nil {
+		return nil, queryError(err)
+	}
+	request := &contentversion.Request{Schema: s.Name, RecordID: versionservice.RecordKey(id), Data: data, Base: base}
 	contentversion.Set(c, request)
 
 	return request, nil
@@ -349,6 +349,10 @@ func (cs *ContentService) expectVersion(c fs.Context, s *schema.Schema, id any) 
 func (cs *ContentService) newestVersion(c fs.Context, s *schema.Schema, id any) (number int64, ok bool) {
 	if !cs.hasVersions(s) {
 		return 0, false
+	}
+	id, err := cs.versions.Key(c, s, id)
+	if err != nil {
+		return 0, false // the record cannot be read either
 	}
 	version, err := cs.versions.Newest(c, s, id)
 	if err != nil {
@@ -365,7 +369,15 @@ func (cs *ContentService) newestVersion(c fs.Context, s *schema.Schema, id any) 
 
 func setVersionHeader(c fs.Context, number int64) {
 	c.Header(HeaderContentVersion, strconv.FormatInt(number, 10))
-	c.Header("Access-Control-Expose-Headers", HeaderContentVersion)
+	const expose = "Access-Control-Expose-Headers"
+	// The app can have headers of its own that a browser may read.
+	if response, ok := c.(interface {
+		AppendHeader(key string, values ...string)
+	}); ok {
+		response.AppendHeader(expose, HeaderContentVersion)
+	} else {
+		c.Header(expose, HeaderContentVersion)
+	}
 }
 
 // updateError returns the answer for a failed update.

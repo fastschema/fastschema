@@ -173,9 +173,6 @@ func (as *AuthService) authorize(c fs.Context) error {
 		return nil
 	}
 
-	relationaccess.SetPermissionCheck(c, func(resourceID string) bool {
-		return as.AuthUserCan(c, user, resourceID)
-	})
 	relationaccess.SetPermissionCheckFor(c, func(action fs.Context, resourceID string) bool {
 		return as.AuthUserCan(action, user, resourceID)
 	})

@@ -208,6 +208,7 @@ func (ss *SchemaService) addBackReferences(
 			Sortable: false,
 			Relation: backReference(relation, newSchema.Name, field.Name, isTargetRelationOwner),
 		})
+		targetSchema.NewVersionKey(relation.TargetFieldName)
 		changed[targetSchema.Name] = targetSchema
 	}
 
@@ -248,7 +249,7 @@ func (ss *SchemaService) removeRelationsTo(name string) []*schema.Schema {
 			return !field.Type.IsRelationType() || field.Relation.TargetSchemaName != name
 		})
 		if len(clone.Fields) != len(s.Fields) {
-			clone.ForgetExcluded()
+			clone.ForgetRemoved()
 			changed = append(changed, clone)
 		}
 	}

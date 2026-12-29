@@ -1,90 +1,58 @@
 package openapi
 
 import (
-	"time"
+	"slices"
 
 	"github.com/fastschema/fastschema/fs"
-	"github.com/google/uuid"
+	"github.com/fastschema/fastschema/pkg/contentversion"
+	"github.com/fastschema/fastschema/schema"
 )
 
-// The answers of the content service, which cannot be imported here.
-
-type versionInfo struct {
-	Number       int64      `json:"number"`
-	Action       string     `json:"action"`
-	Draft        bool       `json:"draft"`
-	RestoredFrom int64      `json:"restored_from"`
-	ActorID      *uuid.UUID `json:"actor_id"`
-	ActorType    string     `json:"actor_type"`
-	Size         int64      `json:"size"`
-	CreatedAt    *time.Time `json:"created_at"`
-}
-
-type versionList struct {
-	Total       uint           `json:"total"`
-	PerPage     uint           `json:"per_page"`
-	CurrentPage uint           `json:"current_page"`
-	LastPage    uint           `json:"last_page"`
-	Items       []*versionInfo `json:"items"`
-}
-
-type skippedField struct {
-	Field  string `json:"field"`
-	Reason string `json:"reason"`
-}
-
-type versionRestored struct {
-	Version  int64           `json:"version"`
-	Restored []string        `json:"restored"`
-	Skipped  []*skippedField `json:"skipped"`
-}
-
-type versionsDeleted struct {
-	Deleted int `json:"deleted"`
+// removeVersionResources removes the routes for the versions of any schema from the document if
+// no schema has versions.
+func removeVersionResources(content *fs.Resource, schemas []*schema.Schema) {
+	if content == nil || slices.ContainsFunc(schemas, func(s *schema.Schema) bool { return s.Versions != nil }) {
+		return
+	}
+	for _, name := range []string{"versions", "version", "restore", "versions-delete"} {
+		content.Remove(name)
+	}
 }
 
 // addVersionResources adds the routes that only schemas with versions have.
 func addVersionResources(group *fs.Resource, id fs.Arg, create, detail any) {
-	number := fs.CreateArg(fs.TypeInt64, "The number of the version")
-	base := fs.Arg{
-		Type:        fs.TypeInt64,
-		Description: "The version that the change is based on. The answer is 409 if the record has another one by now",
-	}
-
 	group.Remove("update")
 	group.AddResource("update", nil, &fs.Meta{
 		Put:        "/:id",
-		Args:       fs.Args{"id": id, "base_version": base},
+		Args:       fs.Args{"id": id, "base_version": contentversion.BaseArg},
 		Signatures: []any{create, detail},
 	})
+	group.Remove("delete")
+	group.AddResource("delete", nil, &fs.Meta{
+		Delete:     "/:id",
+		Args:       fs.Args{"id": id, "base_version": contentversion.BaseArg},
+		Signatures: []any{nil, IDOnlySchema},
+	})
 	group.AddResource("versions", nil, &fs.Meta{
-		Get: "/:id/versions",
-		Args: fs.Args{
-			"id":    id,
-			"page":  {Type: fs.TypeUint, Description: "The page number"},
-			"limit": {Type: fs.TypeUint, Description: "The number of items per page"},
-		},
-		Signatures: []any{nil, versionList{}},
+		Get:        "/:id/versions",
+		Args:       fs.Args{"id": id, "page": contentversion.PageArg, "limit": contentversion.LimitArg},
+		Signatures: []any{nil, contentversion.List{}},
 	})
 	group.AddResource("version", nil, &fs.Meta{
-		Get: "/:id/versions/:number",
-		Args: fs.Args{
-			"id": id, "number": number,
-			"compare": {Type: fs.TypeString, Description: "Another version or \"current\", to get the differences instead of the data"},
-		},
+		Get:  "/:id/versions/:number",
+		Args: fs.Args{"id": id, "number": contentversion.NumberArg, "compare": contentversion.CompareArg},
 	})
 	group.AddResource("restore", nil, &fs.Meta{
 		Post: "/:id/versions/:number/restore",
 		Args: fs.Args{
-			"id": id, "number": number, "base_version": base,
-			"dry_run": {Type: fs.TypeBool, Description: "Only tell what would be restored"},
-			"fields":  {Type: fs.TypeString, Description: "The fields to restore, all by default", Example: "title,body"},
+			"id": id, "number": contentversion.NumberArg, "base_version": contentversion.BaseArg,
+			"dry_run": contentversion.DryRunArg, "fields": contentversion.FieldsArg,
 		},
-		Signatures: []any{nil, versionRestored{}},
+		Signatures: []any{nil, contentversion.Restored{}},
 	})
 	group.AddResource("versions-delete", nil, &fs.Meta{
 		Delete:     "/:id/versions",
 		Args:       fs.Args{"id": id},
-		Signatures: []any{nil, versionsDeleted{}},
+		Signatures: []any{nil, contentversion.Deleted{}},
 	})
 }

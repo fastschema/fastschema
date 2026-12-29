@@ -19,26 +19,18 @@ const localPermissionCheck = "permission_check"
 // has the permission for a resource. The middleware that authorizes requests
 // calls it. Without it, the application has no permissions to check.
 func SetPermissionCheck(c fs.Context, can func(resourceID string) bool) {
+	SetPermissionCheckFor(c, func(_ fs.Context, resourceID string) bool { return can(resourceID) })
+}
+
+// SetPermissionCheckFor is SetPermissionCheck for a function that can also check the rules of a
+// permission with another context than the one of the request.
+func SetPermissionCheckFor(c fs.Context, can func(c fs.Context, resourceID string) bool) {
 	c.Local(localPermissionCheck, can)
 }
 
 // Can reports whether the user of the request has the permission for a resource.
 func Can(c fs.Context, resourceID string) bool {
-	if c.User().IsRoot() {
-		return true
-	}
-
-	can, ok := c.Local(localPermissionCheck).(func(string) bool)
-
-	return !ok || can(resourceID)
-}
-
-const localPermissionCheckFor = "permission_check_for"
-
-// SetPermissionCheckFor stores the function that checks the rules of a permission with
-// another context than the one of the request.
-func SetPermissionCheckFor(c fs.Context, can func(c fs.Context, resourceID string) bool) {
-	c.Local(localPermissionCheckFor, can)
+	return CanWith(c, c, resourceID)
 }
 
 // CanWith is Can for something that the request leads to, and that has another payload. The
@@ -47,11 +39,10 @@ func CanWith(c, action fs.Context, resourceID string) bool {
 	if c.User().IsRoot() {
 		return true
 	}
-	if can, ok := c.Local(localPermissionCheckFor).(func(fs.Context, string) bool); ok {
-		return can(action, resourceID)
-	}
 
-	return Can(c, resourceID)
+	can, ok := c.Local(localPermissionCheck).(func(fs.Context, string) bool)
+
+	return !ok || can(action, resourceID)
 }
 
 const localReauthorize = "reauthorize"
@@ -100,14 +91,9 @@ func (ch *Checker) CanRead(schemaName string) bool {
 		return false
 	}
 
-	can, ok := ch.c.Local(localPermissionCheck).(func(string) bool)
-	if !ok {
-		return true
-	}
-
 	allowed, checked := ch.allowed[schemaName]
 	if !checked {
-		allowed = can("api.content."+schemaName+".list") || can("api.content."+schemaName+".detail")
+		allowed = Can(ch.c, "api.content."+schemaName+".list") || Can(ch.c, "api.content."+schemaName+".detail")
 		ch.allowed[schemaName] = allowed
 	}
 

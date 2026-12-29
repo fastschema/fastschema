@@ -8,7 +8,6 @@ import (
 
 	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/sql"
-	"entgo.io/ent/dialect/sql/sqlgraph"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
@@ -29,15 +28,35 @@ const (
 
 // infoColumns are all but the data, which can be large.
 var infoColumns = []string{
-	"id", "table_name", "record_id", "number", "action", "draft", "restored_from", "actor_id", "actor_type", "size", "hash", "created_at",
+	"id", "table_name", "record_id", "number", "action", "draft", "restored_from", "actor_id", "actor_type", "size", "hash", "created_at", "not_stored",
 }
 
-func query(ctx context.Context, client db.Client, selector *sql.Selector) ([]*fs.ContentVersion, error) {
-	s, err := client.SchemaBuilder().Schema(fs.ContentVersionSchema)
+// store has the versions of all records.
+type store struct {
+	db.Client
+
+	// lock makes every read a locking one on MySQL. In a transaction that has read something
+	// before the records were locked, a plain read does not see what was stored since then.
+	// Elsewhere it is not needed, and there it would block the versions of other records.
+	lock bool
+}
+
+func (st store) build() *sql.DialectBuilder { return sql.Dialect(st.Dialect()) }
+
+func (st store) current(selector *sql.Selector) *sql.Selector {
+	if st.lock && st.Dialect() == dialect.MySQL {
+		selector.ForUpdate()
+	}
+
+	return selector
+}
+
+func (st store) query(ctx context.Context, selector *sql.Selector) ([]*fs.ContentVersion, error) {
+	s, err := st.SchemaBuilder().Schema(fs.ContentVersionSchema)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := entdbadapter.QueryStored(ctx, client, s, selector)
+	rows, err := entdbadapter.QueryStored(ctx, st.Client, s, st.current(selector))
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +72,7 @@ func query(ctx context.Context, client db.Client, selector *sql.Selector) ([]*fs
 func versionOf(row *entity.Entity) *fs.ContentVersion {
 	v := &fs.ContentVersion{
 		Table: row.GetString("table_name"), RecordID: row.GetString("record_id"), Action: row.GetString("action"),
-		ActorType: row.GetString("actor_type"), Data: row.GetString("data"), Hash: row.GetString("hash"),
+		ActorType: row.GetString("actor_type"), Data: row.GetString("data"), Hash: row.GetString("hash"), NotStored: row.GetString("not_stored"),
 	}
 	v.ID, _ = row.Get("id").(uuid.UUID)
 	v.Number, _ = row.Get("number").(int64)
@@ -71,12 +90,11 @@ func versionOf(row *entity.Entity) *fs.ContentVersion {
 	return v
 }
 
-// newest returns the newest version of each record that has one, without the data. A locking
-// read also sees what was stored since a transaction of MySQL has begun.
-func newest(ctx context.Context, client db.Client, table string, records []string, locking bool) (map[string]*fs.ContentVersion, error) {
+// newest returns the newest version of each record that has one, without the data.
+func (st store) newest(ctx context.Context, table string, records []string) (map[string]*fs.ContentVersion, error) {
 	result := make(map[string]*fs.ContentVersion, len(records))
 	for chunk := range slices.Chunk(records, readSize) {
-		build := sql.Dialect(client.Dialect())
+		build := st.build()
 		versions, inner := build.Table(fs.ContentVersionTable), build.Table(fs.ContentVersionTable)
 		last := build.Select(inner.C("record_id"), sql.As(sql.Max(inner.C("number")), "last_number")).From(inner).
 			Where(sql.And(sql.EQ(inner.C("table_name"), table), sql.In(inner.C("record_id"), anySlice(chunk)...))).
@@ -91,12 +109,9 @@ func newest(ctx context.Context, client db.Client, table string, records []strin
 				sql.EQ(versions.C("table_name"), table),
 				sql.ColumnsEQ(versions.C("number"), last.C("last_number")),
 			))
-		if locking && client.Dialect() == dialect.MySQL {
-			last.ForUpdate()
-			selector.ForUpdate()
-		}
+		st.current(last)
 
-		found, err := query(ctx, client, selector)
+		found, err := st.query(ctx, selector)
 		if err != nil {
 			return nil, err
 		}
@@ -108,19 +123,38 @@ func newest(ctx context.Context, client db.Client, table string, records []strin
 	return result, nil
 }
 
-func insert(ctx context.Context, client db.Client, versions []*fs.ContentVersion) error {
-	statement := sql.Dialect(client.Dialect()).Insert(fs.ContentVersionTable).Columns(append(slices.Clone(infoColumns), "data")...)
+// data returns the data of versions by their IDs.
+func (st store) data(ctx context.Context, versions []*fs.ContentVersion) (map[uuid.UUID]string, error) {
+	result := make(map[uuid.UUID]string, len(versions))
+	for chunk := range slices.Chunk(versions, readSize) {
+		ids := make([]any, 0, len(chunk))
+		for _, version := range chunk {
+			ids = append(ids, version.ID)
+		}
+		table := st.build().Table(fs.ContentVersionTable)
+		found, err := st.query(ctx, st.build().Select(table.C("id"), table.C("data")).From(table).Where(sql.In(table.C("id"), ids...)))
+		if err != nil {
+			return nil, err
+		}
+		for _, version := range found {
+			result[version.ID] = version.Data
+		}
+	}
+
+	return result, nil
+}
+
+func (st store) insert(ctx context.Context, versions []*fs.ContentVersion) error {
+	statement := st.build().Insert(fs.ContentVersionTable).Columns(append(slices.Clone(infoColumns), "data")...)
 	for _, v := range versions {
 		statement.Values(
-			v.ID, v.Table, v.RecordID, v.Number, v.Action, v.Draft, v.RestoredFrom, v.ActorID, v.ActorType, v.Size, v.Hash, *v.CreatedAt, v.Data,
+			v.ID, v.Table, v.RecordID, v.Number, v.Action, v.Draft, v.RestoredFrom, v.ActorID, v.ActorType, v.Size, v.Hash, *v.CreatedAt, v.NotStored, v.Data,
 		)
 	}
-	_, err := entdbadapter.ExecStored(ctx, client, statement)
+	_, err := entdbadapter.ExecStored(ctx, st.Client, statement)
 
 	return err
 }
-
-func isTaken(err error) bool { return sqlgraph.IsUniqueConstraintError(err) }
 
 // batches divides the versions into statements that every database accepts.
 func batches(versions []*fs.ContentVersion) [][]*fs.ContentVersion {
@@ -141,20 +175,16 @@ func batches(versions []*fs.ContentVersion) [][]*fs.ContentVersion {
 // remove deletes the versions that match. It reads their IDs first: on MySQL, a delete by other
 // columns also locks the gap to the versions of the next record. A predicate can be used only
 // once, so where makes a new one for each statement.
-func remove(ctx context.Context, client db.Client, where func() *sql.Predicate) (total int, err error) {
-	build := sql.Dialect(client.Dialect())
+func (st store) remove(ctx context.Context, where func() *sql.Predicate) (total int, err error) {
+	build := st.build()
 	for {
 		table := build.Table(fs.ContentVersionTable)
-		found, err := query(ctx, client, build.Select(table.C("id")).From(table).Where(where()).Limit(readSize))
+		found, err := st.query(ctx, build.Select(table.C("id")).From(table).Where(where()).Limit(readSize))
 		if err != nil || len(found) == 0 {
 			return total, err
 		}
 
-		ids := make([]any, 0, len(found))
-		for _, version := range found {
-			ids = append(ids, version.ID)
-		}
-		count, err := entdbadapter.ExecStored(ctx, client, build.Delete(fs.ContentVersionTable).Where(sql.In("id", ids...)))
+		count, err := st.removeVersions(ctx, found)
 		if err != nil {
 			return total, err
 		}
@@ -165,12 +195,31 @@ func remove(ctx context.Context, client db.Client, where func() *sql.Predicate) 
 	}
 }
 
+func (st store) removeVersions(ctx context.Context, versions []*fs.ContentVersion) (total int, err error) {
+	for chunk := range slices.Chunk(versions, readSize) {
+		ids := make([]any, 0, len(chunk))
+		for _, version := range chunk {
+			ids = append(ids, version.ID)
+		}
+		count, err := entdbadapter.ExecStored(ctx, st.Client, st.build().Delete(fs.ContentVersionTable).Where(sql.In("id", ids...)))
+		if err != nil {
+			return total, err
+		}
+		total += count
+	}
+
+	return total, nil
+}
+
+// ofRecords returns the condition for the versions of some records.
+func ofRecords(table string, records []string) *sql.Predicate {
+	return sql.And(sql.EQ("table_name", table), sql.In("record_id", anySlice(records)...))
+}
+
 // forget removes the history of records.
-func forget(ctx context.Context, client db.Client, table string, records []string) error {
+func (st store) forget(ctx context.Context, table string, records []string) error {
 	for chunk := range slices.Chunk(records, readSize) {
-		if _, err := remove(ctx, client, func() *sql.Predicate {
-			return sql.And(sql.EQ("table_name", table), sql.In("record_id", anySlice(chunk)...))
-		}); err != nil {
+		if _, err := st.remove(ctx, func() *sql.Predicate { return ofRecords(table, chunk) }); err != nil {
 			return err
 		}
 	}
@@ -179,9 +228,9 @@ func forget(ctx context.Context, client db.Client, table string, records []strin
 }
 
 // prune removes the versions up to a number for each record.
-func prune(ctx context.Context, client db.Client, table string, last map[string]int64) error {
+func (st store) prune(ctx context.Context, table string, last map[string]int64) error {
 	for chunk := range slices.Chunk(slices.Collect(maps.Keys(last)), pruneSize) {
-		if _, err := remove(ctx, client, func() *sql.Predicate {
+		if _, err := st.remove(ctx, func() *sql.Predicate {
 			conditions := make([]*sql.Predicate, 0, len(chunk))
 			for _, record := range chunk {
 				conditions = append(conditions, sql.And(sql.EQ("record_id", record), sql.LTE("number", last[record])))
@@ -193,6 +242,15 @@ func prune(ctx context.Context, client db.Client, table string, last map[string]
 	}
 
 	return nil
+}
+
+// HasTable reports whether there are versions of a table.
+func HasTable(ctx context.Context, client db.Client, name string) bool {
+	st := store{Client: client}
+	table := st.build().Table(fs.ContentVersionTable)
+	found, err := st.query(ctx, st.build().Select(table.C("id")).From(table).Where(sql.EQ(table.C("table_name"), name)).Limit(1))
+
+	return err == nil && len(found) > 0
 }
 
 func anySlice(values []string) []any {

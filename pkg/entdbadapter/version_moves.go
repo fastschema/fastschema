@@ -86,14 +86,11 @@ func (m *versionMoves) add(plan *atlasMigrate.Plan) {
 			changes = append(changes, change)
 			continue
 		}
-		// They belong to another table that had this name. MySQL also finds the versions of
-		// this one if only the case is different.
-		if !strings.EqualFold(from, to) {
-			changes = append(changes, &atlasMigrate.Change{
-				Cmd:     fmt.Sprintf("DELETE FROM %s WHERE %s = %s", m.name(fs.ContentVersionTable), m.name("table_name"), m.text(to)),
-				Comment: fmt.Sprintf("delete the versions of a former table %q", to),
-			})
-		}
+		// They belong to another table that had this name.
+		changes = append(changes, &atlasMigrate.Change{
+			Cmd:     fmt.Sprintf("DELETE FROM %s WHERE %s = %s", m.name(fs.ContentVersionTable), m.name("table_name"), m.text(to)),
+			Comment: fmt.Sprintf("delete the versions of a former table %q", to),
+		})
 		changes = append(changes, change, m.move(from, to))
 		m.tables[to], m.tables[from] = m.tables[from], false
 	}
@@ -108,7 +105,7 @@ func (m *versionMoves) back(plan *atlasMigrate.Plan) {
 	for _, change := range plan.Changes {
 		if rename, ok := change.Source.(*atlasSchema.RenameTable); ok {
 			from, to := rename.From.Name, rename.To.Name
-			if m.tables[from] && (!m.tables[to] || strings.EqualFold(from, to)) {
+			if m.tables[from] && !m.tables[to] {
 				changes = append(changes, m.move(from, to))
 				m.tables[to], m.tables[from] = true, false
 			}

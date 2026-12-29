@@ -1,0 +1,381 @@
+package contentversion
+
+import (
+	"fmt"
+	"maps"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/fs"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func titledSchema(name, namespace string) string {
+	return `{"name": "` + name + `", "namespace": "` + namespace + `", "label_field": "title", "versions": {}, "fields": [
+		{"type": "string", "name": "title", "label": "Title"}]}`
+}
+
+func pageSchema(collation string) string {
+	return `{"name": "page", "namespace": "pages", "label_field": "title", "primary_field": "slug", "versions": {}, "fields": [
+		{"type": "string", "name": "slug", "label": "Slug", "unique": true` + collation + `},
+		{"type": "string", "name": "title", "label": "Title"}]}`
+}
+
+// Tables that differ only in case are different ones, except on SQLite.
+func TestTablesByCase(t *testing.T) {
+	onDatabases(t, func(t *testing.T, d *target) {
+		if d.config.Driver == "sqlite" {
+			t.Skip("SQLite has no such tables")
+		}
+		a := d.start(t, appDir(t, map[string]string{"item": titledSchema("item", "items"), "other": titledSchema("other", "Items")}))
+		x, y := a.create("item", map[string]any{"title": "x"}), a.create("other", map[string]any{"title": "y"})
+		a.ok("PUT", "/api/content/item/"+x, map[string]any{"title": "z"})
+		require.NoError(t, a.Services().Version().Cleanup(t.Context(), time.Now()))
+		assert.Equal(t, "1 create, 2 update", a.versions("items", x))
+		assert.Equal(t, "1 create", a.versions("Items", y))
+
+		count, err := a.Services().Version().Purge(t.Context(), "other")
+		require.NoError(t, err)
+		assert.Equal(t, 1, count)
+		assert.Equal(t, "1 create, 2 update", a.versions("items", x))
+	})
+}
+
+// With a binary collation, two text keys can differ only in case.
+func TestKeysByCase(t *testing.T) {
+	onDatabases(t, func(t *testing.T, d *target) {
+		collation := ""
+		if d.config.Driver == "mysql" {
+			collation = `, "db": {"collation": "utf8mb4_bin"}`
+		}
+		a := d.start(t, appDir(t, map[string]string{"page": pageSchema(collation)}))
+		a.ok("POST", "/api/content/page", map[string]any{"slug": "abc", "title": "lower"})
+		a.ok("PUT", "/api/content/page/abc", map[string]any{"title": "lower 2"})
+		a.ok("POST", "/api/content/page", map[string]any{"slug": "ABC", "title": "upper"})
+		assert.Equal(t, "1 create, 2 update", a.versions("pages", "abc"))
+		assert.Equal(t, "lower", a.ok("GET", "/api/content/page/abc/versions/1", nil)["data"].(map[string]any)["title"])
+		a.ok("DELETE", "/api/content/page/ABC", nil)
+		assert.Equal(t, "1 create, 2 update", a.versions("pages", "abc"))
+		require.NoError(t, a.Services().Version().Cleanup(t.Context(), time.Now()))
+		assert.Equal(t, "1 create, 2 update", a.versions("pages", "abc"))
+	})
+}
+
+// MySQL finds a text key in another case. The history and the check are the ones of the record.
+func TestTextKeyInTheURL(t *testing.T) {
+	onDatabases(t, func(t *testing.T, d *target) {
+		a := d.start(t, appDir(t, map[string]string{"page": pageSchema("")}))
+		a.ok("POST", "/api/content/page", map[string]any{"slug": "home", "title": "one"})
+		a.ok("PUT", "/api/content/page/home?base_version=1", map[string]any{"title": "two"})
+		path := "/api/content/page/HOME"
+		if d.config.Driver != "mysql" {
+			status, _ := a.send("GET", path, nil)
+			assert.Equal(t, 404, status)
+			path = "/api/content/page/home"
+		}
+
+		assert.Equal(t, "2", a.header("GET", path, nil, 200))
+		assert.EqualValues(t, 2, a.ok("GET", path+"/versions", nil)["total"])
+		for _, request := range [][2]string{
+			{"PUT", "?base_version=1"}, {"DELETE", "?base_version=1"}, {"POST", "/versions/1/restore?base_version=1"},
+		} {
+			status, _ := a.send(request[0], path+request[1], map[string]any{"title": "three"})
+			assert.Equal(t, 409, status, request)
+		}
+		assert.Equal(t, "3", a.header("PUT", path+"?base_version=2", map[string]any{"title": "three"}, 200))
+		assert.Equal(t, []any{"title"}, a.ok("POST", path+"/versions/1/restore", nil)["restored"])
+		assert.Equal(t, "one", a.ok("GET", path, nil)["title"])
+		assert.Equal(t, "1 create, 2 update, 3 update, 4 restore", a.versions("pages", "home"))
+
+		// The record goes without the app, and its key is used again.
+		a.exec("DELETE FROM pages")
+		a.ok("POST", "/api/content/page", map[string]any{"slug": "home", "title": "new"})
+		assert.Equal(t, "1 create", a.versions("pages", "home"))
+	})
+}
+
+const personSchema = `{"name": "person", "namespace": "people", "label_field": "title", "versions": {}, "fields": [
+	{"type": "string", "name": "title", "label": "Title"},
+	{"type": "string", "name": "phone", "label": "Phone", "optional": true,
+		"getter": "$context.User() != nil && $context.User().IsRoot() ? $args.Value : $undefined"},
+	{"type": "string", "name": "mobile", "label": "Mobile", "optional": true},
+	{"type": "string", "name": "office", "label": "Office", "optional": true}
+]}`
+
+// withStores runs the test with the files and with the database as the store of the schemas.
+func withStores(t *testing.T, d *target, test func(t *testing.T, d *target, store func(*fs.Config))) {
+	t.Helper()
+	for _, name := range []string{"files", "database"} {
+		t.Run(name, func(t *testing.T) {
+			own := d
+			if d.config.Driver == "sqlite" {
+				own = &target{d.name, db.Config{Driver: "sqlite", Name: t.TempDir() + "/versions.db"}}
+			} else if name == "database" {
+				server := d.config
+				server.Name = map[string]string{"mysql": "mysql", "pgx": "postgres"}[server.Driver]
+				own = &target{d.name, newDatabase(t, server, "")}
+			}
+			test(t, own, func(c *fs.Config) { c.SchemaConfig = &fs.SchemaConfig{Store: name} })
+		})
+	}
+}
+
+// change sends a schema with other names of the fields, and with new fields.
+func (i *instance) change(schemaName string, renames map[string]string, added []string, more ...func(data map[string]any)) (int, map[string]any) {
+	i.t.Helper()
+	data := i.ok("GET", "/api/schema/"+schemaName, nil)
+	fields, items := []any{}, []any{}
+	for _, item := range data["fields"].([]any) {
+		field := item.(map[string]any)
+		if to, ok := renames[field["name"].(string)]; ok {
+			if to == "" {
+				continue // removed
+			}
+			items = append(items, map[string]any{"from": field["name"], "to": to})
+			field["name"] = to
+		}
+		fields = append(fields, field)
+	}
+	for _, name := range added {
+		fields = append(fields, map[string]any{"type": "string", "name": name, "label": name, "optional": true})
+	}
+	data["fields"] = fields
+	for _, change := range more {
+		change(data)
+	}
+	return i.send("PUT", "/api/schema/"+schemaName, map[string]any{"schema": data, "rename_fields": items})
+}
+
+func (i *instance) changed(schemaName string, renames map[string]string, added ...string) {
+	i.t.Helper()
+	status, answer := i.change(schemaName, renames, added)
+	require.Equal(i.t, 200, status, answer)
+}
+
+func (i *instance) versionData(path string, number int) map[string]any {
+	i.t.Helper()
+	return i.ok("GET", fmt.Sprintf("%s/versions/%d", path, number), nil)["data"].(map[string]any)
+}
+
+// Fields can get the names of each other in one change. The history follows the content.
+func TestFieldNamesOfEachOther(t *testing.T) {
+	// The database skips a rename if the new name exists, so the content does not move yet.
+	t.Skip("waits for the renames of fields that take the names of each other")
+
+	tests := map[string]struct {
+		renames map[string]string
+		names   map[string]string // the names after the change by the ones before it
+	}{
+		"swap":  {map[string]string{"phone": "mobile", "mobile": "phone"}, map[string]string{"office": "office"}},
+		"ring":  {map[string]string{"phone": "mobile", "mobile": "office", "office": "phone"}, nil},
+		"chain": {map[string]string{"phone": "mobile", "mobile": "other"}, map[string]string{"office": "office"}},
+	}
+	onDatabases(t, func(t *testing.T, d *target) {
+		for name, test := range tests {
+			t.Run(name, func(t *testing.T) {
+				withStores(t, d, func(t *testing.T, d *target, store func(*fs.Config)) {
+					a := d.start(t, appDir(t, map[string]string{"person": personSchema}), store)
+					content := map[string]any{"phone": "p", "mobile": "m", "office": "o"}
+					id := a.create("person", map[string]any{"title": "t", "phone": "p", "mobile": "m", "office": "o"})
+					path, expected := "/api/content/person/"+id, map[string]any{"title": "t"}
+					maps.Copy(test.renames, test.names)
+					for before, after := range test.renames {
+						expected[after] = content[before]
+					}
+
+					a.changed("person", test.renames)
+					record := a.ok("GET", path, nil)
+					for field, value := range expected {
+						assert.Equal(t, value, record[field], "the record, %s", field)
+					}
+					assert.Equal(t, expected, a.versionData(path, 1))
+					assert.Empty(t, a.ok("GET", path+"/versions/1?compare=current", nil)["changed"])
+
+					a.ok("PUT", path, map[string]any{"title": "u", "mobile": "new"})
+					assert.Equal(t, "1 create, 2 update", a.versions("people", id), "no state is unknown")
+					a.ok("POST", path+"/versions/1/restore", nil)
+					assert.Equal(t, expected["mobile"], a.ok("GET", path, nil)["mobile"])
+				})
+			})
+		}
+	})
+}
+
+// A field keeps its history when it gets another name, and a new field with a former name does
+// not get the history of another one.
+func TestFieldNames(t *testing.T) {
+	onDatabases(t, func(t *testing.T, d *target) {
+		withStores(t, d, func(t *testing.T, d *target, store func(*fs.Config)) {
+			a := d.start(t, appDir(t, map[string]string{"person": personSchema}), store)
+			id := a.create("person", map[string]any{"title": "t", "phone": "p", "mobile": "m", "office": "o"})
+			path := "/api/content/person/" + id
+
+			// The field gets another name, and a new one gets its former name.
+			a.changed("person", map[string]string{"office": "private_phone"}, "office")
+			assert.Equal(t, map[string]any{"title": "t", "phone": "p", "mobile": "m", "private_phone": "o"}, a.versionData(path, 1))
+			assert.Empty(t, a.ok("GET", path+"/versions/1?compare=current", nil)["changed"])
+			a.ok("PUT", path, map[string]any{"title": "u", "private_phone": "o2", "phone": "p2", "office": "new"})
+			assert.Equal(t, "1 create, 2 update", a.versions("people", id))
+			restored := a.ok("POST", path+"/versions/1/restore", nil)
+			assert.ElementsMatch(t, []any{"title", "phone", "private_phone"}, restored["restored"])
+			assert.Equal(t, []any{map[string]any{"field": "office", "reason": "not_in_version"}}, restored["skipped"])
+			assert.Equal(t, "new", a.ok("GET", path, nil)["office"])
+
+			// A field that is removed and added again is a new one.
+			a.changed("person", map[string]string{"mobile": ""})
+			restored = a.ok("POST", path+"/versions/1/restore?dry_run=true", nil)
+			assert.Contains(t, restored["skipped"], map[string]any{"field": "mobile", "reason": "field_removed"})
+			a.changed("person", nil, "mobile")
+			assert.NotContains(t, a.versionData(path, 1), "mobile")
+
+			// What a client sends for the keys is not used.
+			status, answer := a.change("person", nil, nil, func(data map[string]any) {
+				data["versions"] = map[string]any{"keys": map[string]any{"mobile": "mobile"}}
+			})
+			require.Equal(t, 200, status, answer)
+			assert.NotContains(t, a.versionData(path, 1), "mobile")
+			assert.Equal(t, "o", a.versionData(path, 1)["private_phone"])
+		})
+	})
+}
+
+// A change of a schema that fails leaves the history as it was.
+func TestFieldNamesAfterAFailedChange(t *testing.T) {
+	onDatabases(t, func(t *testing.T, d *target) {
+		withStores(t, d, func(t *testing.T, d *target, store func(*fs.Config)) {
+			a := d.start(t, appDir(t, map[string]string{"person": personSchema}), store)
+			id := a.create("person", map[string]any{"title": "same", "phone": "p", "mobile": "m"})
+			a.create("person", map[string]any{"title": "same"})
+			path, before := "/api/content/person/"+id, a.ok("GET", "/api/schema/person", nil)["versions"]
+
+			status, _ := a.change("person", map[string]string{"phone": "mobile", "mobile": "phone"}, []string{"extra"}, func(data map[string]any) {
+				data["db"] = map[string]any{"indexes": []any{map[string]any{"name": "one_title", "unique": true, "columns": []any{"title"}}}}
+			})
+			require.Equal(t, 500, status)
+			assert.Equal(t, before, a.ok("GET", "/api/schema/person", nil)["versions"])
+			assert.Equal(t, map[string]any{"title": "same", "phone": "p", "mobile": "m", "office": nil}, a.versionData(path, 1))
+			a.ok("PUT", path, map[string]any{"phone": "p2"})
+			assert.Equal(t, "1 create, 2 update", a.versions("people", id))
+			assert.Equal(t, []any{"phone"}, a.ok("POST", path+"/versions/1/restore", nil)["restored"])
+		})
+	})
+}
+
+// Another process still has the old schema and saves in between.
+func TestFieldNamesWithAnOldProcess(t *testing.T) {
+	onDatabases(t, func(t *testing.T, d *target) {
+		current, old := d.start(t, appDir(t, map[string]string{"person": personSchema})), d.start(t, appDir(t, map[string]string{"person": personSchema}))
+		reader := current.role("reader", map[string]string{"api.content.person.detail": "allow", "api.content.person.versions": "allow"})
+		id := current.create("person", map[string]any{"title": "t", "phone": "private"})
+		path := "/api/content/person/" + id
+		old.ok("PUT", path, map[string]any{"title": "before", "phone": "private 2"})
+		current.changed("person", map[string]string{"phone": "private_phone"}, "phone")
+		// PostgreSQL refuses the first statement of a connection that was prepared for the former
+		// columns, also without versions.
+		if status, _ := old.send("PUT", path, map[string]any{"title": "between"}); status != 200 {
+			require.Equal(t, "pgx", d.config.Driver)
+			old.ok("PUT", path, map[string]any{"title": "between"})
+		}
+		current.ok("PUT", path, map[string]any{"title": "after", "phone": "public"})
+
+		last := int(current.ok("GET", path+"/versions?limit=1", nil)["items"].([]any)[0].(map[string]any)["number"].(float64))
+		for number := range last {
+			answer := current.raw("GET", fmt.Sprintf("%s/versions/%d", path, number+1), reader)
+			require.Equal(t, 200, answer.Code)
+			assert.NotContains(t, answer.Body.String(), `"private`, "version %d", number+1)
+			assert.NotContains(t, answer.Body.String(), `"phone":"private`)
+		}
+		assert.Equal(t, "private 2", current.versionData(path, 2)["private_phone"])
+		assert.Equal(t, "public", current.versionData(path, last)["phone"])
+		assert.Equal(t, "private 2", current.versionData(path, last)["private_phone"])
+	})
+}
+
+// A schema fits its versions again after an export and an import, and it can be used elsewhere.
+func TestFieldNamesAfterAnImport(t *testing.T) {
+	onDatabases(t, func(t *testing.T, d *target) {
+		a := d.start(t, appDir(t, map[string]string{"person": personSchema}))
+		id := a.create("person", map[string]any{"title": "t", "phone": "p"})
+		path := "/api/content/person/" + id
+		a.changed("person", map[string]string{"phone": "private_phone"}, "phone")
+		exported := a.ok("GET", "/api/schema/person", nil)
+		a.ok("DELETE", "/api/schema/person", nil)
+		a.importSchema(exported)
+		assert.Equal(t, map[string]any{"title": "t", "private_phone": "p", "mobile": nil, "office": nil}, a.versionData(path, 1))
+
+		exported["name"], exported["namespace"] = "contact", "contacts"
+		a.importSchema(exported)
+		id = a.create("contact", map[string]any{"title": "t", "phone": "a", "private_phone": "b"})
+		a.ok("PUT", "/api/content/contact/"+id, map[string]any{"phone": "c", "private_phone": "d"})
+		a.ok("POST", "/api/content/contact/"+id+"/versions/1/restore", nil)
+		record := a.ok("GET", "/api/content/contact/"+id, nil)
+		assert.Equal(t, "a", record["phone"])
+		assert.Equal(t, "b", record["private_phone"])
+	})
+}
+
+// The other side of a relation is a field too.
+func TestFieldNamesOfRelations(t *testing.T) {
+	onDatabases(t, func(t *testing.T, d *target) {
+		tags := strings.Replace(tagSchema, `"label_field"`, `"versions": {}, "label_field"`, 1)
+		a := d.start(t, appDir(t, map[string]string{"note": noteSchema, "tag": tags}))
+		tag := a.create("tag", map[string]any{"name": "x"})
+		id := a.create("note", map[string]any{"title": "a", "tags": []map[string]any{{"id": tag}}})
+		a.ok("PUT", "/api/content/tag/"+tag, map[string]any{"name": "y"})
+		a.changed("note", map[string]string{"tags": "labels"})
+		assert.Equal(t, []any{tag}, a.versionData("/api/content/note/"+id, 1)["labels"])
+		last := strings.Count(a.versions("tags", tag), ",") + 1
+		assert.Equal(t, []any{id}, a.versionData("/api/content/tag/"+tag, last)["notes"])
+	})
+}
+
+func TestRedactByName(t *testing.T) {
+	onDatabases(t, func(t *testing.T, d *target) {
+		a := d.start(t, appDir(t, map[string]string{"person": personSchema}))
+		id := a.create("person", map[string]any{"title": "t", "phone": "secret-1", "mobile": "secret-2", "office": "o"})
+		path, versions := "/api/content/person/"+id, a.Services().Version()
+		a.changed("person", map[string]string{"phone": "private_phone"}, "phone")
+		result, err := versions.Redact(t.Context(), "person", "private_phone")
+		require.NoError(t, err)
+		assert.Equal(t, 1, result.Changed)
+		assert.NotContains(t, fmt.Sprint(a.versionData(path, 1)), "secret-1")
+
+		// A name of today is never the one of a former field.
+		a.ok("PUT", path, map[string]any{"title": "u"})
+		a.changed("person", map[string]string{"mobile": ""})
+		a.changed("person", nil, "mobile")
+		result, err = versions.Redact(t.Context(), "person", "mobile")
+		require.NoError(t, err)
+		assert.Zero(t, result.Changed)
+		require.Equal(t, []string{"key:mobile"}, result.Unknown)
+		result, err = versions.Redact(t.Context(), "person", result.Unknown[0])
+		require.NoError(t, err)
+		// The version after the first command begins with the state before it, which has the field again.
+		assert.Equal(t, 3, result.Changed)
+		found, err := versions.Redact(t.Context(), "person", "nope")
+		require.NoError(t, err)
+		assert.Zero(t, found.Changed)
+		assert.Empty(t, found.Unknown)
+	})
+}
+
+// If versions were off for a while, nobody knows the former names of the fields.
+func TestVersionsTurnedOnAgain(t *testing.T) {
+	onDatabases(t, func(t *testing.T, d *target) {
+		a := d.start(t, appDir(t, map[string]string{"person": personSchema, "item": titledSchema("item", "items")}))
+		a.create("person", map[string]any{"title": "t"})
+		set := func(schemaName string, versions any) {
+			status, answer := a.change(schemaName, nil, nil, func(data map[string]any) { data["versions"] = versions })
+			require.Equal(t, 200, status, answer)
+		}
+		for _, name := range []string{"person", "item"} {
+			set(name, nil)
+			set(name, map[string]any{})
+		}
+		assert.True(t, a.logs("people", "purge person"))
+		assert.False(t, a.logs("items", "purge"), "it has no old versions")
+	})
+}

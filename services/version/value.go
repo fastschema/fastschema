@@ -4,7 +4,9 @@ import (
 	"encoding/base64"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/fastschema/fastschema/entity"
@@ -12,9 +14,33 @@ import (
 	"github.com/google/uuid"
 )
 
-// Decode returns the values of the data of a version by the names of the fields.
-func Decode(data string) (map[string]any, error) {
-	value, err := entity.DecodeJSON([]byte(data))
+// Values returns the values of the data of a version by the names that the fields have now, and
+// the former names of fields that the schema does not have anymore.
+func Values(s *schema.Schema, data string) (map[string]any, []string, error) {
+	stored, err := decode([]byte(data))
+	if err != nil {
+		return nil, nil, err
+	}
+
+	values, removed, names := make(map[string]any, len(stored)), []string{}, s.VersionFields()
+	for key, value := range stored {
+		if name, ok := names[key]; ok {
+			values[name] = value
+			continue
+		}
+		// It would be confusing if there is a new field with this name.
+		if name, _, _ := strings.Cut(key, "#"); !s.HasField(name) {
+			removed = append(removed, name)
+		}
+	}
+	slices.Sort(removed)
+
+	return values, slices.Compact(removed), nil
+}
+
+// decode returns the values by their keys.
+func decode(data []byte) (map[string]any, error) {
+	value, err := entity.DecodeJSON(data)
 	if err != nil {
 		return nil, fmt.Errorf("the data of the version cannot be read: %w", err)
 	}

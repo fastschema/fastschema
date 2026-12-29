@@ -54,8 +54,15 @@ type Link struct {
 	TargetID any
 }
 
-// StoredLinks returns the links of records by a many-to-many relation, sorted by their IDs.
-func StoredLinks(ctx context.Context, client db.Client, relation *schema.Relation, ids []any) ([]Link, error) {
+// StoredLinks returns the links of records by a many-to-many relation, sorted by their IDs. The
+// caller can change the query, for example to lock the rows.
+func StoredLinks(
+	ctx context.Context,
+	client db.Client,
+	relation *schema.Relation,
+	ids []any,
+	change func(*sql.Selector) *sql.Selector,
+) ([]Link, error) {
 	adapter, ok := client.(EntAdapter)
 	if !ok {
 		return nil, errNoAdapter
@@ -79,9 +86,9 @@ func StoredLinks(ctx context.Context, client db.Client, relation *schema.Relatio
 
 	builder := sql.Dialect(client.Dialect())
 	table := builder.Table(edge.Table)
-	query, args := builder.Select(table.C(own), table.C(target)).From(table).
+	query, args := change(builder.Select(table.C(own), table.C(target)).From(table).
 		Where(sql.In(table.C(own), ids...)).
-		OrderBy(table.C(own), table.C(target)).
+		OrderBy(table.C(own), table.C(target))).
 		Query()
 	rows, owners, err := queryEntities(ctx, adapter.Driver(), relation.JunctionSchema, ownField, query, args)
 	if err != nil {

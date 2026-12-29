@@ -43,6 +43,7 @@ func (ss *SchemaService) Create(c fs.Context, newSchemaData *schema.Schema) (*sc
 	}); err != nil {
 		return nil, err
 	}
+	ss.warnAboutOldVersions(c, newSchemaData)
 
 	return newSchemaData, nil
 }

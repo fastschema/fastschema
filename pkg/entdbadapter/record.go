@@ -70,7 +70,7 @@ func (m *Mutation) record(
 		return statement(entAdapter.Driver())
 	}
 
-	mutation.Schema = m.model.schema
+	mutation.Schema, mutation.Nested = m.model.schema, m.client.IsTx()
 	for _, recorder := range recorders {
 		if observer, ok := recorder.(db.MutationObserver); ok {
 			defer observer.Begin(mutation)()

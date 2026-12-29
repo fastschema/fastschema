@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"entgo.io/ent/dialect/sql"
 	"github.com/fastschema/fastschema/fs"
@@ -21,96 +23,112 @@ const redactSize = 20
 // tableOf returns the table of a schema. The history of a schema that does not exist anymore
 // is found with the name of its table.
 func (vs *VersionService) tableOf(ctx context.Context, name string) (string, *schema.Schema, error) {
-	client := vs.app.DB()
-	for _, s := range client.SchemaBuilder().Schemas() {
+	for _, s := range vs.app.DB().SchemaBuilder().Schemas() {
 		if s.Name == name {
 			return s.Namespace, s, nil
 		}
 	}
 
-	table := sql.Dialect(client.Dialect()).Table(fs.ContentVersionTable)
-	found, err := query(ctx, client, sql.Dialect(client.Dialect()).Select(table.C("id")).From(table).
-		Where(sql.EQ(table.C("table_name"), name)).Limit(1))
-	if err != nil {
-		return "", nil, vs.Error(ctx, err)
-	}
-	if len(found) == 0 {
+	if !HasTable(ctx, vs.app.DB(), name) {
+		if !vs.IsReady(ctx) {
+			return "", nil, vs.Error(ctx, errors.New("the table for versions does not exist"))
+		}
 		return "", nil, fmt.Errorf("there is no schema %s, and no versions of a table with this name", name)
 	}
 
 	return name, nil, nil
 }
 
-// Redact removes a field from all versions of a schema and returns how many had it. The
-// field does not need to exist anymore. Stored is true if the next versions have it again.
-func (vs *VersionService) Redact(ctx context.Context, schemaName, field string) (changed int, stored bool, err error) {
+// keyPrefix marks a key of the versions for Redact, which can also be the name of another field.
+const keyPrefix = "key:"
+
+// Redacted is the result of Redact.
+type Redacted struct {
+	Changed int      // the versions that had the field
+	Stored  bool     // the next versions have it again
+	Unknown []string // the fields in the versions that the schema does not have, as names for Redact
+}
+
+// Redact removes a field from all versions of a schema. The name is the one that the field has
+// now. A field that does not exist anymore has the name of Redacted.Unknown.
+func (vs *VersionService) Redact(ctx context.Context, schemaName, field string) (*Redacted, error) {
 	table, s, err := vs.tableOf(ctx, schemaName)
 	if err != nil {
-		return 0, false, err
+		return nil, err
 	}
-	names := []string{field}
+	key, isKey := strings.CutPrefix(field, keyPrefix)
+	result, names, unknown := &Redacted{}, map[string]string{}, map[string]bool{}
 	if s != nil {
-		current := s.Field(field)
-		if current != nil && current.Relation != nil && current.Relation.HasFKs() {
-			names = append(names, current.Relation.SourceColumn)
+		names = s.VersionFields()
+		if !isKey {
+			key = s.VersionKey(field)
+			// Without such a field, the key is the one of a former field or of another one.
+			if !s.HasField(field) {
+				key = ""
+			}
 		}
-		stored = s.Versions != nil && slices.ContainsFunc(names, func(name string) bool {
-			current := s.Field(name)
-			return current != nil && vs.Stores(s, current)
-		})
+		current := s.Field(names[key])
+		result.Stored = s.Versions != nil && current != nil && vs.Stores(s, current)
 	}
 
-	client, last := vs.app.DB(), uuid.Nil
-	build := sql.Dialect(client.Dialect())
+	st, last := vs.store(), uuid.Nil
 	for {
-		versions := build.Table(fs.ContentVersionTable)
-		page, err := query(ctx, client, build.Select(versions.C("id"), versions.C("data")).From(versions).
+		versions := st.build().Table(fs.ContentVersionTable)
+		page, err := st.query(ctx, st.build().Select(versions.C("id"), versions.C("data")).From(versions).
 			Where(sql.And(sql.EQ(versions.C("table_name"), table), sql.GT(versions.C("id"), last))).
 			OrderBy(versions.C("id")).Limit(redactSize))
 		if err != nil {
-			return changed, stored, vs.Error(ctx, err)
+			return nil, vs.Error(ctx, err)
 		}
 		for _, version := range page {
 			last = version.ID
-			data, ok, err := without(version.Data, names)
+			changed, err := st.redact(ctx, version, key, func(key string) {
+				if names[key] == "" {
+					unknown[keyPrefix+key] = true
+				}
+			})
 			if err != nil {
-				return changed, stored, fmt.Errorf("version %s: %w", version.ID, err)
+				return nil, fmt.Errorf("version %s: %w", version.ID, err)
 			}
-			if !ok {
-				continue
+			if changed {
+				result.Changed++
 			}
-			hash := sha256.Sum256(data)
-			count, err := entdbadapter.ExecStored(ctx, client, build.Update(fs.ContentVersionTable).
-				Set("data", string(data)).Set("size", len(data)).Set("hash", hex.EncodeToString(hash[:])).
-				Where(sql.EQ("id", version.ID)))
-			if err != nil {
-				return changed, stored, err
-			}
-			changed += count
 		}
 		if len(page) < redactSize {
-			return changed, stored, nil
+			result.Unknown = slices.Sorted(maps.Keys(unknown))
+			return result, nil
 		}
 	}
 }
 
-// without returns the data of a version without some fields, and false if it has none of them.
-func without(data string, names []string) ([]byte, bool, error) {
-	if data == "" {
-		return nil, false, nil
+// redact removes a key from a version, and calls the function for the other ones.
+func (st store) redact(ctx context.Context, version *fs.ContentVersion, key string, other func(key string)) (bool, error) {
+	if version.Data == "" {
+		return false, nil
 	}
-	values, err := Decode(data)
+	values, err := decode([]byte(version.Data))
 	if err != nil {
-		return nil, false, err
+		return false, err
 	}
-	count := len(values)
-	maps.DeleteFunc(values, func(name string, _ any) bool { return slices.Contains(names, name) })
-	if len(values) == count {
-		return nil, false, nil
+	_, found := values[key]
+	delete(values, key)
+	for key := range values {
+		other(key)
 	}
-	encoded, err := encode(values)
+	if !found {
+		return false, nil
+	}
 
-	return encoded, true, err
+	data, err := encode(values)
+	if err != nil {
+		return false, err
+	}
+	hash := sha256.Sum256(data)
+	count, err := entdbadapter.ExecStored(ctx, st.Client, st.build().Update(fs.ContentVersionTable).
+		Set("data", string(data)).Set("size", len(data)).Set("hash", hex.EncodeToString(hash[:])).
+		Where(sql.EQ("id", version.ID)))
+
+	return count > 0, err
 }
 
 // Purge deletes all versions of a schema.
@@ -119,7 +137,7 @@ func (vs *VersionService) Purge(ctx context.Context, schemaName string) (int, er
 	if err != nil {
 		return 0, err
 	}
-	count, err := remove(ctx, vs.app.DB(), func() *sql.Predicate { return sql.EQ("table_name", table) })
+	count, err := vs.store().remove(ctx, func() *sql.Predicate { return sql.EQ("table_name", table) })
 	if err != nil {
 		return count, vs.Error(ctx, err)
 	}

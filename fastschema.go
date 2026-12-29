@@ -525,10 +525,10 @@ func (a *App) CreateOpenAPISpec(overrides ...bool) ([]byte, error) {
 	overrides = append(overrides, false)
 
 	if a.openAPISpec == nil || overrides[0] {
-		resources := a.Resources()
+		// The document does not have all resources, and it has some of its own.
+		resources := a.Resources().Clone()
 		if a.config.MCPConfig.IsEnabled() {
 			// Its messages are described by its own protocol.
-			resources = resources.Clone()
 			resources.Find("api").Remove("mcp")
 		}
 

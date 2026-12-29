@@ -32,8 +32,10 @@ type ContentVersion struct {
 	// Table is the table of the record and not the name of its schema: the history belongs
 	// to the rows. A schema that gets another name keeps it, and a table that gets another
 	// name takes it along in the same migration.
-	Table    string `json:"table_name" fs:"size=255"`
-	RecordID string `json:"record_id" fs:"size=255"`
+	//
+	// Two tables or keys can differ only in case, so MySQL must not ignore it.
+	Table    string `json:"table_name" fs:"size=255" fs.db:"{'collation': 'utf8mb4_bin'}"`
+	RecordID string `json:"record_id" fs:"size=255" fs.db:"{'collation': 'utf8mb4_bin'}"`
 	Number   int64  `json:"number"` // 1, 2, 3 for every record
 
 	Action string `json:"action" fs:"size=20"`
@@ -45,7 +47,10 @@ type ContentVersion struct {
 
 	// Data is a JSON object with the values as they are in the table. It is empty if it was
 	// too large, but Size is still its number of bytes, and Hash its SHA-256.
-	Data      string     `json:"data" fs:"type=text"`
+	Data string `json:"data" fs:"type=text"`
+	// NotStored is a JSON list of the fields that have changed although no version has them: the
+	// key of an excluded field, and "" for the other ones.
+	NotStored string     `json:"not_stored" fs:"type=text"`
 	Size      int64      `json:"size"`
 	Hash      string     `json:"hash" fs:"size=64"`
 	CreatedAt *time.Time `json:"created_at"`

@@ -103,7 +103,8 @@ func (i *instance) fill(name string) []any {
 }
 
 // size fills the table with copies of the first versions, until each record has as many as are
-// kept. This is faster than so many updates, and the rows are the same. On SQLite, which only knows the size of the file, it is what the file grows by.
+// kept. This is faster than so many updates, and the rows are the same. SQLite only knows the size
+// of the file, so there it is what the file grows by.
 func (i *instance) size() string {
 	i.t.Helper()
 	client := i.DB().DB()
@@ -164,9 +165,9 @@ func (i *instance) addVersions(versions []storedVersion) {
 	for number := range measuredVersions {
 		for chunk := range slices.Chunk(versions, 100) {
 			statement := sql.Dialect(i.DB().Dialect()).Insert("_content_versions").Columns("id", "table_name", "record_id", "number",
-				"action", "draft", "restored_from", "actor_id", "actor_type", "size", "hash", "created_at", "data")
+				"action", "draft", "restored_from", "actor_id", "actor_type", "size", "hash", "created_at", "not_stored", "data")
 			for _, v := range chunk {
-				statement.Values(uuid.Must(uuid.NewV7()), "notes", v.record, number+1, "update", false, 0, actor, "user", v.size, v.hash, created, v.data)
+				statement.Values(uuid.Must(uuid.NewV7()), "notes", v.record, number+1, "update", false, 0, actor, "user", v.size, v.hash, created, "", v.data)
 			}
 			query, args := statement.Query()
 			_, err := tx.Exec(query, args...)

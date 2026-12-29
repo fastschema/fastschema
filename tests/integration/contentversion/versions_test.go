@@ -121,8 +121,8 @@ func TestRenames(t *testing.T) {
 				a := d.start(t, appDir(t, both), func(c *fs.Config) { c.SchemaConfig = &fs.SchemaConfig{Store: store} })
 				id := a.create("note", map[string]any{"title": "a", "body": "x"})
 				a.ok("PUT", "/api/content/note/"+id, map[string]any{"title": "b"})
-				a.exec("INSERT INTO _content_versions (id, table_name, record_id, number, action, draft, restored_from, actor_type, data, size, hash, created_at)" +
-					" VALUES ('0190a000-0000-7000-8000-000000000001', 'memos', 'former', 1, 'create', false, 0, 'system', '{}', 2, '', '2026-01-02 03:04:05')")
+				a.exec("INSERT INTO _content_versions (id, table_name, record_id, number, action, draft, restored_from, actor_type, data, not_stored, size, hash, created_at)" +
+					" VALUES ('0190a000-0000-7000-8000-000000000001', 'memos', 'former', 1, 'create', false, 0, 'system', '{}', '', 2, '', '2026-01-02 03:04:05')")
 
 				current := a.ok("GET", "/api/schema/note", nil)
 				renamed := func(change func(data map[string]any)) map[string]any {
@@ -165,8 +165,8 @@ func TestCleanup(t *testing.T) {
 		id, orphan := a.create("note", map[string]any{"title": "a"}), a.create("note", map[string]any{"title": "x"})
 		a.ok("PUT", "/api/content/note/"+id, map[string]any{"title": "b"})
 		a.ok("PUT", "/api/content/note/"+id, map[string]any{"title": "c"})
-		a.exec("INSERT INTO _content_versions (id, table_name, record_id, number, action, draft, restored_from, actor_type, data, size, hash, created_at)" +
-			" VALUES ('0190a000-0000-7000-8000-000000000001', 'gone', 'r', 1, 'create', false, 0, 'system', '{}', 2, '', '" +
+		a.exec("INSERT INTO _content_versions (id, table_name, record_id, number, action, draft, restored_from, actor_type, data, not_stored, size, hash, created_at)" +
+			" VALUES ('0190a000-0000-7000-8000-000000000001', 'gone', 'r', 1, 'create', false, 0, 'system', '{}', '', 2, '', '" +
 			time.Now().UTC().Format("2006-01-02 15:04:05") + "')")
 		a.exec("DELETE FROM notes WHERE title = 'x'")
 		versions := a.Services().Version()
@@ -191,12 +191,12 @@ func TestAdmin(t *testing.T) {
 			a.ok("PUT", path, map[string]any{"views": i})
 		}
 		versions := a.Services().Version()
-		changed, stored, err := versions.Redact(t.Context(), "note", "body")
+		redacted, err := versions.Redact(t.Context(), "note", "body")
 		require.NoError(t, err)
-		assert.Equal(t, 5, changed)
-		assert.True(t, stored)
+		assert.Equal(t, 5, redacted.Changed)
+		assert.True(t, redacted.Stored)
 		assert.NotContains(t, a.ok("GET", path+"/versions/2", nil)["data"], "body")
-		_, _, err = versions.Redact(t.Context(), "nope", "body")
+		_, err = versions.Redact(t.Context(), "nope", "body")
 		require.Error(t, err)
 
 		count, err := versions.Purge(t.Context(), "note")

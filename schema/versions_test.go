@@ -30,7 +30,7 @@ func TestSchemaVersions(t *testing.T) {
 	assert.Contains(t, string(content), `"versions":{"keep":5,"exclude":["note"]}`)
 
 	s.Fields = s.Fields[:1]
-	s.ForgetExcluded()
+	s.ForgetRemoved()
 	assert.Empty(t, s.Versions.Exclude)
 
 	without, err := NewSchemaFromJSON(versionedJSON("post", "null", ""))

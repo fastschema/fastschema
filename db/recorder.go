@@ -26,6 +26,9 @@ type RecordedMutation struct {
 	Data *entity.Entity
 	// Originals are the records before an update or a delete.
 	Originals []*entity.Entity
+	// Nested is true in a transaction that was open before the mutation. It can have read
+	// something already, and MySQL shows it the same state again.
+	Nested bool
 }
 
 // MutationRecorder stores something about a mutation that must be there if, and only

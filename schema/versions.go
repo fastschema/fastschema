@@ -2,6 +2,7 @@ package schema
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -13,6 +14,8 @@ type SchemaVersions struct {
 	Keep int `json:"keep,omitempty"`
 	// Exclude are the names of fields that are never stored in a version.
 	Exclude []string `json:"exclude,omitempty"`
+	// Keys are set by the server when a field is added or gets another name, see VersionKey.
+	Keys map[string]string `json:"keys,omitempty"`
 }
 
 // Clone returns a copy of the settings.
@@ -21,19 +24,13 @@ func (v *SchemaVersions) Clone() *SchemaVersions {
 		return nil
 	}
 
-	return &SchemaVersions{Keep: v.Keep, Exclude: slices.Clone(v.Exclude)}
+	return &SchemaVersions{Keep: v.Keep, Exclude: slices.Clone(v.Exclude), Keys: maps.Clone(v.Keys)}
 }
 
 // Excludes reports whether the field of the schema is never stored in a version. The
 // foreign key column of a relation belongs to its field.
 func (v *SchemaVersions) Excludes(s *Schema, name string) bool {
-	if v == nil || slices.Contains(v.Exclude, name) {
-		return true
-	}
-
-	return slices.ContainsFunc(s.Fields, func(f *Field) bool {
-		return f.Relation != nil && f.Relation.SourceColumn == name && f.Relation.HasFKs() && slices.Contains(v.Exclude, f.Name)
-	})
+	return v == nil || slices.Contains(v.Exclude, name) || slices.Contains(v.Exclude, s.versionField(name))
 }
 
 // maxVersionedKey is the size of the column that has the primary key as text.
@@ -68,19 +65,17 @@ func (s *Schema) validateVersions() []*FieldError {
 			return invalid("versions.exclude has the field '%s', which does not exist", name)
 		}
 	}
+	for name := range s.Versions.Keys {
+		if s.Field(name) == nil {
+			return invalid("versions.keys has the field '%s', which does not exist", name)
+		}
+	}
+	if name, ok := s.invalidVersionKey(); ok {
+		return invalid("versions.keys: the field '%s' needs a key that no other field has", name)
+	}
 	if key := s.PrimaryField(); key != nil && key.Type.isText() && key.Size > maxVersionedKey {
 		return invalid("the primary field '%s' must not be longer than %d for versions", key.Name, maxVersionedKey)
 	}
 
 	return nil
-}
-
-// ForgetExcluded removes the excluded fields that the schema does not have anymore, for
-// example because the schema of a relation was deleted.
-func (s *Schema) ForgetExcluded() {
-	if s.Versions == nil {
-		return
-	}
-
-	s.Versions.Exclude = slices.DeleteFunc(s.Versions.Exclude, func(name string) bool { return s.Field(name) == nil })
 }

@@ -9,7 +9,6 @@ import (
 	"entgo.io/ent/dialect/sql"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
-	"github.com/fastschema/fastschema/pkg/entdbadapter"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 )
@@ -50,7 +49,7 @@ func (vs *VersionService) Cleanup(ctx context.Context, now time.Time) error {
 
 	errs := []error{}
 	if days > 0 {
-		errs = append(errs, removeOld(ctx, client, tables, now.UTC().AddDate(0, 0, -days)))
+		errs = append(errs, vs.store().removeOld(ctx, tables, now.UTC().AddDate(0, 0, -days)))
 	}
 	for _, s := range enabled {
 		errs = append(errs, removeOrphans(ctx, client, s))
@@ -59,16 +58,16 @@ func (vs *VersionService) Cleanup(ctx context.Context, now time.Time) error {
 	return errors.Join(errs...)
 }
 
-func removeOld(ctx context.Context, client db.Client, enabled []any, before time.Time) error {
+func (st store) removeOld(ctx context.Context, enabled []any, before time.Time) error {
 	before = before.Truncate(time.Second)
 	if len(enabled) > 0 {
-		if _, err := remove(ctx, client, func() *sql.Predicate {
-			newer := sql.Dialect(client.Dialect()).Table(fs.ContentVersionTable).As("newer")
-			versions := sql.Dialect(client.Dialect()).Table(fs.ContentVersionTable)
+		if _, err := st.remove(ctx, func() *sql.Predicate {
+			newer := st.build().Table(fs.ContentVersionTable).As("newer")
+			versions := st.build().Table(fs.ContentVersionTable)
 			return sql.And(
 				sql.LT(versions.C("created_at"), before),
 				sql.In(versions.C("table_name"), enabled...),
-				sql.Exists(sql.Dialect(client.Dialect()).Select(newer.C("id")).From(newer).Where(sql.And(
+				sql.Exists(st.build().Select(newer.C("id")).From(newer).Where(sql.And(
 					sql.ColumnsEQ(newer.C("table_name"), versions.C("table_name")),
 					sql.ColumnsEQ(newer.C("record_id"), versions.C("record_id")),
 					sql.ColumnsGT(newer.C("number"), versions.C("number")),
@@ -79,7 +78,7 @@ func removeOld(ctx context.Context, client db.Client, enabled []any, before time
 		}
 	}
 
-	_, err := remove(ctx, client, func() *sql.Predicate {
+	_, err := st.remove(ctx, func() *sql.Predicate {
 		old := sql.LT("created_at", before)
 		if len(enabled) == 0 {
 			return old
@@ -92,40 +91,40 @@ func removeOld(ctx context.Context, client db.Client, enabled []any, before time
 
 // removeOrphans deletes the history of records that a foreign key or a statement has deleted.
 func removeOrphans(ctx context.Context, client db.Client, s *schema.Schema) error {
-	build, key, last := sql.Dialect(client.Dialect()), s.PrimaryField(), ""
+	st, key, last := store{Client: client}, s.PrimaryField(), ""
 	if key == nil {
 		return nil
 	}
 	for {
-		versions := build.Table(fs.ContentVersionTable)
-		page, err := query(ctx, client, build.Select(versions.C("record_id")).Distinct().From(versions).
-			Where(sql.And(sql.EQ(versions.C("table_name"), s.Namespace), sql.GT(versions.C("record_id"), last))).
-			OrderBy(versions.C("record_id")).Limit(readSize))
+		table := st.build().Table(fs.ContentVersionTable)
+		page, err := st.query(ctx, st.build().Select(table.C("record_id")).Distinct().From(table).
+			Where(sql.And(sql.EQ(table.C("table_name"), s.Namespace), sql.GT(table.C("record_id"), last))).
+			OrderBy(table.C("record_id")).Limit(readSize))
 		if err != nil || len(page) == 0 {
 			return err
 		}
 		last = page[len(page)-1].RecordID
 
-		ids, names := []any{}, []string{}
+		records := make([]string, 0, len(page))
 		for _, version := range page {
-			// The type of the key can have changed since then.
-			if id, err := Value(key, version.RecordID); err == nil {
-				ids, names = append(ids, id), append(names, version.RecordID)
-			}
+			records = append(records, version.RecordID)
 		}
-		if len(ids) > 0 {
-			records := build.Table(s.Namespace)
-			found, err := entdbadapter.QueryStored(ctx, client, s,
-				build.Select(records.C(key.Name)).From(records).Where(sql.In(records.C(key.Name), ids...)))
+		if records, err = missing(ctx, client, s, key, records); err != nil {
+			return err
+		}
+		if len(records) > 0 {
+			// A key can be used again at any time. So the versions are read first, and only these
+			// ones are deleted if there is still no record. Later ones have other IDs.
+			versions, err := st.query(ctx, st.build().Select("id", "record_id").From(st.build().Table(fs.ContentVersionTable)).
+				Where(ofRecords(s.Namespace, records)))
 			if err != nil {
 				return err
 			}
-			existing := map[string]bool{}
-			for _, record := range found {
-				existing[RecordKey(record.Get(key.Name))] = true
+			if records, err = missing(ctx, client, s, key, records); err != nil {
+				return err
 			}
-			missing := slices.DeleteFunc(names, func(name string) bool { return existing[name] })
-			if err := forget(ctx, client, s.Namespace, missing); err != nil {
+			versions = slices.DeleteFunc(versions, func(v *fs.ContentVersion) bool { return !slices.Contains(records, v.RecordID) })
+			if _, err := st.removeVersions(ctx, versions); err != nil {
 				return err
 			}
 		}
@@ -133,4 +132,22 @@ func removeOrphans(ctx context.Context, client db.Client, s *schema.Schema) erro
 			return nil
 		}
 	}
+}
+
+// missing returns the keys that no record has, not even one that was deleted softly.
+func missing(ctx context.Context, client db.Client, s *schema.Schema, key *schema.Field, records []string) ([]string, error) {
+	ids, names := []any{}, []string{}
+	for _, record := range records {
+		// The type of the key can have changed since then.
+		if id, err := Value(key, record); err == nil {
+			ids, names = append(ids, id), append(names, record)
+		}
+	}
+	found, err := stored(ctx, client, s, key.Name, ids, true)
+	if err != nil {
+		return nil, err
+	}
+	existing := recordKeys(found)
+
+	return slices.DeleteFunc(names, func(name string) bool { return slices.Contains(existing, name) }), nil
 }

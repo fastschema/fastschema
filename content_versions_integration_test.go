@@ -22,10 +22,10 @@ func TestContentVersionsOfChanges(t *testing.T) {
 	a.ok("PUT", path, map[string]any{"title": "b"})
 	a.ok("PUT", path, map[string]any{"tags": []map[string]any{{"id": two}}})
 	a.ok("PUT", path, map[string]any{"note": "other", "api_token": "other"})
-	assert.Equal(t, "1 create, 2 update, 3 update", a.steps(id))
+	assert.Equal(t, "1 create, 2 update, 3 update, 4 update", a.steps(id), "also if only fields change that are not stored")
 
 	versions := a.stored(id)
-	require.Len(t, versions, 3)
+	require.Len(t, versions, 4)
 	for _, version := range versions {
 		assert.NotContains(t, version.Data, "note")
 		assert.NotContains(t, version.Data, "token")
@@ -35,7 +35,7 @@ func TestContentVersionsOfChanges(t *testing.T) {
 	}
 	first := versionData(t, versions[0])
 	assert.Equal(t, map[string]any{
-		"title": "a", "body": nil, "views": nil, "hidden": "hidden-value", "main_id": nil, "tags": []any{one},
+		"title": "a", "body": nil, "views": nil, "hidden": "hidden-value", "main": nil, "tags": []any{one},
 	}, first)
 	assert.Equal(t, []any{two}, versionData(t, versions[2])["tags"])
 	assert.Empty(t, a.stored(one), "tag has no versions")
@@ -158,7 +158,7 @@ func TestContentVersionsRestore(t *testing.T) {
 	assert.Equal(t, "1 create, 2 update, 3 restore, 4 restore", a.steps(id))
 	assert.EqualValues(t, 1, versions[3].RestoredFrom)
 	assert.Equal(t, map[string]any{
-		"title": "a", "body": nil, "views": 5.0, "hidden": "x", "main_id": nil, "tags": []any{two},
+		"title": "a", "body": nil, "views": 5.0, "hidden": "x", "main": nil, "tags": []any{two},
 	}, versionData(t, versions[3]))
 
 	again := a.ok("POST", path+"/versions/4/restore", nil).object()
@@ -248,12 +248,9 @@ func TestContentVersionsOfRenamedFields(t *testing.T) {
 	for _, version := range a.stored(id) {
 		assert.NotContains(t, version.Data, "note-value")
 	}
-	// A renamed field counts as removed.
 	restored := a.ok("POST", path+"/versions/1/restore", nil).object()
-	assert.Equal(t, []any{"title"}, restored["restored"])
-	assert.Contains(t, restored["skipped"], map[string]any{"field": "body", "reason": "field_removed"})
-	assert.Contains(t, restored["skipped"], map[string]any{"field": "text", "reason": "not_in_version"})
-	assert.Equal(t, "changed", a.ok("GET", path, nil).text("text"))
+	assert.ElementsMatch(t, []any{"title", "text"}, restored["restored"])
+	assert.Equal(t, "text", a.ok("GET", path, nil).text("text"))
 }
 
 func TestContentVersionsResources(t *testing.T) {

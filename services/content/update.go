@@ -86,7 +86,7 @@ func (cs *ContentService) Update(c fs.Context, _ any) (*entity.Entity, error) {
 		return nil, err
 	}
 
-	request, err := cs.expectVersion(c, model.Schema(), idValue)
+	request, err := cs.expectVersion(c, model.Schema(), idValue, entity)
 	if err != nil {
 		return nil, err
 	}
@@ -161,6 +161,9 @@ func (cs *ContentService) BulkUpdate(c fs.Context, _ any) (int, error) {
 		return 0, err
 	}
 
+	if err := cs.refuseBase(c, model.Schema()); err != nil {
+		return 0, err
+	}
 	entity, err := c.Payload()
 	if err != nil {
 		return 0, errors.InvalidBody(err)

@@ -30,6 +30,8 @@ func New(app AppLike) *VersionService {
 	return &VersionService{app: app, sensitive: activityservice.SensitiveNames(nil)}
 }
 
+func (vs *VersionService) store() store { return store{Client: vs.app.DB()} }
+
 // Configure sets the limits, and the names of fields that the audit log does not store either.
 func (vs *VersionService) Configure(config *fs.ContentConfig, redactFields []string) {
 	vs.config, vs.sensitive = config, activityservice.SensitiveNames(redactFields)

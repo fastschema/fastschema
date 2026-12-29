@@ -3,10 +3,10 @@ package versionservice
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"slices"
 	"time"
 
-	"entgo.io/ent/dialect"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/auditlog"
@@ -19,17 +19,14 @@ import (
 // CodeConflict is the code of the answer for an update of an older version.
 const CodeConflict = "version_conflict"
 
-// maxTries is how often the next number of a record is looked for.
-const maxTries = 3
-
 var (
 	_ db.MutationRecorder = (*VersionService)(nil)
 	_ db.MutationPreparer = (*VersionService)(nil)
 )
 
-// Records implements db.MutationRecorder. Records that are deleted softly keep their history.
-func (vs *VersionService) Records(s *schema.Schema, action db.MutationAction) bool {
-	return versionsEnabled(s) && (action != db.MutationDelete || !vs.app.DB().Config().UseSoftDeletes)
+// Records implements db.MutationRecorder.
+func (vs *VersionService) Records(s *schema.Schema, _ db.MutationAction) bool {
+	return versionsEnabled(s)
 }
 
 // notSaved explains why a change was undone. Errors with a status are for the client.
@@ -51,23 +48,31 @@ func (vs *VersionService) Record(ctx context.Context, tx db.Client, mutation *db
 	return notSaved(func() error {
 		u, ids := vs.newUpdate(ctx, tx, mutation), []any{mutation.ID}
 		// The key can be one of a record that was deleted without the app.
-		before, err := newest(ctx, tx, u.table, recordKeys(ids), false)
+		before, err := u.store.newest(ctx, u.table, recordKeys(ids))
 		if err != nil {
 			return err
 		}
 		if len(before) > 0 {
-			if err := forget(ctx, tx, u.table, recordKeys(ids)); err != nil {
+			if err := u.store.forget(ctx, u.table, recordKeys(ids)); err != nil {
 				return err
 			}
 		}
-		u.newest = map[string]*fs.ContentVersion{}
+		snapshots, _, err := u.reader.snapshots(ctx, ids)
+		if err != nil {
+			return err
+		}
+		snapshot := snapshots[RecordKey(mutation.ID)]
+		if snapshot == nil {
+			return nil // a trigger has removed it
+		}
 
-		return u.store(ctx, ids, fs.ContentVersionCreate)
+		return u.insert(ctx, []*fs.ContentVersion{u.next(RecordKey(mutation.ID), snapshot, fs.ContentVersionCreate)})
 	}())
 }
 
-// Prepare implements db.MutationPreparer. A record without a version gets one with its state
-// from before the update. The history of deleted records is deleted.
+// Prepare implements db.MutationPreparer. If the newest version of a record is not its state from
+// before the update, that one is stored first. The history of deleted records is deleted, except
+// for the ones that are deleted softly.
 func (vs *VersionService) Prepare(
 	ctx context.Context,
 	tx db.Client,
@@ -75,8 +80,17 @@ func (vs *VersionService) Prepare(
 	ids []any,
 ) (func(ctx context.Context) error, error) {
 	u := vs.newUpdate(ctx, tx, mutation)
+	u.setRequest(contentversion.Get(ctx, mutation.Schema.Name), mutation, ids)
 	if mutation.Action == db.MutationDelete {
-		return nil, notSaved(forget(ctx, tx, u.table, recordKeys(ids)))
+		if u.request != nil && u.request.Base != nil {
+			if err := u.readNewest(ctx, ids); err != nil {
+				return nil, notSaved(err)
+			}
+		}
+		if tx.Config().UseSoftDeletes {
+			return nil, nil
+		}
+		return nil, notSaved(u.store.forget(ctx, u.table, recordKeys(ids)))
 	}
 
 	if err := u.prepare(ctx, ids); err != nil {
@@ -89,25 +103,37 @@ func (vs *VersionService) Prepare(
 // update stores the versions of one mutation.
 type update struct {
 	vs     *VersionService
-	tx     db.Client
+	store  store
+	reader *reader
 	schema *schema.Schema
 	table  string
 	now    time.Time
 
 	actorID   *uuid.UUID
 	actorType string
-	request   *contentversion.Request // for one of the records, or nil
+	request   *contentversion.Request // for the record of this mutation, or nil
+	outer     *contentversion.Request // the same if this is the mutation of a hook
+	former    int64                   // the number of the version of that record before the mutation
 
-	newest    map[string]*fs.ContentVersion // by the record
-	baselines map[string]bool               // the records that got their first version here
+	before    map[string]*snapshotState     // the records before the statement
+	newest    map[string]*fs.ContentVersion // by the record, without the data
+	baselines map[string]*baseline          // the states that were stored before the statement
+}
+
+// baseline is a version that is only needed if the statement changes the record.
+type baseline struct {
+	version  *fs.ContentVersion
+	previous *fs.ContentVersion // or nil
 }
 
 func (vs *VersionService) newUpdate(ctx context.Context, tx db.Client, mutation *db.RecordedMutation) *update {
 	u := &update{
-		vs: vs, tx: tx, schema: mutation.Schema, table: mutation.Schema.Namespace,
+		vs: vs, store: store{tx, mutation.Nested}, schema: mutation.Schema, table: mutation.Schema.Namespace,
 		// Not every database stores a part of a second.
-		now: time.Now().UTC().Truncate(time.Second), actorType: fs.ActivityActorSystem, baselines: map[string]bool{},
+		now: time.Now().UTC().Truncate(time.Second), actorType: fs.ActivityActorSystem,
+		before: map[string]*snapshotState{}, newest: map[string]*fs.ContentVersion{}, baselines: map[string]*baseline{},
 	}
+	u.reader = vs.newReader(u.store, u.schema)
 	if actor := auditlog.ActorFromContext(ctx); actor != nil {
 		u.actorID, u.actorType = actor.UserID, actor.UserType
 	}
@@ -115,46 +141,41 @@ func (vs *VersionService) newUpdate(ctx context.Context, tx db.Client, mutation 
 	return u
 }
 
-func (u *update) prepare(ctx context.Context, ids []any) (err error) {
-	if len(ids) == 1 {
-		u.request = contentversion.Take(ctx, u.schema.Name, RecordKey(ids[0]))
+func (u *update) setRequest(request *contentversion.Request, mutation *db.RecordedMutation, ids []any) {
+	if request == nil {
+		return
 	}
-	if u.newest, err = newest(ctx, u.tx, u.table, recordKeys(ids), false); err != nil {
-		return err
+	if request.Take(mutation) {
+		u.request = request
+	} else if slices.Contains(recordKeys(ids), request.RecordID) {
+		u.outer = request
 	}
-	if err := u.checkBase(); err != nil {
-		return err
-	}
+}
 
-	unknown := slices.DeleteFunc(slices.Clone(ids), func(id any) bool { return u.newest[RecordKey(id)] != nil })
-	author, authorType := u.actorID, u.actorType
-	u.actorID, u.actorType = nil, fs.ActivityActorSystem // nobody knows who has made this state
-	defer func() { u.actorID, u.actorType = author, authorType }()
-	if err := u.store(ctx, unknown, fs.ContentVersionBaseline); err != nil {
+// readNewest reads the newest versions and compares the one that the client has changed.
+func (u *update) readNewest(ctx context.Context, ids []any) (err error) {
+	if u.newest, err = u.store.newest(ctx, u.table, recordKeys(ids)); err != nil {
 		return err
 	}
-	for _, id := range unknown {
-		u.baselines[RecordKey(id)] = true
+	if u.outer != nil {
+		u.former = numberOf(u.newest[u.outer.RecordID])
+	}
+	if u.request == nil || u.request.Base == nil {
+		return nil
+	}
+	if newest := u.newest[u.request.RecordID]; *u.request.Base != numberOf(newest) {
+		return Conflict(newest)
 	}
 
 	return nil
 }
 
-// checkBase compares the version that the client has changed with the newest one.
-func (u *update) checkBase() error {
-	if u.request == nil {
-		return nil
+func numberOf(version *fs.ContentVersion) int64 {
+	if version == nil {
+		return 0
 	}
 
-	current := u.newest[u.request.RecordID]
-	if current != nil {
-		u.request.Number = current.Number
-	}
-	if u.request.Base == nil || *u.request.Base == u.request.Number {
-		return nil
-	}
-
-	return Conflict(current)
+	return version.Number
 }
 
 // Conflict tells who has changed the record and when. The version is nil if there is none.
@@ -170,83 +191,176 @@ func Conflict(current *fs.ContentVersion) error {
 	})
 }
 
+// prepare reads the records before the statement.
+func (u *update) prepare(ctx context.Context, ids []any) error {
+	if err := u.readNewest(ctx, ids); err != nil {
+		return err
+	}
+
+	// Nobody knows who has made these states.
+	author, authorType := u.actorID, u.actorType
+	u.actorID, u.actorType = nil, fs.ActivityActorSystem
+	defer func() { u.actorID, u.actorType = author, authorType }()
+	for group, done := range inGroups(ids, u.newest) {
+		snapshots, size, err := u.reader.snapshots(ctx, group)
+		if err != nil {
+			return err
+		}
+		done(size)
+		unknown, err := u.unknown(ctx, snapshots)
+		if err != nil {
+			return err
+		}
+
+		versions := make([]*fs.ContentVersion, 0, len(unknown))
+		for _, record := range unknown {
+			version := u.next(record, snapshots[record], fs.ContentVersionBaseline)
+			u.baselines[record] = &baseline{version: version, previous: u.newest[record]}
+			versions = append(versions, version)
+		}
+		if err := u.insert(ctx, versions); err != nil {
+			return err
+		}
+		for record, snapshot := range snapshots {
+			// An update of many records must not keep all of them in memory.
+			u.before[record] = &snapshotState{hash: snapshot.hash, rest: snapshot.rest}
+		}
+	}
+
+	return nil
+}
+
+// unknown returns the records whose state is not the one of their newest version.
+func (u *update) unknown(ctx context.Context, snapshots map[string]*snapshot) ([]string, error) {
+	records, others := []string{}, []*fs.ContentVersion{}
+	for record, snapshot := range snapshots {
+		if version := u.newest[record]; version == nil {
+			records = append(records, record)
+		} else if version.Hash != snapshot.hash {
+			others = append(others, version)
+		}
+	}
+	if len(others) == 0 {
+		return records, nil
+	}
+
+	// The hash is also another one after a change of the schema.
+	stored, err := u.store.data(ctx, others)
+	if err != nil {
+		return nil, err
+	}
+	for _, version := range others {
+		same, err := hasState(stored[version.ID], snapshots[version.RecordID].data)
+		if err != nil {
+			return nil, err
+		}
+		if !same {
+			records = append(records, version.RecordID)
+		}
+	}
+
+	return records, nil
+}
+
+// hasState reports whether a version has the values of the record. Fields that the schema has
+// lost since then do not count, and new ones only if they have a value.
+func hasState(version string, current []byte) (bool, error) {
+	if version == "" {
+		return false, nil // it was too large
+	}
+	stored, err := decode([]byte(version))
+	if err != nil {
+		return false, err
+	}
+	values, err := decode(current)
+	if err != nil {
+		return false, err
+	}
+	for key, value := range values {
+		former, ok := stored[key]
+		if links, isList := value.([]any); !ok && (value == nil || isList && len(links) == 0) {
+			continue
+		}
+		if !ok || !reflect.DeepEqual(former, value) {
+			return false, nil
+		}
+	}
+
+	return true, nil
+}
+
 // record stores the records as they are after the statement.
 func (u *update) record(ctx context.Context, ids []any) error {
 	action := fs.ContentVersionUpdate
 	if u.request != nil && u.request.RestoredFrom > 0 {
 		action = fs.ContentVersionRestore
 	}
-	if err := u.store(ctx, ids, action); err != nil {
-		return err
-	}
-	if u.request != nil && u.newest[u.request.RecordID] != nil {
-		u.request.Number = u.newest[u.request.RecordID].Number
-	}
 
-	// An update that has changed nothing needs no version of the state before.
-	unchanged := []string{}
-	for record := range u.baselines {
-		if version := u.newest[record]; version != nil && version.Action == fs.ContentVersionBaseline {
-			unchanged = append(unchanged, record)
-		}
-	}
-	if len(unchanged) > 0 {
-		if u.request != nil {
-			u.request.Number = 0
-		}
-		return forget(ctx, u.tx, u.table, unchanged)
-	}
-
-	return nil
-}
-
-// store adds a version for each record that is not equal to its newest one.
-func (u *update) store(ctx context.Context, ids []any, action string) error {
-	for chunk := range slices.Chunk(ids, readSize) {
-		snapshots, err := u.vs.snapshots(ctx, u.tx, u.schema, chunk)
+	old, unused, keep := map[string]int64{}, []*fs.ContentVersion{}, u.vs.keep(u.schema)
+	for group, done := range inGroups(ids, u.newest) {
+		snapshots, size, err := u.reader.snapshots(ctx, group)
 		if err != nil {
 			return err
 		}
+		done(size)
 
-		versions := make([]*fs.ContentVersion, 0, len(chunk))
-		for _, id := range chunk {
+		versions := make([]*fs.ContentVersion, 0, len(group))
+		for _, id := range group {
 			record := RecordKey(id)
-			snapshot := snapshots[record]
-			if snapshot == nil {
+			before, after := u.before[record], snapshots[record]
+			if before == nil || after == nil {
 				continue // a trigger or a hook has removed it
 			}
-			version, err := u.next(record, snapshot, action)
-			if err != nil {
-				return err
+			notStored := u.reader.changes(before, &after.snapshotState)
+			if action == fs.ContentVersionUpdate && before.hash == after.hash && len(notStored) == 0 {
+				if baseline := u.baselines[record]; baseline != nil {
+					unused = append(unused, baseline.version)
+					u.newest[record] = baseline.previous
+				}
+				continue
 			}
-			if version != nil {
-				versions = append(versions, version)
+			version := u.next(record, after, action)
+			if len(notStored) > 0 {
+				names, err := encode(notStored)
+				if err != nil {
+					return err
+				}
+				version.NotStored = string(names)
 			}
+			if version.Number > keep {
+				old[record] = version.Number - keep
+			}
+			versions = append(versions, version)
 		}
 		if err := u.insert(ctx, versions); err != nil {
 			return err
 		}
 	}
+	if _, err := u.store.removeVersions(ctx, unused); err != nil {
+		return err
+	}
+	if err := u.store.prune(ctx, u.table, old); err != nil {
+		return err
+	}
+	u.answer()
 
 	return nil
 }
 
-// next returns nil if an update has not changed what a version has.
-func (u *update) next(record string, s *snapshot, action string) (*fs.ContentVersion, error) {
-	number, before := int64(1), u.newest[record]
-	if before != nil {
-		if action == fs.ContentVersionUpdate && before.Hash == s.hash {
-			return nil, nil
-		}
-		number = before.Number + 1
+// answer tells the request which version the record has now.
+func (u *update) answer() {
+	if u.request != nil {
+		u.request.Number = numberOf(u.newest[u.request.RecordID])
 	}
+	if u.outer != nil {
+		u.outer.Follow(u.former, numberOf(u.newest[u.outer.RecordID]))
+	}
+}
 
-	id, err := uuid.NewV7()
-	if err != nil {
-		return nil, err
-	}
+// next returns the next version of a record.
+func (u *update) next(record string, s *snapshot, action string) *fs.ContentVersion {
 	version := &fs.ContentVersion{
-		ID: id, Table: u.table, RecordID: record, Number: number, Action: action,
+		ID: uuid.Must(uuid.NewV7()), Table: u.table, RecordID: record, Number: numberOf(u.newest[record]) + 1, Action: action,
 		ActorID: u.actorID, ActorType: u.actorType, Size: int64(len(s.data)), Hash: s.hash, CreatedAt: &u.now,
 	}
 	if len(s.data) <= u.vs.config.MaxSize() {
@@ -256,58 +370,19 @@ func (u *update) next(record string, s *snapshot, action string) (*fs.ContentVer
 		version.RestoredFrom = u.request.RestoredFrom
 	}
 
-	return version, nil
+	return version
 }
 
-// insert stores the versions and removes the ones over the limit.
 func (u *update) insert(ctx context.Context, versions []*fs.ContentVersion) error {
 	for _, batch := range batches(versions) {
-		if err := u.insertBatch(ctx, batch); err != nil {
+		if err := u.store.insert(ctx, batch); err != nil {
 			return err
 		}
 	}
-
-	old, keep := map[string]int64{}, u.vs.keep(u.schema)
 	for _, version := range versions {
-		version.Data = "" // an update of many records must not keep all of them in memory
+		version.Data = ""
 		u.newest[version.RecordID] = version
-		if version.Number > keep {
-			old[version.RecordID] = version.Number - keep
-		}
 	}
 
-	return prune(ctx, u.tx, u.table, old)
-}
-
-// insertBatch takes later numbers if some are used. The records are locked, but on MySQL a
-// transaction that has read something before the lock does not see the newest versions.
-func (u *update) insertBatch(ctx context.Context, batch []*fs.ContentVersion) error {
-	for try := 1; ; try++ {
-		err := insert(ctx, u.tx, batch)
-		if err == nil || !isTaken(err) {
-			return err
-		}
-
-		records := make([]string, 0, len(batch))
-		for _, version := range batch {
-			records = append(records, version.RecordID)
-		}
-		// PostgreSQL refuses everything after a failed statement.
-		if try == maxTries || u.tx.Dialect() == dialect.Postgres {
-			return Conflict(u.newest[records[0]])
-		}
-
-		current, err := newest(ctx, u.tx, u.table, records, true)
-		if err != nil {
-			return err
-		}
-		if u.request != nil && u.request.Base != nil && current[u.request.RecordID] != nil {
-			return Conflict(current[u.request.RecordID])
-		}
-		for _, version := range batch {
-			if before := current[version.RecordID]; before != nil {
-				version.Number = before.Number + 1
-			}
-		}
-	}
+	return nil
 }

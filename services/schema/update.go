@@ -110,6 +110,9 @@ func (ss *SchemaService) Update(
 
 		return nil, errors.InternalServerError().Wrap(err)
 	}
+	if su.currentSchema.Versions == nil {
+		ss.warnAboutOldVersions(c, updateData.Data)
+	}
 
 	return ss.app.SchemaBuilder().Schema(updateData.Data.Name)
 }
@@ -138,6 +141,8 @@ func (su *SchemaUpdate) update() (err error) {
 	if err := su.updateRelatedSchemasBackRefs(); err != nil {
 		return err
 	}
+
+	su.keepVersionKeys()
 
 	for _, s := range su.updateSchemas {
 		if err = su.draft.Save(s); err != nil {
@@ -402,7 +407,7 @@ func (su *SchemaUpdate) applyRemoveRelationFields() error {
 				return targetField.Name != f.Relation.TargetFieldName
 			},
 		)
-		su.updateSchemas[f.Relation.TargetSchemaName].ForgetExcluded()
+		su.updateSchemas[f.Relation.TargetSchemaName].ForgetRemoved()
 	}
 
 	return nil

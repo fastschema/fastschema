@@ -50,7 +50,7 @@ func (s *ActivityService) CaptureUpdateHook(
 		}
 
 		id, action := recordID(sch, original), fs.ActivityActionUpdate
-		if request := contentversion.Get(ctx, sch.Name, id); request != nil && request.RestoredFrom > 0 {
+		if contentversion.IsRestore(ctx, updateData) {
 			action = fs.ActivityActionRestore
 		}
 		s.writeActivity(

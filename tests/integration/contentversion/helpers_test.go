@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/fastschema/fastschema"
 	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
 	"github.com/fastschema/fastschema/pkg/entdbadapter"
@@ -176,6 +178,63 @@ func (i *instance) versions(table, id string) string {
 	require.NoError(i.t, err)
 	slices.SortFunc(found, func(a, b *fs.ContentVersion) int { return int(a.Number - b.Number) })
 	return strings.Join(u.Map(found, func(v *fs.ContentVersion) string { return fmt.Sprintf("%d %s", v.Number, v.Action) }), ", ")
+}
+
+// raw sends a request with another token.
+func (i *instance) raw(method, path, token string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp := httptest.NewRecorder()
+	i.handler(resp, req)
+	return resp
+}
+
+// header returns the number of the version in the answer.
+func (i *instance) header(method, path string, body any, status int) string {
+	i.t.Helper()
+	req := httptest.NewRequest(method, path, bytes.NewReader(u.Must(json.Marshal(body))))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+i.token)
+	resp := httptest.NewRecorder()
+	i.handler(resp, req)
+	require.Equal(i.t, status, resp.Code, resp.Body)
+	return resp.Header().Get("X-Content-Version")
+}
+
+// role creates a user with one role and returns the token.
+func (i *instance) role(name string, permissions map[string]string) string {
+	i.t.Helper()
+	ctx := i.t.Context()
+	role := u.Must(db.Create[*fs.Role](ctx, i.DB(), entity.New().Set("name", name)))
+	for resource, value := range permissions {
+		u.Must(db.Create[*fs.Permission](ctx, i.DB(), entity.New().Set("role_id", role.ID).Set("resource", resource).Set("value", value)))
+	}
+	u.Must(db.Create[*fs.User](ctx, i.DB(), entity.New().Set("username", name).Set("provider", "local").
+		Set("password", "user-password").Set("active", true).Set("roles", []*entity.Entity{entity.New(role.ID)})))
+	require.NoError(i.t, i.UpdateCache(ctx))
+	return i.ok("POST", "/api/auth/local/login", map[string]any{"login": name, "password": "user-password"})["token"].(string)
+}
+
+func (i *instance) importSchema(data map[string]any) {
+	i.t.Helper()
+	body := &bytes.Buffer{}
+	form := multipart.NewWriter(body)
+	file := u.Must(form.CreateFormFile("file", "schema.json"))
+	require.NoError(i.t, json.NewEncoder(file).Encode(data))
+	require.NoError(i.t, form.Close())
+	req := httptest.NewRequest("POST", "/api/schema/import", body)
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	req.Header.Set("Authorization", "Bearer "+i.token)
+	resp := httptest.NewRecorder()
+	i.handler(resp, req)
+	require.Equal(i.t, 200, resp.Code, resp.Body)
+}
+
+// logs reports whether a message of the log has all texts.
+func (i *instance) logs(texts ...string) bool {
+	return slices.ContainsFunc(i.log.Messages, func(m *logger.MockLoggerMessage) bool {
+		return !slices.ContainsFunc(texts, func(text string) bool { return !strings.Contains(m.String(), text) })
+	})
 }
 
 func (i *instance) exec(statement string) {
