@@ -94,6 +94,12 @@ func (cors *CORS) addOrigin(value string) error {
 	return nil
 }
 
+// Names reports whether the value of an Origin header is in the list of allowed origins.
+// An origin that is only allowed because all of them are is not in the list.
+func (cors *CORS) Names(header string) bool {
+	return cors != nil && cors.allows(header)
+}
+
 // allows reports whether the value of an Origin header is in the list.
 func (cors *CORS) allows(header string) bool {
 	origin, _ := parseOrigin(header)
@@ -160,3 +166,11 @@ func MiddlewareCors(c *Context) error {
 }
 
 var allowAllOrigins = CreateMiddlewareCORS(nil)
+
+// HasOrigin reports whether the value of an Origin header is the origin of a URL.
+func HasOrigin(url, header string) bool {
+	origin, _ := parseOrigin(url)
+	sender, _ := parseOrigin(header)
+
+	return origin != "" && origin == sender
+}

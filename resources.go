@@ -21,6 +21,8 @@ type AppConfig struct {
 	Thumbnails map[string]*fs.ThumbnailSize `json:"thumbnails,omitempty"`
 	// PluginJobs tells a root user that a plugin has a job.
 	PluginJobs bool `json:"plugin_jobs,omitempty"`
+	// MCP tells a root user that AI clients can connect.
+	MCP bool `json:"mcp,omitempty"`
 }
 
 // Brand is the public white-label payload served to guests so the login and
@@ -119,6 +121,11 @@ func (a *App) createServices() {
 
 func (a *App) createResources() {
 	a.resources = fs.NewResourcesManager()
+	if a.config.MCPConfig.IsEnabled() {
+		a.configureMCP()
+		// It answers requests without a key before anything else has to work.
+		a.resources.Middlewares = append(a.resources.Middlewares, a.services.MCP().Guard)
+	}
 	a.resources.Middlewares = append(
 		a.resources.Middlewares,
 		a.services.Auth().ParseUser,
@@ -138,6 +145,9 @@ func (a *App) createResources() {
 	a.services.Tool().CreateResource(a.api)
 	a.services.Webhook().CreateResource(a.api)
 	a.services.Job().CreateResource(a.api)
+	if a.config.MCPConfig.IsEnabled() {
+		a.services.MCP().CreateResource(a.api)
+	}
 
 	a.api.Add(fs.Get("config", func(c fs.Context, _ any) (*AppConfig, error) {
 		schemas, err := a.services.Schema().List(c, nil)
@@ -152,6 +162,7 @@ func (a *App) createResources() {
 			Webhooks:   a.config.WebhookConfig.IsEnabled() && isRoot,
 			PluginJobs: a.services.Job().HasJobs() && isRoot,
 			Thumbnails: a.thumbnailSizes(),
+			MCP:        a.config.MCPConfig.IsEnabled() && isRoot,
 		}, nil
 	}))
 
@@ -200,6 +211,9 @@ func (a *App) ResourcesList() []*fs.Resource {
 	apiGroup.Remove("api-key")
 	apiGroup.Remove("webhook")
 	apiGroup.Remove("plugin-job")
+	if a.config.MCPConfig.IsEnabled() {
+		apiGroup.Remove("mcp") // It has the permissions of the content.
+	}
 
 	contentGroup := apiGroup.Group("content")
 	realtimeContentGroup := apiGroup.Group("realtime").Group("content")

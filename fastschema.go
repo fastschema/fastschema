@@ -498,9 +498,16 @@ func (a *App) CreateOpenAPISpec(overrides ...bool) ([]byte, error) {
 	overrides = append(overrides, false)
 
 	if a.openAPISpec == nil || overrides[0] {
+		resources := a.Resources()
+		if a.config.MCPConfig.IsEnabled() {
+			// Its messages are described by its own protocol.
+			resources = resources.Clone()
+			resources.Find("api").Remove("mcp")
+		}
+
 		s, err := openapi.NewSpec(&openapi.OpenAPISpecConfig{
 			BaseURL:       a.config.BaseURL,
-			Resources:     a.Resources(),
+			Resources:     resources,
 			SchemaBuilder: a.SchemaBuilder(),
 		})
 

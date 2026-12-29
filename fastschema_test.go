@@ -132,6 +132,14 @@ func TestFastSchemaPrepareConfig(t *testing.T) {
 		HideResourcesInfo: true,
 		Dir:               t.TempDir(),
 	}
+	// The app puts the values of the file into the environment. The next tests must not
+	// find them there. An existing variable, also an empty one, would win over the file.
+	for _, key := range []string{
+		"APP_KEY", "APP_PORT", "APP_BASE_URL", "APP_DASH_URL", "APP_API_BASE_NAME", "APP_DASH_BASE_NAME",
+	} {
+		t.Setenv(key, "")
+		require.NoError(t, os.Unsetenv(key))
+	}
 	envContent := `APP_KEY=testKey
 		APP_PORT=8001
 		APP_BASE_URL=http://localhost:8001

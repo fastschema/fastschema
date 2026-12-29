@@ -120,7 +120,7 @@ func TestRealtimeContentInvalidID(t *testing.T) {
 func TestRealtimeContentOfHiddenSchemas(t *testing.T) {
 	app, _, address := createTestAppAndListen(t)
 	defer func() { assert.NoError(t, app.restResolver.Server().Shutdown()) }()
-	for _, name := range []string{fs.WebhookSchema, fs.WebhookDeliverySchema} {
+	for _, name := range []string{fs.WebhookSchema, fs.WebhookDeliverySchema, "_auth_issuer"} {
 		conn, resp, err := fhws.DefaultDialer.Dial(address+"?schema="+name, nil)
 		require.NoError(t, err)
 		require.NoError(t, resp.Body.Close())

@@ -84,6 +84,8 @@ func (a *App) init() (err error) {
 		return err
 	}
 
+	a.prepareMCP()
+
 	a.createServices()
 
 	a.configureJobs()
@@ -794,19 +796,12 @@ func (a *App) createAuthProviders() (err error) {
 	rateLimiter := auth.NewRateLimiter(func() *fs.RateLimitConfig {
 		return a.config.AuthConfig.RateLimit
 	})
-	availableProviders := fs.AuthProviders()
 	for _, name := range a.config.AuthConfig.EnabledProviders {
 		if _, ok := a.authProviders[name]; ok {
 			return fmt.Errorf("auth provider %s is already registered", name)
 		}
 
-		if !utils.Contains(availableProviders, name) {
-			return fmt.Errorf("auth provider %s is not found", name)
-		}
-
-		config := a.authProviderConfig(name)
-		redirectURL := fmt.Sprintf("%s/%s/auth/%s/callback", a.config.BaseURL, a.config.APIBaseName, name)
-		provider, err := fs.CreateAuthProvider(name, config, redirectURL)
+		provider, err := a.createAuthProvider(name)
 		if err != nil {
 			return err
 		}

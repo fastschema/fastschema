@@ -68,6 +68,9 @@ type Config struct {
 
 	// WebhookConfig controls the webhooks, which are off by default.
 	WebhookConfig *WebhookConfig `json:"webhook_config"`
+
+	// MCPConfig controls the server for AI clients, which is off by default.
+	MCPConfig *MCPConfig `json:"mcp_config"`
 }
 
 func (ac *Config) Clone() *Config {
@@ -100,6 +103,7 @@ func (ac *Config) Clone() *Config {
 		PluginConfig:          ac.PluginConfig.Clone(),
 		OutboundConfig:        ac.OutboundConfig.Clone(),
 		WebhookConfig:         ac.WebhookConfig.Clone(),
+		MCPConfig:             ac.MCPConfig.Clone(),
 	}
 
 	if ac.DBConfig != nil {

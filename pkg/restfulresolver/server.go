@@ -108,7 +108,10 @@ func New(config Config) *Server {
 
 	canceled := make(chan struct{})
 	app.Use(func(c *fiber.Ctx) error {
-		c.Locals(localCanceled, (<-chan struct{})(canceled))
+		// A forwarded request has its own limit.
+		if c.Locals(localCanceled) == nil {
+			c.Locals(localCanceled, (<-chan struct{})(canceled))
+		}
 		return c.Next()
 	})
 
