@@ -43,7 +43,7 @@ func (m *Mutation) Update(ctx context.Context, e *entity.Entity) (affected int, 
 	var originalEntities []*entity.Entity
 	if m.client != nil {
 		hooks := m.client.Hooks()
-		if len(hooks.PostDBUpdate) > 0 || len(recorders) > 0 {
+		if len(hooks.PostDBUpdate) > 0 || needOriginals(recorders) {
 			originalEntities, err = m.model.Query(*m.predicates...).Get(ctx)
 			if err != nil {
 				return 0, err
@@ -121,7 +121,7 @@ func (m *Mutation) Update(ctx context.Context, e *entity.Entity) (affected int, 
 		Action:    action,
 		Data:      e,
 		Originals: recordedOriginals,
-	}, func(driver dialect.Driver) (int, error) {
+	}, m.updateSpec.Predicate, func(driver dialect.Driver) (int, error) {
 		if len(added) > 0 {
 			return m.updateChecked(ctx, driver, e, added, invalid)
 		}

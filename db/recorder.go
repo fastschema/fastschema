@@ -41,6 +41,19 @@ type MutationRecorder interface {
 	Record(ctx context.Context, tx Client, mutation *RecordedMutation) error
 }
 
+// MutationPreparer is a MutationRecorder that needs the records of an update or a delete as
+// they are right before the statement. RecordedMutation.Originals does not show that: they are
+// read before the transaction, and they have neither relations nor what getters hide.
+type MutationPreparer interface {
+	MutationRecorder
+	// Prepare is called for updates and deletes instead of Record. It runs in the transaction
+	// tx before the statement. IDs are the primary keys of the records, which no other
+	// transaction can change until this one ends. The function that it returns runs after the
+	// statement and can be nil. An error undoes the mutation.
+	Prepare(ctx context.Context, tx Client, mutation *RecordedMutation, ids []any) (
+		record func(ctx context.Context) error, err error)
+}
+
 // MutationObserver is a MutationRecorder that also needs to know when a mutation that it
 // records runs, for example to keep other work off the database meanwhile.
 type MutationObserver interface {

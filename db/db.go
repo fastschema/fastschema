@@ -107,6 +107,8 @@ type Hooks struct {
 
 	// Recorders store something in the transaction of a mutation.
 	Recorders []MutationRecorder
+	// Preparers also need the stored records before an update or a delete.
+	Preparers []MutationPreparer
 }
 
 func (h *Hooks) Clone() *Hooks {
@@ -122,6 +124,7 @@ func (h *Hooks) Clone() *Hooks {
 		PreDBExec:    slices.Clone(h.PreDBExec),
 		PostDBExec:   slices.Clone(h.PostDBExec),
 		Recorders:    slices.Clone(h.Recorders),
+		Preparers:    slices.Clone(h.Preparers),
 	}
 }
 
