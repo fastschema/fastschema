@@ -94,3 +94,8 @@ func (f *Field) InvalidValue() *InvalidField {
 func (f *Field) InvalidAmount() *InvalidField {
 	return f.invalid("type", f.Type.String(), "cannot be used with $add, which is for numbers and relations")
 }
+
+// InvalidID is the error for a related record whose ID has another type.
+func (f *Field) InvalidID() *InvalidField {
+	return f.invalid("type", f.Type.String(), "has a record with an invalid ID")
+}
