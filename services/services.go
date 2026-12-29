@@ -9,6 +9,7 @@ import (
 	contentservice "github.com/fastschema/fastschema/services/content"
 	fileservice "github.com/fastschema/fastschema/services/file"
 	jobservice "github.com/fastschema/fastschema/services/job"
+	mcpservice "github.com/fastschema/fastschema/services/mcp"
 	realtimeservice "github.com/fastschema/fastschema/services/realtime"
 	roleservice "github.com/fastschema/fastschema/services/role"
 	schemaservice "github.com/fastschema/fastschema/services/schema"
@@ -26,6 +27,7 @@ type Realtime = realtimeservice.RealtimeService
 type Activity = activityservice.ActivityService
 type Webhook = webhookservice.WebhookService
 type Job = jobservice.JobService
+type MCP = mcpservice.MCPService
 
 type Services struct {
 	file     *File
@@ -38,10 +40,11 @@ type Services struct {
 	activity *Activity
 	webhook  *Webhook
 	job      *Job
+	mcp      *MCP
 }
 
 type ServiceType interface {
-	File | Role | Schema | Content | Tool | Auth | Realtime | Activity | Webhook | Job
+	File | Role | Schema | Content | Tool | Auth | Realtime | Activity | Webhook | Job | MCP
 }
 
 type ServicesProvider interface {
@@ -78,23 +81,28 @@ func Get[T ServiceType](app any) (*T, error) {
 		return any(services.Webhook()).(*T), nil
 	case *jobservice.JobService:
 		return any(services.Job()).(*T), nil
+	case *mcpservice.MCPService:
+		return any(services.MCP()).(*T), nil
 	}
 
 	return nil, errors.New("service not found")
 }
 
 func New(app fs.App) *Services {
+	auth := authservice.New(app)
+
 	return &Services{
 		file:     fileservice.New(app),
 		role:     roleservice.New(app),
 		schema:   schemaservice.New(app),
 		content:  contentservice.New(app),
 		tool:     toolservice.New(app),
-		auth:     authservice.New(app),
+		auth:     auth,
 		realtime: realtimeservice.New(app),
 		activity: activityservice.New(app),
 		webhook:  webhookservice.New(app),
 		job:      jobservice.New(app),
+		mcp:      mcpservice.New(app, auth),
 	}
 }
 
@@ -136,4 +144,8 @@ func (s *Services) Webhook() *webhookservice.WebhookService {
 
 func (s *Services) Job() *jobservice.JobService {
 	return s.job
+}
+
+func (s *Services) MCP() *mcpservice.MCPService {
+	return s.mcp
 }

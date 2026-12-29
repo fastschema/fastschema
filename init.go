@@ -84,6 +84,8 @@ func (a *App) init() (err error) {
 		return err
 	}
 
+	a.prepareMCP()
+
 	a.createServices()
 
 	a.configureJobs()
