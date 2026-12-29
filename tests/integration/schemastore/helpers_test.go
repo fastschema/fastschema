@@ -54,7 +54,7 @@ func onAllDatabases(t *testing.T, test func(t *testing.T, d *target)) {
 	run := func(name string, create func(t *testing.T) db.Config) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			slot, _ := slots.LoadOrStore(name, make(chan struct{}, 3))
+			slot, _ := slots.LoadOrStore(name, make(chan struct{}, 5))
 			slot.(chan struct{}) <- struct{}{}
 			t.Cleanup(func() { <-slot.(chan struct{}) })
 			test(t, &target{name: name, config: create(t)})

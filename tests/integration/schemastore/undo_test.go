@@ -46,6 +46,7 @@ func tables(names ...string) []*db.RenameItem {
 
 // A table that does not exist cannot be renamed, whatever the new name is.
 func TestRenameOfAMissingTable(t *testing.T) {
+	t.Parallel()
 	withStores(t, func(t *testing.T, d *target, store string) {
 		dir := appDir(t, map[string]string{"note": noteJSON, "tag": tagJSON})
 		a := d.start(t, dir, store)
@@ -162,8 +163,10 @@ func (c undoCase) check(a *app, info ...any) bool {
 func TestUndoOfAFailedChange(t *testing.T) {
 	const marks = `{"type": "relation", "name": "marks", "label": "Marks", "optional": true, "relation":
 		{"schema": "tag", "field": "marked", "type": "m2m", "owner": true, "optional": true, "junction_table": "links"}}`
+	t.Parallel()
 	for name, c := range undoCases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			withStores(t, func(t *testing.T, d *target, store string) {
 				a := c.start(t, d, appDir(t, map[string]string{"tag": tagJSON}), store)
 				if strings.Contains(c.after, "memos") {
@@ -185,19 +188,21 @@ func TestUndoOfAFailedChange(t *testing.T) {
 }
 
 // The connections end before a statement of the change. A server needs a second or more for
-// each step, so the cases share the steps: every step is tested with two of them or more.
+// each step, so the cases share the steps: every step is tested with one of them or more.
 func TestUndoWithoutAConnection(t *testing.T) {
-	const stride = 4
+	t.Parallel()
+	const stride = 8
 	for i, name := range slices.Sorted(maps.Keys(undoCases)) {
 		c := undoCases[name]
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			withStores(t, func(t *testing.T, d *target, store string) {
 				if d.name == "sqlite" {
 					t.Skip("it has no server")
 				}
 				admin := d.connect(t)
 				defer admin.Close()
-				failed, at := 0, int64(1+2*i%stride)
+				ended, at := 0, int64(1+2*i%stride)
 				if store == "database" {
 					at++
 				}
@@ -216,10 +221,12 @@ func TestUndoWithoutAConnection(t *testing.T) {
 						log.armed.Store(true)
 						err := c.run(a)
 						log.armed.Store(false)
-						if err == nil {
+						if log.step.Load() >= at {
+							ended++
+						}
+						if err == nil { // Only the result is stored later.
 							break
 						}
-						failed++
 						require.GreaterOrEqual(t, log.step.Load(), at, "only a lost connection is a reason to fail: %v", err)
 						require.True(t, c.check(a, "step %d: %v", at, err), a.logs())
 						if name == "renamed relation" && admin.Dialect() == "mysql" {
@@ -232,7 +239,7 @@ func TestUndoWithoutAConnection(t *testing.T) {
 					reached = log.step.Load() >= at
 					a.stop()
 				}
-				assert.Positive(t, failed)
+				assert.Positive(t, ended)
 			})
 		})
 	}

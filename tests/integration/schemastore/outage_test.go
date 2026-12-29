@@ -14,8 +14,10 @@ import (
 
 // The database is away for longer than the update waits, after a table was renamed.
 func TestOutageDuringAChange(t *testing.T) {
+	t.Parallel()
 	for _, next := range []string{"change", "reload", "restart"} {
 		t.Run(next, func(t *testing.T) {
+			t.Parallel()
 			withStores(t, func(t *testing.T, d *target, store string) {
 				if d.name == "sqlite" {
 					t.Skip("it has no server")
