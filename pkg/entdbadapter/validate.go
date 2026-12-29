@@ -25,10 +25,13 @@ type ruleChecker struct {
 	setters map[string]*setterValue
 }
 
-// setterValue is the value of a field before and after its setter.
+// setterValue has the values of a field before and after its setter.
 type setterValue struct {
-	before, after optionalValue
+	before, after fieldValues
 }
+
+// fieldValues are the plain value of a field and the one in the $set block.
+type fieldValues [2]optionalValue
 
 type optionalValue struct {
 	value  any
@@ -38,6 +41,15 @@ type optionalValue struct {
 func getValue(e *entity.Entity, name string) (v optionalValue) {
 	v.value, v.exists = e.Data().Get(name)
 	return v
+}
+
+func getValues(e *entity.Entity, name string) (values fieldValues) {
+	values[0] = getValue(e, name)
+	if block := updateBlock(e, "$set"); block != nil {
+		values[1] = getValue(block, name)
+	}
+
+	return values
 }
 
 func newRuleChecker(s *schema.Schema, e *entity.Entity) *ruleChecker {
@@ -52,7 +64,7 @@ func newRuleChecker(s *schema.Schema, e *entity.Entity) *ruleChecker {
 			if c.setters == nil {
 				c.setters = map[string]*setterValue{}
 			}
-			c.setters[field.Name] = &setterValue{before: getValue(e, field.Name)}
+			c.setters[field.Name] = &setterValue{before: getValues(e, field.Name)}
 		}
 	}
 
@@ -61,7 +73,7 @@ func newRuleChecker(s *schema.Schema, e *entity.Entity) *ruleChecker {
 
 func (c *ruleChecker) settersApplied(e *entity.Entity) {
 	for name, value := range c.setters {
-		value.after = getValue(e, name)
+		value.after = getValues(e, name)
 	}
 }
 
@@ -69,17 +81,12 @@ func (c *ruleChecker) settersApplied(e *entity.Entity) {
 // check the sums of $add, which need the values in the database.
 func (c *ruleChecker) check(e *entity.Entity) (invalid []*schema.InvalidField) {
 	for _, field := range c.fields {
-		value := getValue(e, field.Name)
-		if setter := c.setters[field.Name]; setter != nil && reflect.DeepEqual(value, setter.after) {
-			value = setter.before
-		}
+		setter := c.setters[field.Name]
+		for i, value := range getValues(e, field.Name) {
+			if setter != nil && reflect.DeepEqual(value, setter.after[i]) {
+				value = setter.before[i]
+			}
 
-		values := []optionalValue{value}
-		if block := updateBlock(e, "$set"); block != nil {
-			values = append(values, getValue(block, field.Name))
-		}
-
-		for _, value := range values {
 			// Go code can use an SQL expression as a value.
 			if _, isSQL := value.value.(sql.Querier); value.exists && !isSQL {
 				invalid = schema.MergeInvalidFields(invalid, field.CheckValue(value.value))

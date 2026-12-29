@@ -76,6 +76,44 @@ func TestPluginConfigOfRealApp(t *testing.T) {
 	}
 }
 
+// The variable also counts if the code of the app has a plugin config, because it only
+// takes something away.
+func TestPluginRestrictFiles(t *testing.T) {
+	const script = `const Config = () => { if (std.loadFile('data/.env') !== null) throw new Error('not restricted'); };
+		export default { Config };`
+	for _, test := range []struct {
+		value  string
+		config *fs.PluginConfig
+		want   bool
+	}{
+		{"", nil, false},
+		{"false", nil, false},
+		{"TRUE", nil, true},
+		{"true", &fs.PluginConfig{Mail: true}, true},
+		{"", &fs.PluginConfig{RestrictFiles: true}, true},
+		{"false", &fs.PluginConfig{RestrictFiles: true}, true},
+	} {
+		clearEnvs(t)
+		t.Setenv("APP_PLUGIN_RESTRICT_FILES", test.value)
+		dir := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "data", "plugins", "test"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "data", ".env"), []byte("APP_NAME=files\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "data", "plugins", "test", "plugin.js"), []byte(script), 0o600))
+		app, err := fastschema.New(&fs.Config{HideResourcesInfo: true, Dir: dir, PluginConfig: test.config})
+		if !test.want {
+			require.ErrorContains(t, err, "not restricted")
+			continue
+		}
+		require.NoError(t, err)
+		shutdownAfter(t, app)
+		assert.True(t, app.Config().PluginConfig.RestrictFiles)
+	}
+
+	t.Setenv("APP_PLUGIN_RESTRICT_FILES", "ture")
+	_, err := fastschema.New(&fs.Config{HideResourcesInfo: true, Dir: t.TempDir()})
+	require.ErrorContains(t, err, "APP_PLUGIN_RESTRICT_FILES")
+}
+
 func TestPluginJobConfig(t *testing.T) {
 	app, err := newEnvApp(t, nil)
 	require.NoError(t, err)

@@ -88,8 +88,8 @@ func TestUpdateNodes(t *testing.T) {
 				db.IsFalse("deleted"),
 			},
 			Expect: func(mock sqlmock.Sqlmock) {
-				mock.ExpectExec(utils.EscapeQuery("UPDATE `users` SET `name` = ?, `deleted` = ?, `age` = COALESCE(`users`.`age`, 0) + ?, `updated_at` = NOW() WHERE `users`.`id` = ? AND `users`.`deleted` = 0")).
-					WithArgs("User 1 updated", true, float64(3), 1).
+				mock.ExpectExec(utils.EscapeQuery("UPDATE `users` SET `name` = ?, `deleted` = ?, `age` = COALESCE(`users`.`age`, 0) + ? + IF(COALESCE(`users`.`age`, 0) + ? > 9223372036854775807, 9223372036854775808, 0), `updated_at` = NOW() WHERE `users`.`id` = ? AND `users`.`deleted` = 0")).
+					WithArgs("User 1 updated", true, 3, 3, 1).
 					WillReturnResult(sqlmock.NewResult(0, 1))
 			},
 		},
@@ -366,8 +366,8 @@ func TestUpdateNodes(t *testing.T) {
 				db.IsFalse("deleted"),
 			},
 			Expect: func(mock sqlmock.Sqlmock) {
-				mock.ExpectExec(utils.EscapeQuery("UPDATE `users` SET `bio` = NULL, `name` = ?, `deleted` = ?, `age` = COALESCE(`users`.`age`, 0) + ?, `updated_at` = NOW() WHERE `users`.`id` = ? AND `users`.`deleted` = 0")).
-					WithArgs("User 1 updated", true, float64(1), 1).
+				mock.ExpectExec(utils.EscapeQuery("UPDATE `users` SET `bio` = NULL, `name` = ?, `deleted` = ?, `age` = COALESCE(`users`.`age`, 0) + ? + IF(COALESCE(`users`.`age`, 0) + ? > 9223372036854775807, 9223372036854775808, 0), `updated_at` = NOW() WHERE `users`.`id` = ? AND `users`.`deleted` = 0")).
+					WithArgs("User 1 updated", true, 1, 1, 1).
 					WillReturnResult(sqlmock.NewResult(0, 1))
 			},
 		},
@@ -388,8 +388,8 @@ func TestUpdateNodes(t *testing.T) {
 				db.IsFalse("deleted"),
 			},
 			Expect: func(mock sqlmock.Sqlmock) {
-				mock.ExpectExec(utils.EscapeQuery("UPDATE `users` SET `bio` = NULL, `deleted` = ?, `age` = COALESCE(`users`.`age`, 0) + ?, `updated_at` = NOW() WHERE `users`.`id` = ? AND `users`.`deleted` = 0")).
-					WithArgs(true, float64(1), 1).
+				mock.ExpectExec(utils.EscapeQuery("UPDATE `users` SET `bio` = NULL, `deleted` = ?, `age` = COALESCE(`users`.`age`, 0) + ? + IF(COALESCE(`users`.`age`, 0) + ? > 9223372036854775807, 9223372036854775808, 0), `updated_at` = NOW() WHERE `users`.`id` = ? AND `users`.`deleted` = 0")).
+					WithArgs(true, 1, 1, 1).
 					WillReturnResult(sqlmock.NewResult(0, 0))
 			},
 		},
@@ -536,7 +536,7 @@ func TestUpdateNodesExtended(t *testing.T) {
 				}
 			}`,
 			Expect: func(mock sqlmock.Sqlmock) {
-				mock.ExpectExec(utils.EscapeQuery("UPDATE `users` SET `age` = COALESCE(`users`.`age`, 0) + ?, `id` = id + 1, `updated_at` = NOW()")).
+				mock.ExpectExec(utils.EscapeQuery("UPDATE `users` SET `age` = COALESCE(`users`.`age`, 0) + ? + IF(COALESCE(`users`.`age`, 0) + ? > 9223372036854775807, 9223372036854775808, 0), `id` = id + 1, `updated_at` = NOW()")).
 					WillReturnResult(sqlmock.NewResult(0, 1))
 			},
 			WantAffected: 1,
@@ -590,8 +590,8 @@ func TestUpdateNodesExtended(t *testing.T) {
 				mock.ExpectQuery(utils.EscapeQuery("SELECT `id` FROM `users`")).
 					WillReturnRows(sqlmock.NewRows([]string{"id"}).
 						AddRow(10))
-				mock.ExpectExec(utils.EscapeQuery("UPDATE `users` SET `age` = COALESCE(`users`.`age`, 0) + ?, `updated_at` = NOW() WHERE `id` = ?")).
-					WithArgs(float64(1), 10).
+				mock.ExpectExec(utils.EscapeQuery("UPDATE `users` SET `age` = COALESCE(`users`.`age`, 0) + ? + IF(COALESCE(`users`.`age`, 0) + ? > 9223372036854775807, 9223372036854775808, 0), `updated_at` = NOW() WHERE `id` = ?")).
+					WithArgs(1, 1, 10).
 					WillReturnResult(sqlmock.NewResult(0, 1))
 				// Clear "sub_owner_id" column in the "pets" table.
 				mock.ExpectExec(utils.EscapeQuery("UPDATE `pets` SET `sub_owner_id` = NULL WHERE `id` IN (?, ?) AND `sub_owner_id` = ?")).

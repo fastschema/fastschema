@@ -34,6 +34,9 @@ func (m *Mutation) Create(ctx context.Context, e *entity.Entity) (_ any, err err
 		return nil, err
 	}
 
+	if err := m.checkIntegers(e); err != nil {
+		return nil, err
+	}
 	if err := schema.NewValidationError(values.check(e)); err != nil {
 		return nil, err
 	}
@@ -90,7 +93,7 @@ func (m *Mutation) Create(ctx context.Context, e *entity.Entity) (_ any, err err
 
 			createSpec.Fields = append(createSpec.Fields, &sqlgraph.FieldSpec{
 				Column: c.entColumn.Name,
-				Value:  fieldValue,
+				Value:  storedInteger(entAdapter.Dialect(), c.field, fieldValue),
 				Type:   c.entColumn.Type,
 			})
 			continue

@@ -8,8 +8,10 @@ import (
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/relationaccess"
+	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 	fileservice "github.com/fastschema/fastschema/services/file"
+	roleservice "github.com/fastschema/fastschema/services/role"
 	"github.com/google/uuid"
 )
 
@@ -125,6 +127,9 @@ func (cs *ContentService) checkUpdate(
 	if err := cs.checkWrite(c, model.Schema(), data); err != nil {
 		return err
 	}
+	if err := checkDefaultRoles(c, model, data, predicates...); err != nil {
+		return err
+	}
 
 	if c.User().IsRoot() {
 		return nil
@@ -156,6 +161,25 @@ func (cs *ContentService) checkUpdate(
 	return nil
 }
 
+// checkDefaultRoles refuses to set the time of deletion of a default role, which would
+// delete it, and to take its flags.
+func checkDefaultRoles(c fs.Context, model db.Model, data *entity.Entity, predicates ...*db.Predicate) error {
+	if model.Schema().Name != "role" {
+		return nil
+	}
+
+	withFlag := func(flag string) ([]string, error) {
+		defaultRoles := append([]*db.Predicate{db.EQ("system", true), db.EQ(flag, true)}, predicates...)
+		roles, err := model.Query(defaultRoles...).Select("name").Get(c)
+		if err != nil {
+			return nil, errors.InternalServerError().Wrap(err)
+		}
+		return utils.Map(roles, func(role *entity.Entity) string { return role.GetString("name") }), nil
+	}
+
+	return roleservice.CheckDefaultRoles(data, withFlag)
+}
+
 // checkCreate is checkWrite for a new record. A record for a file that is already
 // stored would let its owner delete the file.
 func (cs *ContentService) checkCreate(c fs.Context, s *schema.Schema, data *entity.Entity) error {
@@ -171,8 +195,17 @@ func (cs *ContentService) checkCreate(c fs.Context, s *schema.Schema, data *enti
 }
 
 // checkDelete checks if the user of the request may delete the records, which has
-// the same limits as the file service.
+// the same limits as the file service and the role service.
 func (cs *ContentService) checkDelete(c fs.Context, s *schema.Schema, records ...*entity.Entity) error {
+	if s.Name == "role" {
+		for _, record := range records {
+			system, _ := record.Get("system").(bool)
+			if err := roleservice.CheckDelete(system); err != nil {
+				return err
+			}
+		}
+	}
+
 	user := c.User()
 	if s.Name != "file" || user.IsRoot() {
 		return nil

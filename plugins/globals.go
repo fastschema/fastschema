@@ -59,10 +59,20 @@ func (r *pluginRuntime) setGlobals() error {
 	ctx.SetFunc("$db", func(*qjs.This) (*qjs.Value, error) {
 		pluginDB := NewDB(app.DB)
 		pluginDB.refused = r.refused.Store
+		if limits := r.plugin.limits; limits != nil {
+			return qjs.ToJsValue(ctx, &limitedDB{pluginDB, limits})
+		}
 		return qjs.ToJsValue(ctx, pluginDB)
 	})
 
 	ctx.SetFunc("$logger", func(this *qjs.This) (*qjs.Value, error) {
+		if limits := r.plugin.limits; limits != nil {
+			limited, err := limits.limit(app.Logger())
+			if err != nil {
+				return nil, err
+			}
+			return qjs.ToJsValue(this.Context(), limited)
+		}
 		return qjs.ToJsValue(this.Context(), app.Logger())
 	})
 
