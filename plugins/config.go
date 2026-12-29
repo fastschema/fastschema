@@ -3,6 +3,7 @@ package plugins
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -36,8 +37,9 @@ func NewAppConfig(plugin *Plugin, app AppLike, set map[string]any) *AppConfig {
 var protectedConfigs = []string{"plugin_config", "outbound_config"}
 
 // fileConfigs name the directories and files that the app uses. Plugins with restricted
-// files can not change them.
-var fileConfigs = []string{"dir", "storage_config", "db_config", "logger_config"}
+// files can not change them. The decoder uses "-" for the fields without a name in JSON,
+// such as the database and the logger.
+var fileConfigs = []string{"dir", "storage_config", "db_config", "logger_config", "-"}
 
 func (ac *AppConfig) Set(config map[string]any) error {
 	protectedKeys := protectedConfigs
@@ -66,12 +68,50 @@ func (ac *AppConfig) Set(config map[string]any) error {
 	return nil
 }
 
-func (ac *AppConfig) AddSchemas(schemas ...*schema.Schema) {
+func (ac *AppConfig) AddSchemas(schemas ...*schema.Schema) error {
+	if ac.plugin.access.restrictFiles {
+		for _, s := range schemas {
+			if err := checkSchemaNames(s); err != nil {
+				return err
+			}
+		}
+	}
+
 	for _, s := range schemas {
 		// Mark both schema and all its fields as system
 		s.MarkAsSystem()
 		ac.config.SystemSchemas = append(ac.config.SystemSchemas, s)
 	}
+
+	return nil
+}
+
+// checkSchemaNames returns an error for names that could be a path. The app can save a
+// schema in a file with its name, and the names of the fields are a part of the names of
+// junction tables.
+func checkSchemaNames(s *schema.Schema) error {
+	if s == nil {
+		return errors.New("the schema is missing")
+	}
+
+	names := []string{s.Name}
+	for _, field := range s.Fields {
+		if field == nil {
+			continue
+		}
+		names = append(names, field.Name)
+		if relation := field.Relation; relation != nil {
+			names = append(names, relation.TargetSchemaName, relation.TargetFieldName, relation.JunctionTable,
+				relation.SourceColumn, relation.TargetColumn)
+		}
+	}
+	for _, name := range names {
+		if strings.ContainsAny(name, `/\`) {
+			return fmt.Errorf(`schema %q: the name %q can not have the characters / and \`, s.Name, name)
+		}
+	}
+
+	return nil
 }
 
 func (ac *AppConfig) OnPreDBQuery(value *qjs.Value) (err error) {

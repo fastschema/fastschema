@@ -131,7 +131,13 @@ func (j *Job) invoke(rt *pluginRuntime, call *call, job map[string]any) error {
 			arg.Free()
 		}
 	}()
-	for _, value := range []any{rt.context, job} {
+	values := []any{rt.context, job}
+	if limits := j.plugin.limits; limits != nil {
+		if values, err = limits.args(values); err != nil {
+			return err
+		}
+	}
+	for _, value := range values {
 		arg, err := qjs.ToJsValue(ctx, value)
 		if err != nil {
 			return err
