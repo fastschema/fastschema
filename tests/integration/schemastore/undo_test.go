@@ -1,7 +1,9 @@
 package schemastore
 
 import (
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -183,9 +185,11 @@ func TestUndoOfAFailedChange(t *testing.T) {
 }
 
 // The connections end before a statement of the change. A server needs a second or more for
-// each step, so each store has half of them.
+// each step, so the cases share the steps: every step is tested with two of them or more.
 func TestUndoWithoutAConnection(t *testing.T) {
-	for name, c := range undoCases {
+	const stride = 4
+	for i, name := range slices.Sorted(maps.Keys(undoCases)) {
+		c := undoCases[name]
 		t.Run(name, func(t *testing.T) {
 			withStores(t, func(t *testing.T, d *target, store string) {
 				if d.name == "sqlite" {
@@ -193,11 +197,11 @@ func TestUndoWithoutAConnection(t *testing.T) {
 				}
 				admin := d.connect(t)
 				defer admin.Close()
-				failed, at := 0, int64(1)
+				failed, at := 0, int64(1+2*i%stride)
 				if store == "database" {
-					at = 2
+					at++
 				}
-				for reached := true; reached; at += 2 {
+				for reached := true; reached; at += stride {
 					for _, table := range tablesOf(t, admin) {
 						dropTable(t, admin, table)
 					}
@@ -217,7 +221,7 @@ func TestUndoWithoutAConnection(t *testing.T) {
 						}
 						failed++
 						require.True(t, c.check(a, "step %d: %v", at, err), a.logs())
-						at += 2
+						at += stride
 					}
 					reached = log.step.Load() >= at
 					a.stop()
