@@ -201,6 +201,8 @@ func TestThumbnailQueue(t *testing.T) {
 	for _, name := range []string{"a", "b"} {
 		require.ErrorIs(t, test.get(name, "small"), errThumbnailBusy)
 	}
+	// The two jobs do not read the settings anymore when they read their files.
+	require.Eventually(t, func() bool { return test.disk.reading.Load() == 2 }, 10*time.Second, time.Millisecond)
 	test.wait, test.queue = 10*time.Second, 20*time.Millisecond
 	start := time.Now()
 	require.ErrorIs(t, test.get("c", "small"), errThumbnailBusy)
