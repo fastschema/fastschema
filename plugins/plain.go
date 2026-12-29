@@ -1,6 +1,8 @@
 package plugins
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"reflect"
@@ -9,6 +11,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/fastschema/fastschema/entity"
+	"github.com/fastschema/fastschema/logger"
 )
 
 // maxPlainDepth is how deep plain data can be nested.
@@ -204,10 +209,21 @@ func collectFields(
 	}
 }
 
+// objectTypes are the interfaces whose values stay objects, see limiter.object.
+var objectTypes = []reflect.Type{
+	reflect.TypeFor[error](), reflect.TypeFor[context.Context](), reflect.TypeFor[logger.Logger](), reflect.TypeFor[sql.Result](),
+}
+
 // plainType is the type of a field that has the copy of a value of the given type.
 func plainType(rtype reflect.Type) reflect.Type {
 	if isPlain(rtype) {
 		return rtype
+	}
+	if rtype == reflect.TypeFor[[]*entity.Entity]() {
+		return reflect.TypeFor[[]*limitedEntity]()
+	}
+	if slices.ContainsFunc(objectTypes, rtype.Implements) {
+		return anyType
 	}
 
 	switch rtype.Kind() {

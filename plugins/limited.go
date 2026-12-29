@@ -29,6 +29,8 @@ func (l *limiter) object(value any) (any, bool) {
 		return value, true
 	case *entity.Entity:
 		return l.entity(value), true
+	case []*entity.Entity:
+		return l.entities(value), true // unlimited needs the type for the database
 	case fs.Context:
 		return &limitedRequest{limitedContext{value, l}, value}, true
 	case context.Context:
@@ -96,6 +98,9 @@ func unlimited(value any) any {
 	case *limitedLogger:
 		return value.source
 	case []*limitedEntity:
+		if value == nil {
+			return nil
+		}
 		records := make([]*entity.Entity, len(value))
 		for i, record := range value {
 			if record != nil {
@@ -130,22 +135,28 @@ func unlimitedMap(values map[string]any) map[string]any {
 	return values
 }
 
-// unlimitedStruct replaces the objects in a copy of plainCopy, whose type has no name.
+// unlimitedStruct replaces the objects in a copy of plainCopy, whose type has no name. The
+// result has lists of entities again, so its type can be another one.
 func unlimitedStruct(value any) any {
-	rtype := reflect.TypeOf(value)
-	if rtype == nil || rtype.Kind() != reflect.Struct || rtype.Name() != "" {
+	source := reflect.ValueOf(value)
+	if !source.IsValid() || source.Kind() != reflect.Struct || source.Type().Name() != "" {
 		return value
 	}
 
-	result := reflect.New(rtype).Elem()
-	result.Set(reflect.ValueOf(value))
-	for i := range rtype.NumField() {
-		field := result.Field(i)
-		if kind := field.Kind(); kind != reflect.Interface && kind != reflect.Slice && kind != reflect.Map || isPlain(field.Type()) {
-			continue
+	fields := make([]reflect.StructField, source.NumField())
+	for i := range fields {
+		fields[i] = source.Type().Field(i)
+		if fields[i].Type == reflect.TypeFor[[]*limitedEntity]() {
+			fields[i].Type = reflect.TypeFor[[]*entity.Entity]()
 		}
-		if item := unlimited(field.Interface()); item != nil {
-			field.Set(reflect.ValueOf(item))
+	}
+	result := reflect.New(reflect.StructOf(fields)).Elem()
+	for i, field := range fields {
+		item := source.Field(i)
+		if isPlain(field.Type) {
+			result.Field(i).Set(item)
+		} else if object := unlimited(item.Interface()); object != nil {
+			result.Field(i).Set(reflect.ValueOf(object))
 		}
 	}
 

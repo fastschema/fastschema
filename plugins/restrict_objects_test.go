@@ -134,7 +134,7 @@ const (
 	roleNames    = "created_at deleted_at description id name permissions root rule system updated_at users"
 	userNames    = "active avatar avatar_id bio created_at deleted_at email files first_name id last_name password provider " +
 		"provider_id provider_profile_image provider_username role_ids roles tokens_valid_after updated_at username"
-	fileNames = "created_at deleted_at disk error id name owner owner_id path size type updated_at url users"
+	fileNames = "created_at deleted_at disk error id name owner owner_id path size thumbnails type updated_at url users"
 )
 
 // reachable has everything that a plugin with restricted files can get from Go. Functions
@@ -162,7 +162,7 @@ var reachable = map[string]string{
 	"execResult": "LastInsertId() RowsAffected()",
 	"entity":     "Get() Set() ToJSON() ToMap()",
 	"logger":     "DPanic() Debug() Error() Errorf() Fatal() Info() Infof() Panic() Warn() WithContext()",
-	"files":      "URL()",
+	"files":      "Thumbnail() URL()",
 	"mailer":     "Send()",
 	"channel":    "canReceive canSend capacity() close() elementType length() receive() type",
 

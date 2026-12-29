@@ -2,12 +2,17 @@ package plugins
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/fastschema/fastschema/entity"
+	"github.com/fastschema/fastschema/fs"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // limitedTypes are the types that a plugin with restricted files gets, with their methods.
@@ -24,7 +29,7 @@ var limitedTypes = map[reflect.Type]string{
 	reflect.TypeFor[*limitedDB]():      "Builder Commit Create Exec Query Rollback Tx",
 	reflect.TypeFor[*limitedBuilder](): "Count Create Delete First Get Limit Offset Only Select Update Where",
 	reflect.TypeFor[*Resource]():       "Add Find Group",
-	reflect.TypeFor[*Files]():          "URL",
+	reflect.TypeFor[*Files]():          "Thumbnail URL",
 	reflect.TypeFor[*Mailer]():         "Send",
 	reflect.TypeFor[*AppConfig](): "AddJob AddSchemas OnPostDBCreate OnPostDBDelete OnPostDBExec OnPostDBQuery OnPostDBUpdate OnPostResolve " +
 		"OnPreDBCreate OnPreDBDelete OnPreDBExec OnPreDBQuery OnPreDBUpdate OnPreResolve OnPreUserRegister Set",
@@ -91,6 +96,64 @@ func TestLimitedValues(t *testing.T) {
 	list[0] = list
 	_, err = limits.limit(list)
 	assert.ErrorIs(t, err, errRecursiveValue)
+}
+
+type manyErrors []error
+
+func (manyErrors) Error() string { return "many" }
+
+type errorMap map[string]error
+
+func (errorMap) Error() string { return "map" }
+
+// A copy keeps the types that an object of limiter.object has.
+func TestPlainCopyOfObjects(t *testing.T) {
+	limits := &limiter{}
+	record := entity.New().Set("name", "a")
+	many, named := manyErrors{errors.New("a")}, errorMap{"a": errors.New("b")}
+	limited, err := limits.limit(struct {
+		Records []*entity.Entity `json:"records"`
+		None    []*entity.Entity `json:"none,omitempty"`
+		Many    manyErrors       `json:"many"`
+		Named   errorMap         `json:"named"`
+		Nothing manyErrors       `json:"nothing"`
+	}{Records: []*entity.Entity{record, nil}, Many: many, Named: named})
+	require.NoError(t, err)
+
+	value := reflect.ValueOf(limited)
+	assert.Equal(t, []*limitedEntity{{record, limits}, nil}, value.Field(0).Interface())
+	assert.Equal(t, many, value.Field(2).Interface())
+	assert.Equal(t, named, value.Field(3).Interface())
+	assert.Nil(t, value.Field(4).Interface())
+	assert.Equal(t, []*entity.Entity{record, nil}, reflect.ValueOf(unlimited(limited)).Field(0).Interface())
+
+	limited, err = limits.limit(map[string]any{"records": []*entity.Entity{record}})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"records": []*entity.Entity{record}}, unlimited(limited))
+}
+
+type uploadRequest struct {
+	fs.Context
+	files []*fs.File
+}
+
+func (r uploadRequest) Files() ([]*fs.File, error) { return r.files, nil }
+
+type uploadReader struct {
+	io.Reader
+	closed int
+}
+
+func (r *uploadReader) Close() error { r.closed++; return nil }
+
+func TestLimitedRequestClosesFiles(t *testing.T) {
+	readers := []*uploadReader{{}, {}}
+	limited, err := (&limiter{}).limit(uploadRequest{files: []*fs.File{{Name: "a", Reader: readers[0]}, {Name: "b", Reader: readers[1]}}})
+	require.NoError(t, err)
+	files, err := limited.(*limitedRequest).Files()
+	require.NoError(t, err)
+	assert.Len(t, files, 2)
+	assert.Equal(t, []int{1, 1}, []int{readers[0].closed, readers[1].closed})
 }
 
 func assertLimited(t *testing.T, value reflect.Value) {
