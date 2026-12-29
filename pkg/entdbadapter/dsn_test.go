@@ -2,9 +2,16 @@ package entdbadapter
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"math/big"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/pkg/utils"
@@ -65,6 +72,36 @@ func TestPostgresSSLMode(t *testing.T) {
 		utils.Must(schema.NewBuilderFromDir(t.TempDir())),
 	)
 	require.ErrorContains(t, err, "sslmode is invalid")
+}
+
+// Everyone can get a certificate of a public authority for a host of their own, so without
+// a configured authority the name of the server has to be checked as well.
+func TestPostgresVerifyCAWithoutAuthorityChecksName(t *testing.T) {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		t.Skip("the verifier of the system reports the unknown authority before the wrong name")
+	}
+	t.Setenv("PGSSLROOTCERT", "")
+	t.Setenv("HOME", t.TempDir())
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		DNSNames:     []string{"other.example.com"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+	}
+	certificate, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	require.NoError(t, err)
+
+	config, err := pgx.ParseConfig(CreateDBDSN(&db.Config{
+		Driver: "pgx", Host: "db.example.com", Port: "5432", User: "user", Name: "database", SSLMode: "verify-ca",
+	}))
+	require.NoError(t, err)
+
+	var wrongName x509.HostnameError
+	require.ErrorAs(t, config.TLSConfig.VerifyPeerCertificate([][]byte{certificate}, nil), &wrongName)
+	assert.Equal(t, "db.example.com", wrongName.Host)
 }
 
 func TestMySQLDSN(t *testing.T) {
