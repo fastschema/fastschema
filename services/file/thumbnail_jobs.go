@@ -5,7 +5,6 @@ import (
 	stderrors "errors"
 	"fmt"
 	iofs "io/fs"
-	"maps"
 	"sync"
 	"time"
 
@@ -21,15 +20,15 @@ const (
 	thumbnailTimeout = 30 * time.Second
 	// thumbnailWait is how long a request waits for its thumbnail.
 	thumbnailWait = 20 * time.Second
+	// thumbnailQueue is how long an image waits until it can be decoded. This is longer than a
+	// request waits, so that the next request finds the thumbnail.
+	thumbnailQueue = 2 * time.Minute
 
-	// Images that cannot be decoded are not tried again on every request.
-	noThumbnailMemory = 10 * time.Minute
-	failedMemory      = time.Minute
-	maxRemembered     = 10_000
-
-	// maxThumbnailRequests is how many requests can wait at the same time. Each one keeps a
-	// connection open.
-	maxThumbnailRequests = 1000
+	// maxThumbnailJobs is how many thumbnails can wait or be made at the same time.
+	maxThumbnailJobs = 1000
+	// maxThumbnailRequests is how many requests can wait at the same time, also if they share a
+	// job. Each one keeps a connection open, which needs about 30 KB.
+	maxThumbnailRequests = 3000
 )
 
 var (
@@ -48,7 +47,8 @@ var thumbnailExtensions = []struct{ extension, contentType string }{
 type thumbnails struct {
 	sizes  map[string]*fs.ThumbnailSize
 	limits thumbnail.Limits
-	wait   time.Duration
+	wait   time.Duration // of a request
+	queue  time.Duration // of a job
 	slots  chan struct{} // for each image that is decoded
 	memory *thumbnailMemory
 
@@ -77,13 +77,6 @@ type thumbnailJob struct {
 	err  error // valid after done is closed
 }
 
-type thumbnailFailure struct {
-	err   error
-	until time.Time
-	// missing has the sizes that are known to be not stored.
-	missing map[string]bool
-}
-
 type storedThumbnail struct {
 	content     *fs.FileContent
 	contentType string
@@ -104,6 +97,7 @@ func newThumbnails(config *fs.ThumbnailsConfig) *thumbnails {
 		limits: limits,
 		memory: newThumbnailMemory(config.Sizes, limits),
 		wait:   thumbnailWait,
+		queue:  thumbnailQueue,
 		slots:  make(chan struct{}, max(config.Concurrency, 1)),
 		ctx:    ctx,
 		cancel: cancel,
@@ -119,6 +113,10 @@ func (s *thumbnailSource) path() string {
 // key is the same for all sizes of an image.
 func (s *thumbnailSource) key() string {
 	return s.file.Disk + "\n" + s.file.Path
+}
+
+func (s *thumbnailSource) sizeKey() string {
+	return s.key() + "\n" + thumbnailSettings(s.size)
 }
 
 // find opens a stored thumbnail. The error is io/fs.ErrNotExist if there is none.
@@ -168,18 +166,6 @@ func (t *thumbnails) request(
 	return errThumbnailBusy
 }
 
-// failure returns the error of a thumbnail that is known to be missing, so that the store
-// is not asked for it again.
-func (t *thumbnails) failure(source *thumbnailSource) error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if failure, ok := t.failed[source.key()]; ok && failure.missing[thumbnailSettings(source.size)] && time.Now().Before(failure.until) {
-		return failure.err
-	}
-
-	return nil
-}
-
 // job starts the work, or returns the one that is running. The caller waits for it, and has
 // to count itself out after that.
 func (t *thumbnails) job(
@@ -190,19 +176,19 @@ func (t *thumbnails) job(
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	if failure, ok := t.failed[source.key()]; ok && time.Now().Before(failure.until) {
+	if failure, ok := t.remembered(source); ok {
 		failure.missing[thumbnailSettings(source.size)] = true
 		return nil, failure.err
 	}
 	if t.waiting >= maxThumbnailRequests {
 		return nil, errThumbnailBusy
 	}
-	key := source.key() + "\n" + thumbnailSettings(source.size)
+	key := source.sizeKey()
 	if job, ok := t.jobs[key]; ok {
 		t.waiting++
 		return job, nil
 	}
-	if t.stopped {
+	if t.stopped || len(t.jobs) >= maxThumbnailJobs {
 		return nil, errThumbnailBusy
 	}
 
@@ -253,13 +239,11 @@ func (t *thumbnails) make(source *thumbnailSource, isCurrent func(context.Contex
 
 // decode returns nil if the thumbnail is stored already.
 func (t *thumbnails) decode(source *thumbnailSource) (*thumbnail.Thumbnail, error) {
-	timer := time.NewTimer(t.wait)
-	defer timer.Stop()
+	queue, cancelQueue := context.WithTimeout(t.ctx, t.queue)
+	defer cancelQueue()
 	select {
 	case t.slots <- struct{}{}:
-	case <-timer.C:
-		return nil, errThumbnailBusy
-	case <-t.ctx.Done():
+	case <-queue.Done():
 		return nil, errThumbnailBusy
 	}
 	defer func() { <-t.slots }()
@@ -277,10 +261,8 @@ func (t *thumbnails) decode(source *thumbnailSource) (*thumbnail.Thumbnail, erro
 	}
 
 	limits := t.limits
-	limits.Reserve = func(ctx context.Context, bytes int64) (func(), error) {
-		ctx, cancel := context.WithTimeout(ctx, t.wait)
-		defer cancel()
-		release, err := t.memory.reserve(ctx, bytes)
+	limits.Reserve = func(_ context.Context, bytes int64) (func(), error) {
+		release, err := t.memory.reserve(queue, bytes)
 		if err != nil {
 			return nil, errThumbnailBusy
 		}
@@ -294,40 +276,6 @@ func (t *thumbnails) decode(source *thumbnailSource) (*thumbnail.Thumbnail, erro
 	}
 
 	return result, err
-}
-
-// remember returns the error for the requests. The mutex must be locked.
-func (t *thumbnails) remember(log logger.Logger, source *thumbnailSource, err error) error {
-	duration := failedMemory
-	switch {
-	case err == nil, stderrors.Is(err, errThumbnailBusy), stderrors.Is(err, iofs.ErrNotExist):
-		return err
-	case t.ctx.Err() != nil:
-		return errThumbnailBusy
-	case stderrors.Is(err, thumbnail.ErrSource):
-		log.Infof("the file %s of disk %s has no thumbnails: %v", source.file.ID, source.file.Disk, err)
-		err, duration = errNoThumbnail, noThumbnailMemory
-	default:
-		log.Errorf("failed to make a thumbnail of the file %s of disk %s: %v", source.file.ID, source.file.Disk, err)
-		if stderrors.Is(err, errThumbnailSlow) {
-			// It would keep a decoder busy for as long again.
-			duration = noThumbnailMemory
-		}
-		err = fmt.Errorf("%w: %w", errThumbnailFailed, err)
-	}
-
-	now := time.Now()
-	if len(t.failed) >= maxRemembered {
-		maps.DeleteFunc(t.failed, func(_ string, failure thumbnailFailure) bool { return now.After(failure.until) })
-	}
-	if len(t.failed) >= maxRemembered {
-		clear(t.failed)
-	}
-	t.failed[source.key()] = thumbnailFailure{
-		err: err, until: now.Add(duration), missing: map[string]bool{thumbnailSettings(source.size): true},
-	}
-
-	return err
 }
 
 // stop cancels the running work and waits for its end.

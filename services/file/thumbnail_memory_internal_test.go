@@ -1,8 +1,13 @@
 package file
 
 import (
+	"bytes"
 	"context"
+	"image"
+	"image/color"
+	"image/png"
 	"runtime"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -51,7 +56,7 @@ func TestThumbnailWaitForMemoryIsLimited(t *testing.T) {
 	test := newJobTest(t, "a")
 	test.setMemory(1000)
 	require.True(t, test.memory.free.TryAcquire(1))
-	test.wait = 50 * time.Millisecond
+	test.queue = 50 * time.Millisecond
 	require.ErrorIs(t, test.get("a", "small"), errThumbnailBusy)
 	test.running.Wait()
 	test.memory.free.Release(1)
@@ -122,24 +127,110 @@ func TestMissingThumbnailsAreRemembered(t *testing.T) {
 	require.NoError(t, test.failure(small))
 }
 
+func (t *jobTest) waitUntil(requests, jobs int) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		return t.waiting == requests && len(t.jobs) == jobs
+	}, 20*time.Second, time.Millisecond)
+}
+
+// Requests for the same thumbnail share a job, and do not stop others until they are very many.
 func TestThumbnailRequestsAreLimited(t *testing.T) {
 	test := newJobTest(t, "a", "b")
 	test.disk.gate = make(chan struct{})
 	var requests sync.WaitGroup
-	for range maxThumbnailRequests {
-		requests.Go(func() { assert.NoError(t, test.get("a", "small")) })
+	share := func(count int) {
+		for range count {
+			requests.Go(func() { assert.NoError(t, test.get("a", "small")) })
+		}
 	}
-	waiting := func() int {
-		test.mu.Lock()
-		defer test.mu.Unlock()
-		return test.waiting
-	}
-	require.Eventually(t, func() bool { return waiting() == maxThumbnailRequests }, 10*time.Second, time.Millisecond)
+	share(maxThumbnailJobs + 1)
+	test.waitUntil(maxThumbnailJobs+1, 1)
+	requests.Go(func() { assert.NoError(t, test.get("b", "small")) })
+	test.waitUntil(maxThumbnailJobs+2, 2)
+
+	share(maxThumbnailRequests - maxThumbnailJobs - 2)
+	test.waitUntil(maxThumbnailRequests, 2)
 	for _, name := range []string{"a", "b"} {
 		require.ErrorIs(t, test.get(name, "small"), errThumbnailBusy)
 	}
 	close(test.disk.gate)
 	requests.Wait()
-	assert.Zero(t, waiting())
-	require.NoError(t, test.get("b", "small"))
+	test.waitUntil(0, 0)
+	require.NoError(t, test.get("b", "large"))
+}
+
+func TestThumbnailJobsAreLimited(t *testing.T) {
+	test := newJobTest(t, "a", "b", "c")
+	test.wait, test.disk.gate = 20*time.Millisecond, make(chan struct{})
+	for _, name := range []string{"a", "b"} {
+		require.ErrorIs(t, test.get(name, "small"), errThumbnailBusy) // They are decoded now.
+	}
+	for i := range maxThumbnailJobs - 2 {
+		source := test.source("missing"+strconv.Itoa(i), "small")
+		_, err := test.job(test.context.log, source, test.current)
+		require.NoError(t, err)
+	}
+	test.waitUntil(maxThumbnailJobs-2, maxThumbnailJobs)
+	_, err := test.job(test.context.log, test.source("c", "small"), test.current)
+	require.ErrorIs(t, err, errThumbnailBusy)
+	_, err = test.job(test.context.log, test.source("a", "small"), test.current)
+	require.NoError(t, err, "it is the same job")
+
+	close(test.disk.gate)
+	test.running.Wait()
+	require.NoError(t, test.get("c", "small"))
+}
+
+// An image that waits for its turn is not lost when its request ends, but it can not wait
+// without end.
+func TestThumbnailQueue(t *testing.T) {
+	test := newJobTest(t, "a", "b", "c")
+	test.wait, test.disk.gate = 20*time.Millisecond, make(chan struct{})
+	for _, name := range []string{"a", "b", "c"} {
+		require.ErrorIs(t, test.get(name, "small"), errThumbnailBusy)
+	}
+	close(test.disk.gate)
+	test.running.Wait()
+	assert.Equal(t, 3, test.disk.thumbnails())
+
+	test = newJobTest(t, "a", "b", "c")
+	test.wait, test.disk.gate = 20*time.Millisecond, make(chan struct{})
+	for _, name := range []string{"a", "b"} {
+		require.ErrorIs(t, test.get(name, "small"), errThumbnailBusy)
+	}
+	test.wait, test.queue = 10*time.Second, 20*time.Millisecond
+	start := time.Now()
+	require.ErrorIs(t, test.get("c", "small"), errThumbnailBusy)
+	assert.Less(t, time.Since(start), 5*time.Second)
+	close(test.disk.gate)
+	test.running.Wait()
+	assert.Equal(t, 2, test.disk.thumbnails())
+	require.NoError(t, test.get("c", "small"), "being busy is not remembered")
+}
+
+// Only one size of a very long image can need too much memory, whatever is asked for first.
+func TestTooLargeThumbnailIsRememberedForItsSize(t *testing.T) {
+	content := new(bytes.Buffer)
+	require.NoError(t, png.Encode(content, image.NewPaletted(image.Rect(0, 0, 300, 65000), color.Palette{color.White, color.Black})))
+	for _, order := range [][]string{{"small", "large"}, {"large", "small"}} {
+		test := newJobTest(t)
+		test.sizes = map[string]*fs.ThumbnailSize{"small": {Width: 60, Height: 60, Fit: "inside"}, "large": {Width: 300, Fit: "inside"}}
+		test.limits.MaxPixels = 300 * 65000
+		test.memory = newThumbnailMemory(test.sizes, test.limits)
+		test.disk.files["long.png"] = content.Bytes()
+		for range 2 {
+			for _, size := range order {
+				if size == "large" {
+					require.ErrorIs(t, test.get("long.png", size), errNoThumbnail, order)
+					require.ErrorIs(t, test.failure(test.source("long.png", size)), errNoThumbnail)
+				} else {
+					require.NoError(t, test.get("long.png", size), order)
+				}
+			}
+		}
+		assert.Len(t, test.context.log.Messages, 1, "it is tried once")
+	}
 }

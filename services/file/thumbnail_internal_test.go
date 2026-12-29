@@ -187,7 +187,7 @@ func TestThumbnailWaitIsLimited(t *testing.T) {
 	close(test.disk.gate)
 
 	// The work goes on without the requests, and being busy is not remembered.
-	assert.Eventually(t, func() bool { return test.disk.thumbnails() == 2 }, 5*time.Second, 5*time.Millisecond)
+	assert.Eventually(t, func() bool { return test.disk.thumbnails() == 3 }, 5*time.Second, 5*time.Millisecond)
 	test.wait = 5 * time.Second
 	for _, name := range []string{"a", "b", "c"} {
 		require.NoError(t, test.get(name, "small"))
