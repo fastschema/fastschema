@@ -11,6 +11,7 @@ import (
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
+	"github.com/fastschema/fastschema/pkg/utils"
 	h "github.com/fastschema/fastschema/tests/integration/helpers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -201,7 +202,6 @@ func TestUndoOfAFailedChange(t *testing.T) {
 // each step, so the cases share the steps: every step is tested with one of them or more.
 func TestUndoWithoutAConnection(t *testing.T) {
 	t.Parallel()
-	const stride = 4
 	for i, name := range slices.Sorted(maps.Keys(undoCases)) {
 		c := undoCases[name]
 		t.Run(name, func(t *testing.T) {
@@ -211,7 +211,11 @@ func TestUndoWithoutAConnection(t *testing.T) {
 				}
 				admin := d.connect(t)
 				defer admin.Close()
-				ended, at := 0, int64(1+i%stride)
+				ended, at, stride := 0, int64(1+i%4), int64(4)
+				if d.config.Driver == "mysql" { // MySQL and MariaDB get the same statements.
+					stride = 8
+					at += utils.If[int64](strings.HasPrefix(d.name, "mariadb"), 4, 0)
+				}
 				for reached := true; reached; at += stride {
 					for _, table := range tablesOf(t, admin) {
 						dropTable(t, admin, table)
