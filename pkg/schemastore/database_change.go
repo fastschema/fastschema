@@ -22,23 +22,52 @@ func (s *Database) Changes(changes *db.Changes) *db.Changes {
 		return changes
 	}
 
-	all := copyOf(changes)
+	all := &db.Changes{}
+	if changes != nil {
+		*all = *changes
+	}
+	all.Renames = renameLog{s}
 	if c.abandoned {
-		all.Undo = c.changes.Planned
+		all.Undo, all.UndoAll = c.changes.Planned, c.changes.Renamed
 		return all
 	}
 	if c.interrupted {
 		all.RenameTables, all.RenameFields = c.changes.RenameTables, c.changes.RenameFields
 		all.RemovedJunctions, all.Resumed = c.changes.RemovedJunctions, true
 	}
-	all.Planned = s.storePlanned
 
 	return all
 }
 
-// storePlanned adds the renames of a migration to the version. An interrupted migration can
-// have planned some of them before.
-func (s *Database) storePlanned(renames []*db.RenameItem) error {
+// renameLog stores the renames of a change in its version.
+type renameLog struct{ store *Database }
+
+// Planned adds renames, because an interrupted migration can have planned some before.
+func (l renameLog) Planned(renames []*db.RenameItem) error {
+	return l.update(func(c *storedChanges) {
+		c.Planned = append(without(c.Planned, renames), renames...)
+	})
+}
+
+func (l renameLog) Done() error {
+	return l.update(func(c *storedChanges) { c.Renamed = len(c.Planned) > 0 })
+}
+
+func (l renameLog) Undone(renames []*db.RenameItem) error {
+	return l.update(func(c *storedChanges) {
+		c.Planned = without(c.Planned, renames)
+		c.Renamed = c.Renamed && len(c.Planned) > 0
+	})
+}
+
+func without(renames, others []*db.RenameItem) []*db.RenameItem {
+	return utils.Filter(renames, func(rename *db.RenameItem) bool {
+		return !slices.ContainsFunc(others, func(other *db.RenameItem) bool { return *other == *rename })
+	})
+}
+
+func (l renameLog) update(edit func(c *storedChanges)) error {
+	s := l.store
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -46,13 +75,14 @@ func (s *Database) storePlanned(renames []*db.RenameItem) error {
 	if c == nil || c.state != StatePending {
 		return fmt.Errorf("the change of the schemas has ended before its migration")
 	}
-	for _, rename := range renames {
-		if !slices.ContainsFunc(c.changes.Planned, func(known *db.RenameItem) bool { return *known == *rename }) {
-			c.changes.Planned = append(c.changes.Planned, rename)
-		}
-	}
-	text, err := json.Marshal(c.changes)
+	before, err := json.Marshal(c.changes)
 	if err != nil {
+		return err
+	}
+	changes := c.changes
+	edit(&changes)
+	text, err := json.Marshal(changes)
+	if err != nil || string(text) == string(before) {
 		return err
 	}
 	changed, err := s.table.change(context.Background(), c.version, s.owner, map[string]any{"changes": string(text)})
@@ -60,11 +90,12 @@ func (s *Database) storePlanned(renames []*db.RenameItem) error {
 		return fmt.Errorf("storing the renames of the change: %w", err)
 	}
 	if !changed {
-		// MySQL does not count a row that already has the value.
+		// MySQL does not count a row that already has the value, after a lost answer.
 		if stored, err := s.table.get(context.Background(), c.version); err != nil || stored == nil || stored.Owner != s.owner {
 			return conflict()
 		}
 	}
+	c.changes = changes
 
 	return nil
 }

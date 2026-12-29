@@ -25,9 +25,6 @@ type versionMoves struct {
 	// always is true for the tables of schemas with versions. This database may have none
 	// yet, but the one that gets the migration file.
 	always func(table string) bool
-	// undo keeps the versions with the new name if the ones with the old name are missing:
-	// MySQL can have stopped between the rename and the statement for its versions.
-	undo bool
 }
 
 // loadVersionMoves returns nil if the database has no table for versions.
@@ -35,12 +32,8 @@ func loadVersionMoves(ctx context.Context, driver dialect.Driver, names []string
 	if len(names) == 0 {
 		return nil, nil
 	}
-	exists := []int{}
-	if err := scanColumn(ctx, driver, hasTableQueries[driver.Dialect()], []any{fs.ContentVersionTable}, &exists); err != nil {
+	if ok, err := tableExists(ctx, driver, fs.ContentVersionTable); err != nil || !ok {
 		return nil, err
-	}
-	if len(exists) != 1 || exists[0] == 0 {
-		return nil, nil
 	}
 
 	moves := &versionMoves{dialect: driver.Dialect(), tables: map[string]bool{}, always: func(string) bool { return false }}
@@ -55,6 +48,13 @@ func loadVersionMoves(ctx context.Context, driver dialect.Driver, names []string
 	}
 
 	return moves, nil
+}
+
+func tableExists(ctx context.Context, driver dialect.Driver, name string) (bool, error) {
+	count := []int{}
+	err := scanColumn(ctx, driver, hasTableQueries[driver.Dialect()], []any{name}, &count)
+
+	return len(count) == 1 && count[0] > 0, err
 }
 
 func scanColumn(ctx context.Context, driver dialect.Driver, query string, args []any, values *[]int) error {
@@ -82,8 +82,7 @@ func (m *versionMoves) add(plan *atlasMigrate.Plan) {
 		}
 
 		from, to := rename.From.Name, rename.To.Name
-		needed := m.tables[from] || !m.undo && (m.tables[to] || m.always(to))
-		if !needed {
+		if !m.tables[from] && !m.tables[to] && !m.always(to) {
 			changes = append(changes, change)
 			continue
 		}
@@ -101,24 +100,42 @@ func (m *versionMoves) add(plan *atlasMigrate.Plan) {
 	plan.Changes = changes
 }
 
-// finish moves the versions after renames that an interrupted migration has done without them.
-func (m *versionMoves) finish(plan *atlasMigrate.Plan, renames []*db.RenameItem) *atlasMigrate.Plan {
-	if m == nil {
-		return plan
+// back is add for the undo of renames. The versions go first: MySQL commits them together with
+// the rename, so an undo that stops leaves nothing to guess for the next one. If they still
+// have the old name, the migration has stopped before it moved them.
+func (m *versionMoves) back(plan *atlasMigrate.Plan) {
+	changes := make([]*atlasMigrate.Change, 0, len(plan.Changes))
+	for _, change := range plan.Changes {
+		if rename, ok := change.Source.(*atlasSchema.RenameTable); ok {
+			from, to := rename.From.Name, rename.To.Name
+			if m.tables[from] && (!m.tables[to] || strings.EqualFold(from, to)) {
+				changes = append(changes, m.move(from, to))
+				m.tables[to], m.tables[from] = true, false
+			}
+		}
+		changes = append(changes, change)
 	}
+	plan.Changes = changes
+}
 
+// left returns the statement for the rename after which an interrupted migration has stopped.
+// Nothing came after it, so no table has the old name.
+func (m *versionMoves) left(renames []*db.RenameItem, exists func(table string) (bool, error)) ([]*atlasMigrate.Change, error) {
+	changes := []*atlasMigrate.Change{}
 	for _, item := range renames {
-		if !m.tables[item.From] || m.tables[item.To] || strings.EqualFold(item.From, item.To) {
+		if !m.tables[item.From] || m.tables[item.To] {
 			continue
 		}
-		if plan == nil {
-			plan = &atlasMigrate.Plan{Name: AutoMigrationName, Reversible: true}
+		if ok, err := exists(item.From); err != nil {
+			return nil, err
+		} else if ok {
+			continue
 		}
-		plan.Changes = append(plan.Changes, m.move(item.From, item.To))
+		changes = append(changes, m.move(item.From, item.To))
 		m.tables[item.To], m.tables[item.From] = true, false
 	}
 
-	return plan
+	return changes, nil
 }
 
 func (m *versionMoves) move(from, to string) *atlasMigrate.Change {
@@ -179,10 +196,39 @@ func (d *Adapter) moveVersions(
 		}
 		return false
 	}
-	moves.add(plan)
+	left := []*atlasMigrate.Change{}
 	if changes.Resumed {
-		plan = moves.finish(plan, changes.RenameTables)
+		if left, err = moves.left(changes.RenameTables, func(table string) (bool, error) {
+			return tableExists(ctx, driver, table)
+		}); err != nil {
+			return nil, err
+		}
+	}
+	moves.add(plan)
+	if len(left) > 0 {
+		if plan == nil {
+			plan = &atlasMigrate.Plan{Name: AutoMigrationName, Reversible: true}
+		}
+		plan.Changes = append(left, plan.Changes...)
 	}
 
 	return plan, nil
+}
+
+// moveVersionsBack completes the plan of an undo. It only follows the renames of the plan: a
+// table that the undo leaves alone keeps its versions.
+func moveVersionsBack(ctx context.Context, driver dialect.Driver, plan *atlasMigrate.Plan) error {
+	names := []string{}
+	for _, change := range plan.Changes {
+		if rename, ok := change.Source.(*atlasSchema.RenameTable); ok {
+			names = append(names, rename.From.Name, rename.To.Name)
+		}
+	}
+	moves, err := loadVersionMoves(ctx, driver, names)
+	if err != nil || moves == nil {
+		return err
+	}
+	moves.back(plan)
+
+	return nil
 }

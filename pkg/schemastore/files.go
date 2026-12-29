@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/fastschema/fastschema/db"
@@ -19,11 +18,6 @@ import (
 type Files struct {
 	dir    string
 	copies *copies // nil if there are none
-
-	mu      sync.Mutex
-	change  bool             // a draft is committed, but the database is not migrated yet
-	planned []*db.RenameItem // by the migration for this change
-	undo    []*db.RenameItem // of a change that was rolled back
 }
 
 var _ Store = (*Files)(nil)
@@ -48,15 +42,8 @@ func (f *Files) Read(_ context.Context, name string) ([]byte, error) {
 // NewDraft returns a draft that edits the files in place, or a copy of them if they are
 // needed as a backup.
 func (f *Files) NewDraft(_ context.Context, options DraftOptions) (Draft, error) {
-	if err := f.Unfinished(); err != nil {
-		return nil, err
-	}
 	if options.Backup {
-		draft, err := newCopiedFiles(f.dir)
-		if err != nil {
-			return nil, err
-		}
-		return &filesDraft{Draft: draft, files: f}, nil
+		return newCopiedFiles(f.dir)
 	}
 
 	backup, err := readFiles(f.dir)
@@ -64,8 +51,12 @@ func (f *Files) NewDraft(_ context.Context, options DraftOptions) (Draft, error)
 		return nil, err
 	}
 
-	return &filesDraft{Draft: &editedFiles{dir: f.dir, backup: backup}, files: f}, nil
+	return &editedFiles{dir: f.dir, backup: backup}, nil
 }
+
+func (f *Files) Changes(changes *db.Changes) *db.Changes { return changes }
+
+func (f *Files) Unfinished() error { return nil }
 
 func schemaFile(dir, name string) string {
 	return filepath.Join(dir, name+".json")
@@ -145,7 +136,7 @@ type copiedFiles struct {
 	committed bool
 }
 
-func newCopiedFiles(current string) (*copiedFiles, error) {
+func newCopiedFiles(current string) (Draft, error) {
 	d := &copiedFiles{current: current, dir: newBackupDir(current)}
 	err := os.MkdirAll(d.dir, 0755)
 	if err == nil {

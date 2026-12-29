@@ -25,7 +25,6 @@ type copies struct {
 
 // Migrated stores the copy if the schemas have changed.
 func (f *Files) Migrated(ctx context.Context, client db.Client) error {
-	f.migrated()
 	if f.copies == nil {
 		return nil
 	}
@@ -38,6 +37,28 @@ func (f *Files) Migrated(ctx context.Context, client db.Client) error {
 }
 
 func (f *Files) Close() {}
+
+const renamedHint = "If the app was stopped after a failed rename, their content is under the new names: " +
+	"stop the app, and rename them in the database"
+
+// ExplainStart adds to the error of a start why the migration can have failed. The names are
+// what it would have created.
+func (f *Files) ExplainStart(ctx context.Context, client db.Client, names []string, cause error) error {
+	files, filesErr := ReadDir(f.dir)
+	table := tableOf(client)
+	current, err := table.current(ctx)
+	if filesErr != nil || err != nil || current == nil {
+		return cause
+	}
+	stored, err := table.schemas(ctx, current)
+	missing := stored.usedNames(files, names)
+	if err != nil || len(missing) == 0 {
+		return cause
+	}
+
+	return fmt.Errorf("%w. These tables and columns are missing in the database, although the last schemas had them: %s. %s",
+		cause, strings.Join(missing, ", "), renamedHint)
+}
 
 func (c *copies) store(ctx context.Context, client db.Client) error {
 	// With manual migrations, the table does not exist until somebody creates it.
@@ -107,8 +128,7 @@ func (c *copies) compare(ctx context.Context, table *table, current *version, fi
 	}
 	if missing := stored.usedNames(files, created); len(missing) > 0 {
 		c.options.Logger.Warn(fmt.Sprintf("schemas: these tables and columns were missing in the database and are created "+
-			"empty now, although the last schemas had them: %s. If the app was stopped after a failed rename, their "+
-			"content is under the new names: stop the app, and rename them in the database", strings.Join(missing, ", ")))
+			"empty now, although the last schemas had them: %s. %s", strings.Join(missing, ", "), renamedHint))
 	}
 	if len(files) == 0 && len(stored) > 0 {
 		c.empty = true

@@ -11,6 +11,7 @@ import (
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
+	"github.com/fastschema/fastschema/pkg/utils"
 	h "github.com/fastschema/fastschema/tests/integration/helpers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -167,8 +168,6 @@ func (c undoCase) check(a *app, info ...any) bool {
 
 // The change fails while it renames, and after that while it creates a table.
 func TestUndoOfAFailedChange(t *testing.T) {
-	const marks = `{"type": "relation", "name": "marks", "label": "Marks", "optional": true, "relation":
-		{"schema": "tag", "field": "marked", "type": "m2m", "owner": true, "optional": true, "junction_table": "links"}}`
 	t.Parallel()
 	for name, c := range undoCases {
 		t.Run(name, func(t *testing.T) {
@@ -183,8 +182,14 @@ func TestUndoOfAFailedChange(t *testing.T) {
 				}
 				d.exec(t, "CREATE VIEW links AS SELECT 1 AS x")
 				later := c
-				later.after = withField(c.after, marks)
+				later.after = withField(c.after, marksField)
 				err := later.run(a)
+				if store == "files" && d.config.Driver == "mysql" && slices.Contains([]string{"chain", "new field", "other table"}, name) {
+					// MySQL keeps what the change has created with an old name, so the log has to help.
+					require.Error(t, err)
+					assert.Contains(t, a.logs(), "not known whether its renames were undone")
+					return
+				}
 				require.ErrorContains(t, err, "links")
 				c.check(a, "%v", err)
 				require.NoError(t, a.create(strings.ReplaceAll(tagJSON, "tag", "other")))
@@ -197,27 +202,26 @@ func TestUndoOfAFailedChange(t *testing.T) {
 // each step, so the cases share the steps: every step is tested with one of them or more.
 func TestUndoWithoutAConnection(t *testing.T) {
 	t.Parallel()
-	const stride = 8
 	for i, name := range slices.Sorted(maps.Keys(undoCases)) {
 		c := undoCases[name]
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			withStores(t, func(t *testing.T, d *target, store string) {
+			onEachKind(t, func(t *testing.T, d *target) {
 				if d.name == "sqlite" {
 					t.Skip("it has no server")
 				}
 				admin := d.connect(t)
 				defer admin.Close()
-				ended, at := 0, int64(1+2*i%stride)
-				if store == "database" {
-					at++
+				ended, at, stride := 0, int64(1+i%4), int64(4)
+				if d.config.Driver == "mysql" { // MySQL and MariaDB get the same statements.
+					stride = 8
+					at += utils.If[int64](strings.HasPrefix(d.name, "mariadb"), 4, 0)
 				}
 				for reached := true; reached; at += stride {
 					for _, table := range tablesOf(t, admin) {
 						dropTable(t, admin, table)
 					}
 					log := &killer{MockLogger: logger.CreateMockLogger(true), at: at, act: func() { endOtherConnections(t, admin) }}
-					a := c.start(t, d, appDir(t, map[string]string{"tag": tagJSON}), store, func(config *fs.Config) {
+					a := c.start(t, d, appDir(t, map[string]string{"tag": tagJSON}), "database", func(config *fs.Config) {
 						config.Logger, config.DBConfig.LogQueries, config.DBConfig.Logger = log, true, log
 					})
 					a.log = log.MockLogger

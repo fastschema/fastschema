@@ -8,6 +8,7 @@ import (
 
 	"github.com/fastschema/fastschema"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -17,27 +18,16 @@ func TestOutageDuringAChange(t *testing.T) {
 	t.Parallel()
 	for _, next := range []string{"change", "reload", "restart"} {
 		t.Run(next, func(t *testing.T) {
-			t.Parallel()
-			withStores(t, func(t *testing.T, d *target, store string) {
+			onEachKind(t, func(t *testing.T, d *target) {
 				if d.name == "sqlite" {
 					t.Skip("it has no server")
 				}
-				dir := appDir(t, map[string]string{"note": noteJSON})
-				server := newProxy(t, d.config.Host+":"+d.config.Port, 5*time.Second)
-				a := d.start(t, dir, store, func(config *fs.Config) { config.DBConfig.Port = server.port() })
-				a.add("note", "title", "first")
-
-				server.cutAfter("(?i)RENAME TABLE|RENAME TO|^.{0,12}commit")
-				require.Error(t, a.update("note", variants()[1], "title", "headline"))
-				require.True(t, server.isDown(), "the update waits for less time")
+				a, dir := d.failWithoutServer(t, "database", variants()[1], "title", "headline")
 				assert.Contains(t, a.logs(), "table memos (before: notes)")
 				assert.Contains(t, a.logs(), "column headline of notes (before: title)")
 				err := a.create(tagJSON)
 				assert.Equal(t, http.StatusServiceUnavailable, statusOf(err), "%v", err)
-				require.Eventually(t, func() bool { return a.DB().DB().Ping() == nil }, 10*time.Second, 50*time.Millisecond)
-				for range 30 {
-					_ = a.DB().DB().Ping() // The pool has more connections that are closed.
-				}
+				a.waitForServer()
 
 				field := "title"
 				switch next {
@@ -47,25 +37,73 @@ func TestOutageDuringAChange(t *testing.T) {
 					require.NoError(t, a.Reload(t.Context(), nil))
 				case "restart":
 					a.stop()
-					a = d.start(t, dir, store)
-					if store == "files" {
-						// Only the warning tells it.
-						if d.config.Driver != "pgx" { // PostgreSQL undoes the renames by itself.
-							assert.Contains(t, a.logs(), "created empty now")
-							assert.Contains(t, a.logs(), "notes")
-						}
-						return
-					}
+					a = d.start(t, dir, "database")
 					field = "headline" // The change is completed.
 				}
 				assert.Equal(t, []string{"first"}, a.values("note", field))
 				require.NoError(t, a.create(strings.ReplaceAll(tagJSON, "tag", "other")))
 				a.stop()
-				a = d.start(t, dir, store)
+				a = d.start(t, dir, "database")
 				assert.Equal(t, []string{"first"}, a.values("note", field))
-				assert.True(t, d.status(t, dir, store).IsOK())
+				assert.True(t, d.status(t, dir, "database").IsOK())
 			})
 		})
+	}
+}
+
+// With files, nothing knows the renames after the change. The log has to tell them, and a
+// start that finds something missing.
+func TestOutageDuringAChangeOfFiles(t *testing.T) {
+	onEachKind(t, func(t *testing.T, d *target) {
+		if d.name == "sqlite" {
+			t.Skip("it has no server")
+		}
+		a, dir := d.failWithoutServer(t, "files", variants()[1], "title", "headline")
+		assert.Contains(t, a.logs(), "not known whether its renames were undone: column headline of notes (before: title), "+
+			"table memos (before: notes)")
+		assert.JSONEq(t, noteJSON, string(read(t, dir, "note")))
+		a.waitForServer()
+		d.exec(t, "ALTER TABLE memos RENAME TO notes")
+		a.stop()
+
+		// The start adds the missing column. PostgreSQL refuses that, because it is required.
+		const hint = "notes.title. If the app was stopped after a failed rename"
+		a, err := d.open(t, dir, "files")
+		if d.config.Driver == "mysql" {
+			require.NoError(t, err)
+			assert.Contains(t, a.logs(), hint)
+			a.stop()
+			d.exec(t, "ALTER TABLE notes DROP COLUMN title")
+		} else {
+			require.ErrorContains(t, err, hint)
+		}
+		d.exec(t, "ALTER TABLE notes RENAME COLUMN headline TO title")
+		a = d.start(t, dir, "files")
+		assert.Equal(t, []string{"first"}, a.values("note", "title"))
+		assert.NoError(t, a.create(tagJSON))
+	})
+}
+
+// failWithoutServer cuts the connection in the renames of a change of the schema note.
+func (d *target) failWithoutServer(t *testing.T, store, content string, renames ...string) (*app, string) {
+	t.Helper()
+	dir := appDir(t, map[string]string{"note": noteJSON})
+	server := newProxy(t, d.config.Host+":"+d.config.Port, 5*time.Second)
+	a := d.start(t, dir, store, func(config *fs.Config) { config.DBConfig.Port = server.port() })
+	a.add("note", "title", "first")
+	// PostgreSQL has not renamed anything before the end of the transaction.
+	server.cutAfter(utils.If(d.config.Driver == "mysql", "(?i)RENAME TABLE", "(?i)^.{0,12}commit"))
+	require.Error(t, a.update("note", content, renames...))
+	require.True(t, server.isDown(), "the update waits for less time")
+
+	return a, dir
+}
+
+func (a *app) waitForServer() {
+	a.t.Helper()
+	require.Eventually(a.t, func() bool { return a.DB().DB().Ping() == nil }, 10*time.Second, 50*time.Millisecond)
+	for range 30 {
+		_ = a.DB().DB().Ping() // The pool has more connections that are closed.
 	}
 }
 

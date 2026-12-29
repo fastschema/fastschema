@@ -32,6 +32,8 @@ const itemSchema = `{"name": "item", "namespace": "items", "label_field": "title
 	{"type": "uint", "name": "visits", "label": "Visits", "optional": true},
 	{"type": "int32", "name": "medium", "label": "Medium", "optional": true},
 	{"type": "int8", "name": "small", "label": "Small", "optional": true},
+	{"type": "time", "name": "opened", "label": "Opened", "optional": true},
+	{"type": "uuid", "name": "token", "label": "Token", "optional": true},
 	{"type": "string", "name": "secret", "label": "Secret", "optional": true,
 		"setter": "$args.Exist && $args.Value != '' ? 'hash of ' + $args.Value : $undefined"}
 ]}`
@@ -78,6 +80,8 @@ func runTests(t *testing.T, clients []h.DBClient) {
 		t.Run(client.Name+"/exact sums", func(t *testing.T) { testExactSums(t, client.C) })
 		t.Run(client.Name+"/integer limits", func(t *testing.T) { testIntegerLimits(t, client.C) })
 		t.Run(client.Name+"/unsigned sums", func(t *testing.T) { testUnsignedSums(t, client.C) })
+		t.Run(client.Name+"/amounts", func(t *testing.T) { testAmounts(t, client.C) })
+		t.Run(client.Name+"/times", func(t *testing.T) { testTimes(t, client.C) })
 	}
 }
 

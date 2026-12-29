@@ -2,6 +2,7 @@ package schemastore
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -149,13 +150,33 @@ func (s Set) usedNames(other Set, names []string) []string {
 		}
 		used[before.Namespace] = true
 		for _, field := range before.Fields {
-			if after.HasField(field.Name) {
+			switch {
+			case !after.HasField(field.Name):
+			case !field.Type.IsRelationType():
 				used[before.Namespace+"."+field.Name] = true
+			case field.Relation != nil && field.Relation.Type.IsM2M():
+				used[junctionTable(before.Name, field)] = true
 			}
 		}
 	}
 
 	return slices.DeleteFunc(slices.Clone(names), func(name string) bool { return !used[name] })
+}
+
+// junctionTable returns the name that Builder.CreateM2mJunctionSchema uses.
+func junctionTable(schemaName string, field *schema.Field) string {
+	r := field.Relation
+	if r.JunctionTable != "" {
+		return r.JunctionTable
+	}
+	source := field.Name
+	if r.TargetSchemaName == schemaName && r.TargetFieldName == field.Name {
+		source = schemaName
+	}
+	columns := []string{cmp.Or(r.SourceColumn, source), cmp.Or(r.TargetColumn, r.TargetFieldName)}
+	slices.Sort(columns)
+
+	return strings.Join(columns, "_")
 }
 
 // Difference has the names of the schemas that differ.

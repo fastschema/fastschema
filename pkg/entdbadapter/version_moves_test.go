@@ -1,6 +1,7 @@
 package entdbadapter
 
 import (
+	"slices"
 	"testing"
 
 	atlasMigrate "ariga.io/atlas/sql/migrate"
@@ -66,17 +67,25 @@ func TestVersionMoves(t *testing.T) {
 	moves("a").add(plan)
 	assert.Equal(t, []string{"RENAME a A", move("a", "A")}, statements(plan), "MySQL would delete the versions of a")
 
-	// MySQL has stopped after the rename. The versions still have the old name.
-	undo := moves("a")
-	undo.undo = true
-	plan = renamePlan("b", "a")
-	undo.add(plan)
-	assert.Equal(t, []string{"RENAME b a"}, statements(plan))
+	plan = renamePlan("b", "a", "c", "b")
+	moves("b", "c").back(plan)
+	assert.Equal(t, []string{move("b", "a"), "RENAME b a", move("c", "b"), "RENAME c b"}, statements(plan))
 
-	renames := []*db.RenameItem{{Type: "table", From: "a", To: "b"}}
-	assert.Equal(t, []string{move("a", "b")}, statements(moves("a").finish(nil, renames)))
-	assert.Empty(t, statements(moves("a", "b").finish(nil, renames)))
-	assert.Empty(t, statements(moves().finish(nil, renames)))
+	plan = renamePlan("b", "a")
+	moves("a").back(plan)
+	assert.Equal(t, []string{"RENAME b a"}, statements(plan), "MySQL has stopped before the versions were moved")
+
+	left := func(m *versionMoves, tables ...string) []string {
+		renames := []*db.RenameItem{{Type: "table", From: "b", To: "c"}, {Type: "table", From: "a", To: "b"}}
+		changes, err := m.left(renames, func(table string) (bool, error) { return slices.Contains(tables, table), nil })
+		assert.NoError(t, err)
+		return statements(&atlasMigrate.Plan{Changes: changes})
+	}
+	assert.Equal(t, []string{move("b", "c")}, left(moves("a", "b"), "a", "c"))
+	assert.Equal(t, []string{move("a", "b")}, left(moves("a", "c"), "b", "c"))
+	assert.Empty(t, left(moves("b", "c"), "b", "c"), "everything was moved")
+	assert.Empty(t, left(moves("b"), "b", "c"), "the versions of b are those of the former a")
+	assert.Empty(t, left(moves(), "a", "c"))
 
 	m := &versionMoves{dialect: dialect.MySQL}
 	assert.Equal(t, `'a\\''b'`, m.text(`a\'b`))

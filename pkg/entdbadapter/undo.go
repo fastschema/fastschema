@@ -9,180 +9,213 @@ import (
 	atlasMigrate "ariga.io/atlas/sql/migrate"
 	atlasSchema "ariga.io/atlas/sql/schema"
 	"entgo.io/ent/dialect"
+	entSql "entgo.io/ent/dialect/sql"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/pkg/utils"
 )
 
-// undoRenames goes back to the names from before an earlier migration that did not end. The
-// renames are the ones that it has planned, in their order.
-func undoRenames(ctx context.Context, driver dialect.Driver, managed *managedObjects, planned []*db.RenameItem) error {
-	if len(planned) == 0 {
+// undoRenames goes back to the names from before an earlier migration that did not end.
+func undoRenames(ctx context.Context, driver dialect.Driver, managed *managedObjects, changes *db.Changes) error {
+	if len(changes.Undo) == 0 {
 		return nil
 	}
 
-	undo := &undoPlan{ctx: ctx, managed: managed, dialect: driver.Dialect()}
-	if err := undo.make(planned); err != nil {
+	undo := &undoPlan{ctx: ctx, driver: driver, managed: managed, all: changes.UndoAll}
+	if err := undo.readCase(); err != nil {
 		return err
 	}
-	plan, err := undo.plan(driver)
-	if err != nil || plan == nil {
+	if err := undo.make(changes.Undo); err != nil {
 		return err
 	}
-	if err := applyPlan(ctx, driver, plan); err != nil {
-		return fmt.Errorf("undoing the renames of a change that did not end: %w", err)
-	}
-	for _, item := range undo.done {
-		back := []*db.RenameItem{{From: item.To, To: item.From, SchemaNamespace: item.SchemaNamespace}}
-		if item.Type == "table" {
-			managed.rename(&db.Changes{RenameTables: back})
-		} else {
-			managed.rename(&db.Changes{RenameFields: back})
+	if len(undo.changes) > 0 {
+		plan, err := planChanges(ctx, managed.atlas, undo.changes)
+		if err != nil {
+			return err
 		}
+		if err := moveVersionsBack(ctx, driver, plan); err != nil {
+			return err
+		}
+		if err := applyPlan(ctx, driver, plan); err != nil {
+			return fmt.Errorf("undoing the renames of a change that did not end: %w", err)
+		}
+		for _, item := range undo.done {
+			back := []*db.RenameItem{{From: item.To, To: item.From, SchemaNamespace: item.SchemaNamespace}}
+			managed.rename(utils.If(item.Type == "table", &db.Changes{RenameTables: back}, &db.Changes{RenameFields: back}))
+		}
+		managed.warnf("these renames of a change that did not end were undone: %s", db.DescribeRenames(undo.done))
 	}
-	managed.warnf("these renames of a change that did not end were undone: %s", db.DescribeRenames(undo.done))
+	if changes.Renames == nil {
+		return nil
+	}
 
-	return nil
+	return changes.Renames.Undone(slices.DeleteFunc(slices.Clone(changes.Undo), func(item *db.RenameItem) bool {
+		return slices.Contains(undo.unclear, item)
+	}))
 }
 
 // undoPlan finds out what was done: every rename was planned when its new name was not used,
-// and a rename is only done after the ones before it.
+// and a rename is only done after the ones before it. If both names exist, it does nothing,
+// unless it is clear that the change has made an empty one with the old name.
 type undoPlan struct {
-	ctx     context.Context
-	managed *managedObjects
-	dialect string
-	tables  map[string]*atlasSchema.Table // as they are after the changes
-	changes []atlasSchema.Change
-	done    []*db.RenameItem
-	planned []*db.RenameItem
+	ctx      context.Context
+	driver   dialect.Driver
+	managed  *managedObjects
+	all      bool                          // all renames were done, see db.Changes
+	anyCase  bool                          // the server finds a table by its name in any case
+	tables   map[string]*atlasSchema.Table // as they are after the changes
+	existing map[string]string             // the names in the database of tables that the changes rename
+	changes  []atlasSchema.Change
+	done     []*db.RenameItem
+	unclear  []*db.RenameItem
+}
+
+// readCase asks MySQL whether Notes and notes are the same table.
+func (u *undoPlan) readCase() error {
+	if u.driver.Dialect() != dialect.MySQL {
+		return nil
+	}
+	rows := &entSql.Rows{}
+	if err := u.driver.Query(u.ctx, "SELECT @@lower_case_table_names", []any{}, rows); err != nil {
+		return err
+	}
+	defer rows.Close()
+	mode, err := entSql.ScanInt(rows)
+	u.anyCase = mode != 0
+
+	return err
 }
 
 func (u *undoPlan) make(planned []*db.RenameItem) error {
-	u.planned = planned
 	names := []string{}
 	for _, item := range planned {
-		if item.Type == "table" {
-			names = append(names, item.From, item.To)
-		} else {
-			names = append(names, item.SchemaNamespace)
+		tables := utils.If(item.Type == "table", []string{item.From, item.To}, []string{item.SchemaNamespace})
+		names = append(names, tables...)
+		if u.anyCase {
+			names = append(names, utils.Map(tables, strings.ToLower)...)
 		}
 	}
 	current, err := u.managed.atlas.InspectSchema(u.ctx, "", &atlasSchema.InspectOptions{Tables: utils.Unique(names)})
 	if err != nil {
 		return err
 	}
-	u.tables = map[string]*atlasSchema.Table{}
+	u.tables, u.existing = map[string]*atlasSchema.Table{}, map[string]string{}
 	for _, table := range current.Tables {
 		u.tables[table.Name] = table
 	}
 
-	doneTables := 0
-	for _, item := range planned {
+	last := -1 // of the tables that were renamed
+	for i, item := range planned {
 		if item.Type != "table" {
 			continue
 		}
 		if u.table(item.To) == nil {
 			break
 		}
-		doneTables++
+		last = i
 	}
-
-	skip := len(utils.Filter(planned, func(item *db.RenameItem) bool { return item.Type == "table" })) - doneTables
-	for _, item := range slices.Backward(planned) {
+	for i, item := range slices.Backward(planned) {
 		switch {
 		case item.Type != "table":
-			u.column(item)
-		case skip > 0:
-			skip--
-		default:
-			if err := u.renameTable(item); err != nil {
-				return err
-			}
+			err = u.column(item)
+		case i <= last:
+			err = u.renameTable(item)
+		case u.table(item.From) == nil:
+			err = missing(u.driver.Dialect(), "table", item)
+		}
+		if err != nil {
+			return err
 		}
 	}
 
 	return nil
 }
 
-// plan returns the statements, or nil if there is nothing to undo.
-func (u *undoPlan) plan(driver dialect.Driver) (plan *atlasMigrate.Plan, err error) {
-	names, notDone := []string{}, []*db.RenameItem{}
-	for _, change := range renamesOf(u.changes) {
-		if change.Type == "table" {
-			names = append(names, change.From, change.To)
-		}
-	}
-	for _, item := range u.planned {
-		// The way back can also have stopped before the statement for the versions.
-		if item.Type == "table" && !slices.Contains(u.done, item) && u.table(item.From) != nil && u.table(item.To) == nil {
-			notDone = append(notDone, &db.RenameItem{From: item.To, To: item.From})
-			names = append(names, item.From, item.To)
-		}
-	}
-	moves, err := loadVersionMoves(u.ctx, driver, names)
-	if err != nil {
-		return nil, err
-	}
-	if len(u.changes) > 0 {
-		if plan, err = planChanges(u.ctx, u.managed.atlas, u.changes); err != nil {
-			return nil, err
-		}
-	}
-	if moves != nil {
-		moves.undo = true
-	}
-	moves.add(plan)
-
-	return moves.finish(plan, notDone), nil
-}
-
-// table also finds a name that MySQL stores in lower case.
 func (u *undoPlan) table(name string) *atlasSchema.Table {
-	if table, ok := u.tables[name]; ok || u.dialect != dialect.MySQL {
+	if table, ok := u.tables[name]; ok || !u.anyCase {
 		return table
 	}
+	for existing, table := range u.tables {
+		if strings.EqualFold(existing, name) {
+			return table
+		}
+	}
 
-	return u.tables[strings.ToLower(name)]
+	return nil
+}
+
+// missing stops the migration, because it would create an empty table or column.
+func missing(dialectName, kind string, item *db.RenameItem) error {
+	cut := ""
+	if dialectName == dialect.Postgres && len(item.To) > maxNameLength {
+		cut = fmt.Sprintf(" PostgreSQL cuts the new name to %q.", strings.ToValidUTF8(item.To[:maxNameLength], ""))
+	}
+
+	return fmt.Errorf("a change that did not end has renamed a %s, but it has neither the old name nor the new one: %s.%s "+
+		"Look for its content in the database and give it the old name", kind, db.DescribeRenames([]*db.RenameItem{item}), cut)
+}
+
+func (u *undoPlan) keepBoth(kind string, item *db.RenameItem) {
+	u.managed.warnf("a change that did not end has planned to rename a %s, but both names exist: %s. It is not clear which "+
+		"one has the content, so nothing is renamed, and the one with the old name is used. If the other one has the content, "+
+		"stop the app and exchange them in the database", kind, db.DescribeRenames([]*db.RenameItem{item}))
+	u.unclear = append(u.unclear, item)
 }
 
 func (u *undoPlan) renameTable(item *db.RenameItem) error {
-	table := u.table(item.To)
-	// The migration can have created an empty table with the old name.
-	if created := u.table(item.From); created != nil && created != table {
+	table, created := u.table(item.To), u.table(item.From)
+	if created == table {
+		return nil // The names differ only in case, which this server ignores.
+	}
+	if created != nil {
+		if empty, err := u.isEmpty(created, nil); err != nil {
+			return err
+		} else if !empty {
+			u.keepBoth("table", item)
+			return nil
+		}
 		name, err := unusedTableName(u.ctx, u.managed.atlas, item.From)
 		if err != nil {
 			return err
 		}
 		u.managed.warnf("table %s was created by a change that did not end and is renamed to %s", created.Name, name)
-		u.changes = append(u.changes, setAsideTable(u.dialect, created, name)...)
+		u.changes = append(u.changes, setAsideTable(u.driver.Dialect(), created, name)...)
 		delete(u.tables, created.Name)
 	}
 
 	back := cloneMigrateTableWithNewName(table, item.From)
 	u.changes = append(u.changes, &atlasSchema.RenameTable{From: table, To: back})
 	delete(u.tables, table.Name)
-	u.tables[item.From] = back
+	u.tables[item.From], u.existing[item.From] = back, table.Name
 	u.done = append(u.done, item)
 
 	return nil
 }
 
-func (u *undoPlan) column(item *db.RenameItem) {
+func (u *undoPlan) column(item *db.RenameItem) error {
 	table := u.table(item.SchemaNamespace)
 	if table == nil {
-		return
+		return nil
 	}
-	column, ok := table.Column(item.To)
-	if !ok {
-		return
+	column, renamed := table.Column(item.To)
+	created, ok := table.Column(item.From)
+	if !renamed {
+		if !ok {
+			return missing(u.driver.Dialect(), "column", item)
+		}
+		return nil
 	}
 
-	// The migration can have added a new column with the old name. The app may have written
-	// to it since then, so it is not dropped.
-	if created, ok := table.Column(item.From); ok {
+	if ok {
+		if empty, err := u.isEmpty(table, created); err != nil {
+			return err
+		} else if !empty {
+			u.keepBoth("column", item)
+			return nil
+		}
 		name := unusedColumnName(table, item.From)
 		u.managed.warnf("column %s of table %s was added by a change that did not end and is renamed to %s",
 			item.From, table.Name, name)
-		if u.dialect != dialect.SQLite && !created.Type.Null {
+		if u.driver.Dialect() != dialect.SQLite && !created.Type.Null {
 			// Nothing writes to it anymore.
 			optional, columnType := *created, *created.Type
 			columnType.Null = true
@@ -194,6 +227,42 @@ func (u *undoPlan) column(item *db.RenameItem) {
 	}
 	u.renameColumn(table, column, item.From)
 	u.done = append(u.done, item)
+
+	return nil
+}
+
+// isEmpty reports whether a table has no records, or a column only what the database has
+// filled in when the column was added. Nothing is empty if it is not from the change.
+func (u *undoPlan) isEmpty(table *atlasSchema.Table, column *atlasSchema.Column) (bool, error) {
+	if !u.all {
+		return false, nil
+	}
+
+	name := utils.If(u.existing[table.Name] == "", table.Name, u.existing[table.Name])
+	builder := entSql.Dialect(u.driver.Dialect())
+	query := builder.Select().AppendSelectExpr(entSql.Expr("1")).From(builder.Table(name)).Limit(1)
+	if column != nil {
+		query.Where(entSql.P(func(b *entSql.Builder) {
+			b.Ident(column.Name).WriteString(" IS NOT NULL")
+			if u.driver.Dialect() != dialect.MySQL {
+				return
+			}
+			if _, ok := column.Default.(*atlasSchema.Literal); ok {
+				b.WriteString(" AND NOT (").Ident(column.Name).WriteString(" <=> DEFAULT(").Ident(column.Name).WriteString("))")
+			} else if column.Default == nil && !column.Type.Null {
+				b.WriteString(" AND CAST(").Ident(column.Name).WriteString(" AS CHAR) NOT IN ('', '0')")
+			}
+		}))
+	}
+	text, args := query.Query()
+	rows := &entSql.Rows{}
+	if err := u.driver.Query(u.ctx, text, args, rows); err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	found := rows.Next()
+
+	return !found, rows.Err()
 }
 
 func (u *undoPlan) renameColumn(table *atlasSchema.Table, column *atlasSchema.Column, name string) {

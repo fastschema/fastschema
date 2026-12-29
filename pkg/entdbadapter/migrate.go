@@ -40,7 +40,7 @@ func (d *Adapter) Migrate(
 	}
 
 	managed := loadManagedObjects(ctx, d.config, driver, atlasDriver, disableForeignKeys)
-	if err := undoRenames(ctx, driver, managed, changes.Undo); err != nil {
+	if err := undoRenames(ctx, driver, managed, changes); err != nil {
 		return err
 	}
 	oldJunctions, oldJunctionNames, err := d.planJunctions(ctx, managed, changes)
@@ -52,12 +52,13 @@ func (d *Adapter) Migrate(
 		return err
 	}
 	var renames *atlasMigrate.Plan
+	items := renamesOf(planned)
 	if len(planned) > 0 {
 		if renames, err = planChanges(ctx, atlasDriver, planned); err != nil {
 			return err
 		}
-		if changes.Planned != nil {
-			if err := changes.Planned(renamesOf(planned)); err != nil {
+		if changes.Renames != nil {
+			if err := changes.Renames.Planned(items); err != nil {
 				return err
 			}
 		}
@@ -70,7 +71,7 @@ func (d *Adapter) Migrate(
 	applied := &atlasMigrate.Plan{Name: AutoMigrationName}
 	if renames != nil {
 		if err := applyPlan(ctx, driver, renames); err != nil {
-			return err
+			return managed.failed(changes, items, err)
 		}
 		applied.Changes = append(applied.Changes, renames.Changes...)
 	}
@@ -78,7 +79,13 @@ func (d *Adapter) Migrate(
 	managed.rename(changes)
 
 	var migrate *entSchema.Atlas
-	triggers, err := loadTriggers(ctx, driver.Dialect(), conn)
+	var triggers sqliteTriggers
+	if changes.Renames != nil && len(changes.Undo) == 0 {
+		err = changes.Renames.Done()
+	}
+	if err == nil {
+		triggers, err = loadTriggers(ctx, driver.Dialect(), conn)
+	}
 	if err == nil {
 		migrate, err = d.newEntMigrate(
 			driver,
@@ -100,9 +107,9 @@ func (d *Adapter) Migrate(
 	}
 	if err != nil {
 		if renames != nil {
-			err = errors.Join(err, revertPlan(ctx, driver, renames))
+			err = managed.failed(changes, items, errors.Join(err, revertPlan(ctx, driver, renames)))
 		}
-		return err
+		return &CreateError{Names: managed.created, Err: err}
 	}
 	managed.save(ctx, true)
 	d.created = managed.created
@@ -125,6 +132,16 @@ func (d *Adapter) Migrate(
 
 	return nil
 }
+
+// CreateError is the error of a migration that has failed after its renames.
+type CreateError struct {
+	Names []string // of what it would have created, see Adapter.Created
+	Err   error
+}
+
+func (e *CreateError) Error() string { return e.Err.Error() }
+
+func (e *CreateError) Unwrap() error { return e.Err }
 
 // newEntMigrate creates a new ent migrate instance with common options
 func (d *Adapter) newEntMigrate(

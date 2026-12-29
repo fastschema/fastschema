@@ -1,6 +1,7 @@
 package schemastore
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -79,4 +80,21 @@ func TestWriteDir(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, backup)
 	assert.Empty(t, replaced)
+}
+
+// A relation has no column with its name, but a junction table.
+func TestUsedNames(t *testing.T) {
+	const relation = `{"type":"relation","name":"%s","label":"X","relation":{"schema":"%s","field":"%s","type":"m2m"%s}}`
+	set := func(name string, fields ...string) Set {
+		return Set{name: []byte(`{"name":"note","namespace":"notes","label_field":"title","fields":[
+			{"type":"string","name":"title","label":"Title"},` + strings.Join(fields, ",") + `]}`)}
+	}
+	before := set("note", fmt.Sprintf(relation, "tags", "tag", "notes", ""), fmt.Sprintf(relation, "friends", "note", "friends", ""),
+		fmt.Sprintf(relation, "marks", "tag", "marked", `,"junction_table":"links"`), fmt.Sprintf(relation, "parent", "tag", "x", ""))
+	names := []string{"notes", "notes.title", "notes.tags", "notes.parent", "notes_tags", "friends_note", "links", "users"}
+	assert.Equal(t, []string{"notes", "notes.title", "notes_tags", "friends_note", "links"}, before.usedNames(before, names))
+
+	after := set("note", `{"type":"string","name":"parent","label":"Parent"}`)
+	assert.Equal(t, []string{"notes", "notes.title"}, before.usedNames(after, names))
+	assert.Empty(t, before.usedNames(set("other", `{"type":"string","name":"parent","label":"Parent"}`), names))
 }

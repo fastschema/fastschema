@@ -34,7 +34,7 @@ func (m *Mutation) Create(ctx context.Context, e *entity.Entity) (_ any, err err
 		return nil, err
 	}
 
-	if err := m.checkIntegers(e); err != nil {
+	if err := m.checkFieldValues(e); err != nil {
 		return nil, err
 	}
 	if err := schema.NewValidationError(values.check(e)); err != nil {

@@ -15,18 +15,14 @@ import (
 
 // The app goes on after an error, so its schemas and its tables must match at once. The
 // server ends all connections of the app before each statement of a change.
-func TestConnectionLostDuringAChange(t *testing.T) { testLostConnection(t, "database") }
-
-func TestConnectionLostDuringAChangeOfFiles(t *testing.T) { testLostConnection(t, "files") }
-
-func testLostConnection(t *testing.T, store string) {
+func TestConnectionLostDuringAChange(t *testing.T) {
 	onEachKind(t, func(t *testing.T, d *target) {
 		if d.name == "sqlite" {
 			t.Skip("it has no server")
 		}
 		log := &killer{MockLogger: logger.CreateMockLogger(true)}
 		dir := appDir(t, map[string]string{"note": noteJSON})
-		a := d.start(t, dir, store, func(config *fs.Config) {
+		a := d.start(t, dir, "database", func(config *fs.Config) {
 			config.Logger, config.DBConfig.LogQueries, config.DBConfig.Logger = log, true, log
 		})
 		a.log = log.MockLogger
@@ -59,7 +55,7 @@ func testLostConnection(t *testing.T, store string) {
 				versions := strings.Join(a.versions(), " ")
 				return !strings.Contains(versions, "pending")
 			}, 20*time.Second, 100*time.Millisecond)
-			assert.True(t, d.status(t, dir, store).IsOK(), "step %d", log.at)
+			assert.True(t, d.status(t, dir, "database").IsOK(), "step %d", log.at)
 			if !reached {
 				break
 			}

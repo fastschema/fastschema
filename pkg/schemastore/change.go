@@ -44,6 +44,8 @@ type storedChanges struct {
 	// Planned are the renames that the migration does. They are stored before the first one,
 	// because the others do not tell what was already done or is not possible.
 	Planned []*db.RenameItem `json:"planned,omitempty"`
+	// Renamed is set when all of them are done.
+	Renamed bool `json:"renamed,omitempty"`
 }
 
 // databaseDraft is a draft in memory.
