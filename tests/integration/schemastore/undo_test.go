@@ -184,7 +184,7 @@ func TestUndoOfAFailedChange(t *testing.T) {
 				later := c
 				later.after = withField(c.after, marksField)
 				err := later.run(a)
-				if store == "files" && d.config.Driver == "mysql" && slices.Contains([]string{"chain", "new field", "other table"}, name) {
+				if store == "files" && d.config.Driver == "mysql" && slices.Contains([]string{"new field", "other table"}, name) {
 					// MySQL keeps what the change has created with an old name, so the log has to help.
 					require.Error(t, err)
 					assert.Contains(t, a.logs(), "not known whether its renames were undone")

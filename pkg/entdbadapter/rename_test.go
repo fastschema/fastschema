@@ -2,9 +2,11 @@ package entdbadapter
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/logger"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,7 +17,9 @@ func TestPlanRenames(t *testing.T) {
 	client, err := NewTestClient(t.TempDir(), createSchemaBuilder())
 	require.NoError(t, err)
 	adapter := client.(*Adapter)
-	driver := utils.Must(getAtlasMigrateDriver(adapter.Dialect(), adapter.DB()))
+	managed := &managedObjects{
+		config: &db.Config{Logger: logger.CreateMockLogger(true)}, atlas: utils.Must(getAtlasMigrateDriver(adapter.Dialect(), adapter.DB())),
+	}
 	field := func(table, from, to string) *db.RenameItem {
 		return &db.RenameItem{SchemaNamespace: table, From: from, To: to}
 	}
@@ -61,7 +65,7 @@ func TestPlanRenames(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			plan, err := planRenames(ctx, driver, tt.changes)
+			plan, err := planRenames(ctx, managed, tt.changes)
 			if tt.err != "" {
 				assert.ErrorContains(t, err, tt.err)
 				return
@@ -80,6 +84,52 @@ func TestPlanRenames(t *testing.T) {
 	}
 
 	require.NoError(t, client.Close())
-	_, err = planRenames(ctx, driver, &db.Changes{RenameTables: []*db.RenameItem{table("users", "members")}})
+	_, err = planRenames(ctx, managed, &db.Changes{RenameTables: []*db.RenameItem{table("users", "members")}})
 	assert.Error(t, err)
+}
+
+func TestOrderRenames(t *testing.T) {
+	for _, tt := range []struct{ name, fields, expected, tables string }{
+		{name: "nothing"},
+		{name: "no chain", fields: "a>b c>d", expected: "a>b c>d", tables: "a>b c>d"},
+		{name: "chain", fields: "b>c a>b", expected: "b>c a>b", tables: "b>c a>b"},
+		{name: "chain backwards", fields: "a>b b>c c>d", expected: "c>d b>c a>b", tables: "c>d b>c a>b"},
+		{name: "exchange", fields: "a>b b>a", expected: "b>b__renaming a>b b__renaming>a", tables: "a>b b>a"},
+		{
+			name: "circle and chain", fields: "a>b b>c x>y c>a y>z",
+			expected: "y>z x>y b>b__renaming a>b c>a b__renaming>c", tables: "y>z x>y a>b b>c c>a",
+		},
+		{name: "the same name", fields: "a>a b>a a>a", expected: "a>a b>a a>a", tables: "a>a b>a a>a"},
+		{name: "twice", fields: "a>b a>b", expected: "a>b a>b", tables: "a>b a>b"},
+		{name: "two to one name of an exchange", fields: "x>a a>b b>a", expected: "a>a__renaming x>a b>a a__renaming>b", tables: "x>a a>b b>a"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			changes := &db.Changes{RenameTables: renames(tt.fields), RenameFields: renames(tt.fields)}
+			sorted := orderRenames(changes)
+			assert.Equal(t, renames(tt.expected), sorted.RenameFields)
+			assert.Equal(t, renames(tt.tables), sorted.RenameTables)
+			assert.Equal(t, renames(tt.fields), changes.RenameFields, "the request is stored as it is")
+		})
+	}
+}
+
+func renames(text string) []*db.RenameItem {
+	items := []*db.RenameItem{}
+	for _, item := range strings.Fields(text) {
+		from, to, _ := strings.Cut(item, ">")
+		items = append(items, &db.RenameItem{From: from, To: to})
+	}
+	return items
+}
+
+func TestColumnOfAnotherExchange(t *testing.T) {
+	client, err := NewTestClient(t.TempDir(), createSchemaBuilder())
+	require.NoError(t, err)
+	defer client.Close()
+	_, err = client.DB().Exec("CREATE TABLE n (a, b, b__renaming)")
+	require.NoError(t, err)
+	managed := &managedObjects{atlas: utils.Must(getAtlasMigrateDriver(client.Dialect(), client.DB()))}
+	changes := &db.Changes{RenameFields: []*db.RenameItem{{SchemaNamespace: "n", From: "a", To: "b"}, {SchemaNamespace: "n", From: "b", To: "a"}}}
+	_, err = planRenames(t.Context(), managed, orderRenames(changes))
+	assert.ErrorContains(t, err, "n.b__renaming is left over from another change")
 }

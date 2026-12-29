@@ -26,14 +26,14 @@ func (s *Database) Changes(changes *db.Changes) *db.Changes {
 	if changes != nil {
 		*all = *changes
 	}
-	all.Renames = renameLog{s}
+	all.Renames, all.AllRenamed = renameLog{s}, c.changes.Renamed
 	if c.abandoned {
-		all.Undo, all.UndoAll = c.changes.Planned, c.changes.Renamed
+		all.Undo = c.changes.Planned
 		return all
 	}
 	if c.interrupted {
 		all.RenameTables, all.RenameFields = c.changes.RenameTables, c.changes.RenameFields
-		all.RemovedJunctions, all.Resumed = c.changes.RemovedJunctions, true
+		all.RemovedJunctions, all.Resumed = c.changes.RemovedJunctions, len(c.changes.Planned) > 0
 	}
 
 	return all

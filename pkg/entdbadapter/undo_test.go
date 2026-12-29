@@ -20,6 +20,8 @@ func TestUndoRenames(t *testing.T) {
 	column := func(table, from, to string) *db.RenameItem {
 		return &db.RenameItem{Type: "column", SchemaNamespace: table, From: from, To: to}
 	}
+	chain := []*db.RenameItem{column("n", "b", "c"), column("n", "a", "b")}
+	circle := []*db.RenameItem{column("n", "a", "a__renaming"), column("n", "b", "a"), column("n", "a__renaming", "b")}
 	noteToMemo := []*db.RenameItem{column("notes", "title", "headline"), table("notes", "memos")}
 
 	for _, tt := range []struct {
@@ -106,6 +108,40 @@ func TestUndoRenames(t *testing.T) {
 			planned:  []*db.RenameItem{table("b", "c"), table("a", "b")},
 			expected: []string{"ALTER TABLE `b` RENAME TO `a`", "ALTER TABLE `c` RENAME TO `b`"},
 		},
+		{name: "nothing of a chain of columns was done", exists: []string{"n (a, b)"}, planned: chain, part: true},
+		{
+			name: "a part of a chain of columns was done", exists: []string{"n (a, c)"}, planned: chain, part: true,
+			expected: []string{"ALTER TABLE `n` RENAME COLUMN `c` TO `b`"},
+		},
+		{
+			name: "a chain of columns was done", exists: []string{"n (b, c)"}, planned: chain, part: true,
+			expected: []string{"ALTER TABLE `n` RENAME COLUMN `b` TO `a`", "ALTER TABLE `n` RENAME COLUMN `c` TO `b`"},
+		},
+		{
+			name: "the first of a circle was done", exists: []string{"n (a__renaming, b)"}, planned: circle, part: true,
+			expected: []string{"ALTER TABLE `n` RENAME COLUMN `a__renaming` TO `a`"},
+		},
+		{
+			name: "two of a circle were done", exists: []string{"n (a__renaming, a)"}, planned: circle, part: true,
+			expected: []string{"ALTER TABLE `n` RENAME COLUMN `a` TO `b`", "ALTER TABLE `n` RENAME COLUMN `a__renaming` TO `a`"},
+		},
+		{
+			name: "a circle was done", exists: []string{"n (a, b)"}, planned: circle,
+			expected: []string{
+				"ALTER TABLE `n` RENAME COLUMN `b` TO `a__renaming`",
+				"ALTER TABLE `n` RENAME COLUMN `a` TO `b`",
+				"ALTER TABLE `n` RENAME COLUMN `a__renaming` TO `a`",
+			},
+		},
+		{
+			name: "a circle was done or not, another column was", exists: []string{"n (a, b, y)"}, part: true,
+			planned: append([]*db.RenameItem{column("n", "x", "y")}, circle...), unclear: "column b of n (before: a__renaming)",
+			expected: []string{"ALTER TABLE `n` RENAME COLUMN `y` TO `x`"},
+		},
+		{
+			name: "a column of a circle is gone", exists: []string{"n (b)"}, planned: circle,
+			unclear: "column b of n (before: a__renaming), column a__renaming of n (before: a)",
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			client, err := NewTestClient(t.TempDir(), createSchemaBuilder())
@@ -134,7 +170,7 @@ func TestUndoRenames(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tt.unclear, db.DescribeRenames(plan.unclear))
 			if tt.unclear != "" {
-				assert.Contains(t, log.Last().String(), tt.unclear)
+				assert.Contains(t, log.Last().String(), db.DescribeRenames(plan.unclear[len(plan.unclear)-1:]))
 			}
 			if tt.expected == nil {
 				assert.Empty(t, plan.changes)
@@ -165,8 +201,8 @@ func TestTableInAnyCase(t *testing.T) {
 func TestMissingNameThatWasCut(t *testing.T) {
 	long := strings.Repeat("abcdefghij", 7)
 	item := &db.RenameItem{Type: "table", From: "notes", To: long}
-	assert.ErrorContains(t, missing(dialect.Postgres, "table", item), `cuts the new name to "`+long[:63]+`"`)
-	assert.NotContains(t, missing(dialect.MySQL, "table", item).Error(), "cuts")
+	assert.ErrorContains(t, missing(dialect.Postgres, item), `cuts the new name to "`+long[:63]+`"`)
+	assert.NotContains(t, missing(dialect.MySQL, item).Error(), "cuts")
 }
 
 // renameLog collects what a migration tells about its renames.

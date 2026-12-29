@@ -20,7 +20,7 @@ func undoRenames(ctx context.Context, driver dialect.Driver, managed *managedObj
 		return nil
 	}
 
-	undo := &undoPlan{ctx: ctx, driver: driver, managed: managed, all: changes.UndoAll}
+	undo := &undoPlan{ctx: ctx, driver: driver, managed: managed, all: changes.AllRenamed}
 	if err := undo.readCase(); err != nil {
 		return err
 	}
@@ -100,24 +100,19 @@ func (u *undoPlan) make(planned []*db.RenameItem) error {
 		u.tables[table.Name] = table
 	}
 
-	last := -1 // of the tables that were renamed
-	for i, item := range planned {
-		if item.Type != "table" {
-			continue
-		}
-		if u.table(item.To) == nil {
-			break
-		}
-		last = i
-	}
 	for i, item := range slices.Backward(planned) {
+		done := u.isDone(planned, i)
 		switch {
-		case item.Type != "table":
-			err = u.column(item)
-		case i <= last:
+		case done && !u.has(item, item.To), !done && isBetween(item.From) && !u.has(item, item.From):
+			u.managed.unclearCircle(item)
+			u.unclear = append(u.unclear, item)
+		case done && item.Type == "table":
 			err = u.renameTable(item)
-		case u.table(item.From) == nil:
-			err = missing(u.driver.Dialect(), "table", item)
+		case done:
+			err = u.column(item)
+		case u.has(item, item.From) || u.has(item, item.To):
+		case item.Type == "table" || u.table(item.SchemaNamespace) != nil:
+			err = missing(u.driver.Dialect(), item)
 		}
 		if err != nil {
 			return err
@@ -125,6 +120,33 @@ func (u *undoPlan) make(planned []*db.RenameItem) error {
 	}
 
 	return nil
+}
+
+// isDone also looks at the rename that has made the new name free, because the column or
+// table with the new name can still be the one from before.
+func (u *undoPlan) isDone(planned []*db.RenameItem, i int) bool {
+	item := planned[i]
+	if u.all && isBetween(item.To) {
+		return true
+	}
+	free := slices.IndexFunc(planned[:i], func(before *db.RenameItem) bool {
+		return before.Type == item.Type && before.SchemaNamespace == item.SchemaNamespace && before.From == item.To
+	})
+
+	return u.has(item, item.To) && (free < 0 || u.isDone(planned, free))
+}
+
+func (u *undoPlan) has(item *db.RenameItem, name string) bool {
+	if item.Type == "table" {
+		return u.table(name) != nil
+	}
+	table := u.table(item.SchemaNamespace)
+	if table == nil {
+		return false
+	}
+	_, ok := table.Column(name)
+
+	return ok
 }
 
 func (u *undoPlan) table(name string) *atlasSchema.Table {
@@ -141,14 +163,14 @@ func (u *undoPlan) table(name string) *atlasSchema.Table {
 }
 
 // missing stops the migration, because it would create an empty table or column.
-func missing(dialectName, kind string, item *db.RenameItem) error {
+func missing(dialectName string, item *db.RenameItem) error {
 	cut := ""
 	if dialectName == dialect.Postgres && len(item.To) > maxNameLength {
 		cut = fmt.Sprintf(" PostgreSQL cuts the new name to %q.", strings.ToValidUTF8(item.To[:maxNameLength], ""))
 	}
 
 	return fmt.Errorf("a change that did not end has renamed a %s, but it has neither the old name nor the new one: %s.%s "+
-		"Look for its content in the database and give it the old name", kind, db.DescribeRenames([]*db.RenameItem{item}), cut)
+		"Look for its content in the database and give it the old name", item.Type, db.DescribeRenames([]*db.RenameItem{item}), cut)
 }
 
 func (u *undoPlan) keepBoth(kind string, item *db.RenameItem) {
@@ -190,19 +212,8 @@ func (u *undoPlan) renameTable(item *db.RenameItem) error {
 
 func (u *undoPlan) column(item *db.RenameItem) error {
 	table := u.table(item.SchemaNamespace)
-	if table == nil {
-		return nil
-	}
-	column, renamed := table.Column(item.To)
-	created, ok := table.Column(item.From)
-	if !renamed {
-		if !ok {
-			return missing(u.driver.Dialect(), "column", item)
-		}
-		return nil
-	}
-
-	if ok {
+	column, _ := table.Column(item.To)
+	if created, ok := table.Column(item.From); ok {
 		if empty, err := u.isEmpty(table, created); err != nil {
 			return err
 		} else if !empty {

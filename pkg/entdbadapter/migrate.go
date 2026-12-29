@@ -47,7 +47,8 @@ func (d *Adapter) Migrate(
 	if err != nil {
 		return err
 	}
-	planned, err := renameChanges(ctx, atlasDriver, changes, oldJunctions...)
+	changes = orderRenames(changes)
+	planned, err := renameChanges(ctx, managed, changes, oldJunctions...)
 	if err != nil {
 		return err
 	}
@@ -198,7 +199,7 @@ func (d *Adapter) diff(
 	if err != nil {
 		return err
 	}
-	renames, err := planRenames(ctx, atlasDriver, &db.Changes{}, oldJunctions...)
+	renames, err := planRenames(ctx, managed, &db.Changes{}, oldJunctions...)
 	if err != nil {
 		return err
 	}

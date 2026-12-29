@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	atlasMigrate "ariga.io/atlas/sql/migrate"
 	atlasSchema "ariga.io/atlas/sql/schema"
@@ -18,23 +19,62 @@ import (
 // the new name is skipped.
 func planRenames(
 	ctx context.Context,
-	migrateDriver atlasMigrate.Driver,
+	managed *managedObjects,
 	changes *db.Changes,
 	first ...atlasSchema.Change,
 ) (*atlasMigrate.Plan, error) {
-	plan, err := renameChanges(ctx, migrateDriver, changes, first...)
+	plan, err := renameChanges(ctx, managed, changes, first...)
 	if err != nil || len(plan) == 0 {
 		return nil, err
 	}
 
-	return planChanges(ctx, migrateDriver, plan)
+	return planChanges(ctx, managed.atlas, plan)
 }
+
+// orderRenames returns the changes with every rename after the one that frees its new name.
+// The columns of a circle, such as two that exchange their names, need another name between.
+func orderRenames(changes *db.Changes) *db.Changes {
+	order := func(items []*db.RenameItem, breakCircles bool) []*db.RenameItem {
+		waiting, ordered := slices.Clone(items), []*db.RenameItem{}
+		frees := func(item *db.RenameItem) int {
+			return slices.IndexFunc(waiting, func(other *db.RenameItem) bool {
+				return other != item && other.From == item.To && other.From != other.To && other.SchemaNamespace == item.SchemaNamespace
+			})
+		}
+		for len(waiting) > 0 {
+			next := slices.IndexFunc(waiting, func(item *db.RenameItem) bool { return frees(item) < 0 })
+			if next >= 0 {
+				ordered = append(ordered, waiting[next])
+				waiting = slices.Delete(waiting, next, next+1)
+				continue
+			}
+			if !breakCircles {
+				return append(ordered, waiting...)
+			}
+			next = frees(waiting[0])
+			aside, last := *waiting[next], *waiting[next]
+			aside.To = shortName(aside.From, betweenSuffix)
+			last.From = aside.To
+			ordered, waiting[next] = append(ordered, &aside), &last
+		}
+		return ordered
+	}
+
+	sorted := *changes
+	sorted.RenameFields, sorted.RenameTables = order(changes.RenameFields, true), order(changes.RenameTables, false)
+
+	return &sorted
+}
+
+const betweenSuffix = "__renaming"
+
+func isBetween(name string) bool { return strings.HasSuffix(name, betweenSuffix) }
 
 // renameChanges refuses what the database would refuse, because MySQL cannot undo the
 // statements before that at once, and undoRenames relies on it.
 func renameChanges(
 	ctx context.Context,
-	migrateDriver atlasMigrate.Driver,
+	managed *managedObjects,
 	changes *db.Changes,
 	first ...atlasSchema.Change,
 ) ([]atlasSchema.Change, error) {
@@ -49,7 +89,7 @@ func renameChanges(
 		return first, nil
 	}
 
-	current, err := migrateDriver.InspectSchema(ctx, "", &atlasSchema.InspectOptions{Tables: utils.Unique(names)})
+	current, err := managed.atlas.InspectSchema(ctx, "", &atlasSchema.InspectOptions{Tables: utils.Unique(names)})
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +109,16 @@ func renameChanges(
 			return nil, fmt.Errorf("rename_column: table %s not found", c.SchemaNamespace)
 		}
 
-		if _, ok := table.Column(c.To); ok {
+		if _, ok := table.Column(c.To); ok && !unused[table.Name+"."+c.To] {
+			if isBetween(c.To) && !changes.Resumed {
+				return nil, fmt.Errorf("rename_column: column %s.%s is left over from another change", c.SchemaNamespace, c.To)
+			}
+			continue
+		}
+		if isBetween(c.To) && changes.Resumed {
+			if !changes.AllRenamed {
+				managed.unclearCircle(c)
+			}
 			continue
 		}
 
@@ -84,6 +133,9 @@ func renameChanges(
 
 		to := *from
 		to.Name = c.To
+		if isBetween(c.To) {
+			table.Columns = append(table.Columns, &to) // for the last rename of the circle
+		}
 		plan = append(plan, &atlasSchema.ModifyTable{
 			T:       table,
 			Changes: []atlasSchema.Change{&atlasSchema.RenameColumn{From: from, To: &to}},
@@ -135,6 +187,12 @@ func renamesOf(plan []atlasSchema.Change) []*db.RenameItem {
 	}
 
 	return items
+}
+
+func (m *managedObjects) unclearCircle(item *db.RenameItem) {
+	m.warnf("a change that did not end has planned to exchange the names of columns of table %s, and it is not clear whether "+
+		"it has: %s. Nothing is renamed. If the content is under the wrong names, stop the app and exchange them in the database",
+		item.SchemaNamespace, db.DescribeRenames([]*db.RenameItem{item}))
 }
 
 // renamedTable finds a table that an interrupted migration has renamed.

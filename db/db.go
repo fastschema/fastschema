@@ -143,15 +143,15 @@ type Changes struct {
 	// Resumed is set if an earlier migration with these changes was interrupted, so some
 	// of them can already be done.
 	Resumed bool
+	// AllRenamed is set if the earlier migration of Resumed or Undo has done all its renames,
+	// so that it can have created tables and columns with the old names after that.
+	AllRenamed bool
 	// Renames is told what happens to the renames of the migration. Without it, a migration
 	// that cannot undo its renames writes them to the log.
 	Renames RenameLog
 	// Undo has the planned renames of an earlier migration that did not end. The migration
 	// first undoes the ones that were done.
 	Undo []*RenameItem
-	// UndoAll is set if all of them were done, so that the earlier migration can have created
-	// tables and columns with the old names after that.
-	UndoAll bool
 }
 
 // RenameLog keeps the renames of a migration until it has ended. An error stops the
