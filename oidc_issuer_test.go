@@ -40,6 +40,8 @@ func TestOIDCAnotherIssuer(t *testing.T) {
 		assert.Contains(t, app.logs(), "login refused")
 		assert.Contains(t, app.logs(), `"`+stored+`"`)
 		assert.Contains(t, app.logs(), `"`+idp.URL+`"`)
+		assert.Contains(t, app.logs(), "the accounts belong to")
+		assert.NotContains(t, app.logs(), "previous_issuer")
 		assert.Equal(t, map[string]string{"corp": stored}, app.issuers())
 	}
 
@@ -75,6 +77,40 @@ func TestOIDCAnotherIssuer(t *testing.T) {
 	refused(start(first, nil), first, second.URL)
 }
 
+// The first login decides about the issuer, also if it creates no account. If that was a
+// test with a wrong issuer, the log tells how to correct it.
+func TestOIDCWrongIssuerWithoutAccounts(t *testing.T) {
+	wrong, right := oidctest.New(t), oidctest.New(t)
+	right.Claims(map[string]any{"email": "jane@company.local"})
+	dir := t.TempDir()
+	start := func(idp *oidctest.Provider, settings fs.Map) *oidcApp {
+		config := corp(idp, settings)
+		config.Registration = &fs.RegistrationPolicy{AllowedEmailDomains: []string{"company.local"}}
+		return newOIDCApp(t, dir, config)
+	}
+	app := start(wrong, nil)
+	status, answer := app.login(wrong)
+	require.Equal(t, 400, status, answer)
+	require.Empty(t, app.users("corp"))
+	require.Equal(t, map[string]string{"corp": wrong.URL}, app.issuers())
+
+	app = start(right, nil)
+	status, answer = app.login(right)
+	assert.Equal(t, 401, status, answer)
+	assert.NotContains(t, answer, "previous_issuer")
+	assert.Contains(t, app.logs(), "there are no accounts of this provider")
+	assert.Contains(t, app.logs(), "previous_issuer")
+	assert.NotContains(t, app.logs(), "the accounts belong to")
+	assert.Contains(t, app.logs(), `"`+wrong.URL+`"`)
+	assert.Equal(t, map[string]string{"corp": wrong.URL}, app.issuers(), "the row is not replaced by itself")
+
+	app = start(right, fs.Map{"previous_issuer": wrong.URL})
+	status, answer = app.login(right)
+	assert.Equal(t, 200, status, answer)
+	assert.Equal(t, map[string]string{"corp": right.URL}, app.issuers())
+	assert.Len(t, app.users("corp"), 1)
+}
+
 // Accounts with the name of the provider that are older than its first login are of
 // another provider, or somebody made them by hand.
 func TestOIDCAccountsWithoutIssuer(t *testing.T) {
@@ -87,6 +123,8 @@ func TestOIDCAccountsWithoutIssuer(t *testing.T) {
 		status, answer := app.login(idp)
 		assert.Equal(t, 401, status, answer)
 		assert.Contains(t, app.logs(), "login refused")
+		assert.Contains(t, app.logs(), "older than the first login")
+		assert.Contains(t, app.logs(), "_auth_issuers was not copied with the users")
 		assert.Empty(t, app.issuers())
 		assert.Len(t, app.users("corp"), 1)
 	}

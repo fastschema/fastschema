@@ -40,10 +40,23 @@ func (as *AuthService) checkIssuer(c fs.Context, provider *auth.OIDCAuthProvider
 		return nil
 	case "":
 		c.Logger().Errorf(
-			"auth provider %s: login refused: there are accounts of this provider, but no login with OpenID Connect has created them. Use another name for the provider",
+			"auth provider %s: login refused: there are accounts of this provider, but no stored issuer. If they are older than the first login, for example of another provider with this name, use another name. If the table _auth_issuers was not copied with the users, copy it too",
 			provider.Name(),
 		)
 	default:
+		accounts, err := as.countAccounts(c, provider.Name())
+		if err != nil {
+			return err
+		}
+		if accounts == 0 {
+			// The row stays, because an instance with the stored issuer could be about to
+			// create an account.
+			c.Logger().Errorf(
+				"auth provider %s: login refused: the first login has stored the issuer %q, but the issuer in the config is %q. If the stored one was a mistake, set it as previous_issuer. This is safe, because there are no accounts of this provider",
+				provider.Name(), stored, provider.Issuer(),
+			)
+			break
+		}
 		c.Logger().Errorf(
 			"auth provider %s: login refused: the accounts belong to the issuer %q, but the issuer in the config is %q",
 			provider.Name(), stored, provider.Issuer(),
@@ -51,6 +64,10 @@ func (as *AuthService) checkIssuer(c fs.Context, provider *auth.OIDCAuthProvider
 	}
 
 	return errors.Unauthorized(auth.MSG_PROVIDER_NOT_USABLE)
+}
+
+func (as *AuthService) countAccounts(ctx context.Context, provider string) (int, error) {
+	return db.Builder[*fs.User](as.DB()).Where(db.EQ("provider", provider)).Count(ctx)
 }
 
 // storedIssuer returns the issuer of the accounts of a provider. The first login stores
@@ -65,7 +82,7 @@ func (as *AuthService) storedIssuer(c fs.Context, provider *auth.OIDCAuthProvide
 
 	switch {
 	case stored == "":
-		count, err := db.Builder[*fs.User](as.DB()).Where(db.EQ("provider", name)).Count(c)
+		count, err := as.countAccounts(c, name)
 		if err != nil {
 			return "", err
 		}
