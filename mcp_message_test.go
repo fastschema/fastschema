@@ -53,7 +53,9 @@ func TestMCPCompressedRequests(t *testing.T) {
 		assert.Equal(t, 415, resp.status, "%q %s", encodings, resp.body)
 		assert.Equal(t, 401, a.encoded("fsk_wrong", small, encodings...).status, "%q", encodings)
 	}
-	assert.Equal(t, 200, a.encoded(key, []byte(mcpListTools), "").status, "nothing is encoded")
+	for _, encodings := range [][]string{{""}, {"identity"}, {"Identity", ""}, {"identity, identity"}} {
+		assert.Equal(t, 200, a.encoded(key, []byte(mcpListTools), encodings...).status, "%q: nothing is encoded", encodings)
+	}
 
 	const size = 64 << 20
 	spaces := make([]string, 64)
