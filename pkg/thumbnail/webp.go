@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"image"
 	"io"
 	"math"
@@ -47,6 +48,15 @@ func readChunk(file *reader, offset, limit int64) (chunk, error) {
 	return c, nil
 }
 
+func newWebPHeader(width, height int64) (*header, error) {
+	header, err := newHeader(width, height)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errWebP, err)
+	}
+
+	return header, nil
+}
+
 // readWebPHeader finds the chunk with the image. For an animation, that is the one of the
 // first frame.
 func readWebPHeader(file *reader) (*header, error) {
@@ -76,7 +86,10 @@ func readWebPHeader(file *reader) (*header, error) {
 			if err := file.readAt(data[:], c.offset); err != nil {
 				return nil, err
 			}
-			canvas = &header{width: uint24(data[4:]) + 1, height: uint24(data[7:]) + 1}
+			var err error
+			if canvas, err = newWebPHeader(uint24(data[4:])+1, uint24(data[7:])+1); err != nil {
+				return nil, err
+			}
 			hasAlpha, hasEXIF = data[0]&(1<<4) != 0, data[0]&(1<<3) != 0
 		case "ALPH", "VP8 ", "VP8L":
 			found, err := readImageChunk(file, c, limit)
@@ -133,9 +146,12 @@ func readImageChunk(file *reader, c chunk, limit int64) (*header, error) {
 			return nil, err
 		}
 		sides := int64(binary.LittleEndian.Uint32(data[1:]))
-		width, height := sides&0x3fff+1, sides>>14&0x3fff+1
-		memory, tables := losslessMemory(width, height, c.size)
-		return &header{width: width, height: height, memory: memory, tables: tables}, nil
+		found, err := newWebPHeader(sides&0x3fff+1, sides>>14&0x3fff+1)
+		if err != nil {
+			return nil, err
+		}
+		found.memory, found.tables = losslessMemory(found.width, found.height, c.size)
+		return found, nil
 	}
 	if c.kind != "VP8 " {
 		return nil, errWebP
@@ -146,8 +162,12 @@ func readImageChunk(file *reader, c chunk, limit int64) (*header, error) {
 
 	width := int64(binary.LittleEndian.Uint16(data[6:]) & 0x3fff)
 	height := int64(binary.LittleEndian.Uint16(data[8:]) & 0x3fff)
+	found, err := newWebPHeader(width, height)
+	if err != nil {
+		return nil, err
+	}
 	firstPartition := uint24(data[:]) >> 5 // The decoder does not compare it with the size of the chunk.
-	found := &header{width: width, height: height, memory: lossyMemory(width, height) + firstPartition + c.size}
+	found.memory = lossyMemory(width, height) + firstPartition + c.size
 	if hasAlpha {
 		// The transparency is an image like VP8L, which is copied at the end.
 		memory, tables := losslessMemory(width, height, alphaSize)
@@ -248,6 +268,10 @@ func readFirstFrame(file *reader, frame chunk, canvas *header) error {
 	canvas.memory, canvas.tables = found.memory, found.tables
 	canvas.decode = func(file *reader) (image.Image, error) {
 		offset, size := frame.offset+frameHeaderSize, frame.size-frameHeaderSize
+		start, err := frameFile(found, first.kind == "ALPH", size)
+		if err != nil {
+			return nil, err
+		}
 		stream, err := file.open(offset, size)
 		if err != nil {
 			return nil, err
@@ -255,7 +279,7 @@ func readFirstFrame(file *reader, frame chunk, canvas *header) error {
 		defer func() { _ = stream.Close() }()
 
 		// The decoder knows no animations, so it gets the frame as a file.
-		picture, err := readWebP(io.MultiReader(frameFile(found, first.kind == "ALPH", size), stream))
+		picture, err := readWebP(io.MultiReader(start, stream))
 		if err != nil {
 			return nil, err
 		}
@@ -282,7 +306,11 @@ func moved(picture image.Image, position image.Point) image.Image {
 }
 
 // frameFile returns the start of a file whose other chunks have the given size.
-func frameFile(frame *header, hasAlpha bool, size int64) io.Reader {
+func frameFile(frame *header, hasAlpha bool, size int64) (io.Reader, error) {
+	if err := checkSides(frame.width, frame.height); err != nil {
+		return nil, err
+	}
+
 	const extendedSize = 10
 	size += size & 1
 	file := []byte("RIFF")
@@ -297,7 +325,7 @@ func frameFile(frame *header, hasAlpha bool, size int64) io.Reader {
 	width, height := frame.width-1, frame.height-1
 	file = append(file, byte(width), byte(width>>8), byte(width>>16), byte(height), byte(height>>8), byte(height>>16))
 
-	return bytes.NewReader(file)
+	return bytes.NewReader(file), nil
 }
 
 // webpOrientation reads the EXIF data after the image. It is not needed to show the image,

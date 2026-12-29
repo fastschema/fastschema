@@ -23,12 +23,17 @@ const (
 	blockPixels = 64
 )
 
-var errTooManyScans = errors.New("too many scans")
+var (
+	errTooManyScans = errors.New("too many scans")
+	errLateColors   = errors.New("the colors are changed after the header")
+)
 
-// frame is what the scans of a JPEG refer to.
+// frame is what the rest of a JPEG refers to.
 type frame struct {
 	components []byte  // their identifiers
 	blocks     []int64 // for each component, or a higher number if a block needs more time
+
+	isRGB bool // The memory for this is in the estimate.
 }
 
 // work returns how many blocks a scan visits, also if it has no data for them.
@@ -53,15 +58,17 @@ const (
 	inMarker
 	inLength
 	inSegment
+	ended // what comes after it is not decoded, such as the second image of some cameras
 )
 
 // scanLimiter ends a JPEG whose scans need too much time: a scan can visit all blocks of an
-// image with a few bytes. A read ends before the data of a scan, so that the time is
+// image with a few bytes. It also ends one that needs more memory than its header has told. A read ends before the data of a scan, so that the time is
 // checked for each one.
 type scanLimiter struct {
 	reader io.Reader
 	check  func() error // whether to go on
 	frame  *frame
+	colors jpegColors
 	left   int64 // the blocks that can still be visited
 
 	buffer [4096]byte
@@ -72,7 +79,7 @@ type scanLimiter struct {
 	state  scanState
 	marker byte
 	size   int    // the bytes of the segment that are missing
-	header []byte // the header of a scan
+	header []byte // the header of a scan, or the start of a segment about the colors
 }
 
 func (l *scanLimiter) Read(data []byte) (int, error) {
@@ -90,8 +97,12 @@ func (l *scanLimiter) Read(data []byte) (int, error) {
 
 	n := 0
 	for n < min(len(data), len(l.unread)) {
+		state := l.state
 		isScan := l.next(l.unread[n])
 		n++
+		if l.state == ended && state != ended && !l.frame.isRGB && l.colors.isRGB(l.frame.components) {
+			return 0, errLateColors
+		}
 		if !isScan {
 			continue
 		}
@@ -120,6 +131,8 @@ func (l *scanLimiter) next(value byte) bool {
 		case value == 0xff:
 		case value == 0, value == markerSOI, value >= markerRST0 && value <= markerRST7:
 			l.state = outside
+		case value == markerEOI:
+			l.state = ended
 		default:
 			l.state, l.marker, l.size, l.header = inLength, value, 0, l.header[:0]
 		}
@@ -134,12 +147,14 @@ func (l *scanLimiter) next(value byte) bool {
 			l.state = outside // The decoder refuses this for a scan.
 		}
 	case inSegment:
-		if l.marker == markerSOS {
+		isColors := l.marker == markerAPP0 || l.marker == markerAPP14
+		if l.marker == markerSOS || isColors && len(l.header) < colorSegmentSize {
 			l.header = append(l.header, value)
 		}
 		l.size--
 		if l.size == 0 {
 			l.state = outside
+			l.colors.read(l.marker, l.header)
 			return l.marker == markerSOS
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"math/bits"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -103,6 +104,37 @@ func usualScans(components int) []jpegScan {
 
 func progressiveFile(width, height int, samplings ...byte) []byte {
 	return grayJPEG(markerSOF2, width, height, samplings, usualScans(len(samplings))...)
+}
+
+// rgbFile returns an image whose colors are not converted from YCbCr, which an Adobe segment
+// tells. The segment is before the frame header, or after it.
+func rgbFile(marker byte, width, height int, isLate bool, samplings ...byte) []byte {
+	scans := []jpegScan{sequentialScan(0), sequentialScan(1), sequentialScan(2)}
+	if marker == markerSOF2 {
+		scans = usualScans(3)
+		if samplings[1] != 0x11 { // A scan can have at most 10 blocks for a unit.
+			scans = slices.Concat([]jpegScan{dcScan(0, 0, 0), dcScan(0, 0, 1), dcScan(0, 0, 2)}, scans[1:6], scans[7:])
+		}
+	}
+	file := grayJPEG(marker, width, height, samplings, scans...)
+	at := 2
+	if isLate {
+		at = bytes.Index(file, []byte{0xff, markerSOS})
+	}
+	return slices.Insert(file, at, adobeSegment(0)...)
+}
+
+func adobeSegment(transform byte) []byte {
+	return append([]byte("\xff\xee\x00\x0eAdobe\x00\x64\x00\x00\x00\x00"), transform)
+}
+
+// frameWithSides returns an animation whose frame has transparency and claims these sides.
+func frameWithSides(width, height int) []byte {
+	lossy := bytes.Clone(plainVP8(16, 16))
+	binary.LittleEndian.PutUint16(lossy[6:], uint16(width))
+	binary.LittleEndian.PutUint16(lossy[8:], uint16(height))
+	chunks := append(webpChunk("ALPH", make([]byte, 50)), webpChunk("VP8 ", lossy)...)
+	return riff(vp8x(1<<1|1<<4, 200, 200), animationFrame(0, 0, 48, 32, chunks))
 }
 
 // blackPNG returns an interlaced image.

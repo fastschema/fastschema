@@ -30,6 +30,9 @@ const (
 // ErrSource means that the source cannot have thumbnails. It is wrapped with the reason.
 var ErrSource = errors.New("the image cannot be decoded")
 
+// ErrSize means that only a smaller size of the source is possible.
+var ErrSize = errors.New("the thumbnail needs too much memory")
+
 // Source is a stored file.
 type Source struct {
 	Size int64
@@ -40,7 +43,7 @@ type Source struct {
 type Limits struct {
 	MaxPixels int64
 	MaxBytes  int64
-	Timeout   time.Duration // for reading and decoding
+	Timeout   time.Duration // for reading and decoding, and for encoding the thumbnail
 
 	// Reserve waits until the app has the memory for an image, and returns a function that
 	// gives it back. It gets at most MaxMemory and OutputMemory of the size. It is optional.
@@ -91,7 +94,7 @@ func Make(ctx context.Context, source Source, size Size, limits Limits) (_ *Thum
 
 	memory := header.needed() + header.outputMemory(size)
 	if memory > limits.MaxMemory()+OutputMemory(size) {
-		return nil, fmt.Errorf("%w: a thumbnail of this size needs %d MB", ErrSource, memory/1_000_000)
+		return nil, fmt.Errorf("%w: %d MB", ErrSize, memory/1_000_000)
 	}
 	if limits.Reserve != nil {
 		release, err := limits.Reserve(ctx, memory)
@@ -114,11 +117,26 @@ func Make(ctx context.Context, source Source, size Size, limits Limits) (_ *Thum
 		return nil, err
 	}
 
-	return encode(header.orientation.apply(resize(decoded, header.canvas(), header.orientation.size(size))))
+	return encode(file, header.orientation.apply(resize(decoded, header.canvas(), header.orientation.size(size))))
 }
 
-func encode(picture *image.RGBA) (*Thumbnail, error) {
-	content, thumbnail := new(bytes.Buffer), &Thumbnail{Type: "image/jpeg"}
+// timedBuffer ends an encoder when the time is over.
+type timedBuffer struct {
+	bytes.Buffer
+
+	file *reader
+}
+
+func (b *timedBuffer) Write(data []byte) (int, error) {
+	if err := b.file.check(); err != nil {
+		return 0, err
+	}
+
+	return b.Buffer.Write(data)
+}
+
+func encode(file *reader, picture *image.RGBA) (*Thumbnail, error) {
+	content, thumbnail := &timedBuffer{file: file}, &Thumbnail{Type: "image/jpeg"}
 	var err error
 	if picture.Opaque() {
 		err = jpeg.Encode(content, picture, &jpeg.Options{Quality: jpegQuality})

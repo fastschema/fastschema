@@ -30,7 +30,7 @@ func readJPEGHeader(content *bufio.Reader) (*header, error) {
 		return nil, err
 	}
 
-	found := orientation(0)
+	found, colors := orientation(0), jpegColors{}
 	for {
 		marker, err := nextMarker(content)
 		if err != nil {
@@ -50,7 +50,8 @@ func readJPEGHeader(content *bufio.Reader) (*header, error) {
 		}
 
 		isFrame := marker >= markerSOF0 && marker <= markerSOF2
-		if !isFrame && (marker != markerAPP1 || found != 0) {
+		isColors := marker == markerAPP0 || marker == markerAPP14
+		if !isFrame && !isColors && (marker != markerAPP1 || found != 0) {
 			if _, err := content.Discard(size); err != nil {
 				return nil, err
 			}
@@ -61,14 +62,18 @@ func readJPEGHeader(content *bufio.Reader) (*header, error) {
 		if _, err := io.ReadFull(content, segment); err != nil {
 			return nil, err
 		}
-		if isFrame {
-			header, err := parseFrame(segment, marker == markerSOF2)
+		switch {
+		case isFrame:
+			header, err := parseFrame(segment, marker == markerSOF2, colors)
 			if err == nil {
 				header.orientation = found
 			}
 			return header, err
+		case isColors:
+			colors.read(marker, segment)
+		default:
+			found = exifOrientation(segment)
 		}
-		found = exifOrientation(segment)
 	}
 }
 
@@ -94,7 +99,7 @@ func nextMarker(content *bufio.Reader) (byte, error) {
 
 // parseFrame computes the memory for the samples of all components, and for a progressive
 // image also for their coefficients, which have 4 bytes each.
-func parseFrame(segment []byte, progressive bool) (*header, error) {
+func parseFrame(segment []byte, progressive bool, colors jpegColors) (*header, error) {
 	if len(segment) < 6 {
 		return nil, errJPEG
 	}
@@ -103,6 +108,10 @@ func parseFrame(segment []byte, progressive bool) (*header, error) {
 	components := int(segment[5])
 	if components < 1 || components > 4 || len(segment) != 6+3*components {
 		return nil, errJPEG
+	}
+	header, err := newHeader(width, height)
+	if err != nil {
+		return nil, err
 	}
 
 	layout := &frame{}
@@ -127,17 +136,18 @@ func parseFrame(segment []byte, progressive bool) (*header, error) {
 			layout.blocks[i] *= sequentialWork
 		}
 	}
-	memory := units * blocks * blockPixels
+	header.memory = units * blocks * blockPixels
 	if progressive {
-		memory *= 5
+		header.memory *= 5
 	}
-	// CMYK and RGB are converted at the end. The header does not say it for RGB, which has
-	// no smaller components.
-	if components == 4 || (components == 3 && blocks == 3) {
-		memory += width * height * 4
+	// CMYK and RGB are converted at the end.
+	layout.isRGB = colors.isRGB(layout.components)
+	if components == 4 || layout.isRGB {
+		header.memory += width * height * 4
 	}
+	header.decode = layout.decode
 
-	return &header{width: width, height: height, memory: memory, decode: layout.decode}, nil
+	return header, nil
 }
 
 func (f *frame) decode(file *reader) (image.Image, error) {

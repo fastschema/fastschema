@@ -41,6 +41,18 @@ func growthOfBuffer(size int) uint64 {
 	return uint64(size) * 4 // The sizes of a buffer that doubles until the file fits.
 }
 
+// makeReserved also returns how much memory was reserved.
+func makeReserved(t *testing.T, content []byte, size Size) (reserved int64, err error) {
+	t.Helper()
+	limits := testLimits
+	limits.Reserve = func(_ context.Context, bytes int64) (func(), error) {
+		reserved = bytes
+		return func() {}, nil
+	}
+	_, err = Make(t.Context(), sourceOf(content), size, limits)
+	return reserved, err
+}
+
 // The app needs to know the memory for the thumbnail too, before it is made.
 func TestReserve(t *testing.T) {
 	noise := image.NewNRGBA(image.Rect(0, 0, 900, 900))

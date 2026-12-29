@@ -23,9 +23,10 @@ func readPNGHeader(content *bufio.Reader) (*header, error) {
 		return nil, errPNG
 	}
 
-	width, height := int64(binary.BigEndian.Uint32(data[16:])), int64(binary.BigEndian.Uint32(data[20:]))
-	// The product of larger sides could overflow. They are refused later.
-	pixels := min(width, 1<<31) * min(height, 1<<31)
+	header, err := newHeader(int64(binary.BigEndian.Uint32(data[16:])), int64(binary.BigEndian.Uint32(data[20:])))
+	if err != nil {
+		return nil, err
+	}
 	bytesPerPixel := int64(4)
 	if data[24] == 16 {
 		bytesPerPixel = 8
@@ -34,15 +35,10 @@ func readPNGHeader(content *bufio.Reader) (*header, error) {
 		bytesPerPixel *= 2 // An interlaced image is decoded into other images first.
 	}
 
-	found, err := pngOrientation(content)
-	if err != nil {
-		return nil, err
-	}
+	header.memory, header.decode = header.width*header.height*bytesPerPixel, decodePNG
+	header.orientation, err = pngOrientation(content)
 
-	return &header{
-		width: width, height: height, memory: min(pixels, 1<<40) * bytesPerPixel,
-		orientation: found, decode: decodePNG,
-	}, nil
+	return header, err
 }
 
 // pngOrientation reads the chunks before the pixels.

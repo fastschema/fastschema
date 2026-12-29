@@ -46,6 +46,9 @@ func TestWebPCanvasAndImageMustBeEqual(t *testing.T) {
 		"transparency of lossless":    riff(vp8x(1<<4, 900, 900), packed, lossless),
 		"frame with that":             riff(vp8x(1<<1|1<<4, 900, 900), animationFrame(0, 0, 900, 900, append(bytes.Clone(packed), lossless...))),
 		"frame with a canvas":         riff(vp8x(1<<1|1<<4, 48, 32), animationFrame(0, 0, 48, 32, append(vp8x(1<<4, 4096, 4096), append(bytes.Clone(packed), lossy...)...))),
+		"frame without a width":       frameWithSides(0, 4),
+		"frame without a height":      frameWithSides(4, 0),
+		"frame without sides":         frameWithSides(0, 0),
 		"canvas between in the frame": riff(vp8x(1<<1|1<<4, 48, 32), animationFrame(0, 0, 48, 32, append(append(bytes.Clone(packed), vp8x(1<<4, 4096, 4096)...), lossy...))),
 	} {
 		t.Run(name, func(t *testing.T) { require.ErrorIs(t, requireRefused(t, content, testLimits), errWebP) })
@@ -54,6 +57,16 @@ func TestWebPCanvasAndImageMustBeEqual(t *testing.T) {
 	// The size of the frame in the header of the frame is not used by anything.
 	result, _ := makeThumbnail(t, riff(vp8x(1<<1|1<<4, 48, 32), animationFrame(0, 0, 9000, 9000, append(bytes.Clone(packed), lossy...))), Size{Width: 24})
 	assert.Equal(t, image.Pt(24, 16), result.Bounds().Size())
+}
+
+// The start that is made for the decoder must not have a size that nobody checked.
+func TestStartOfFrameFile(t *testing.T) {
+	for _, sides := range [][2]int64{{0, 32}, {48, 0}, {-1, 32}, {48, maxSide + 1}} {
+		_, err := frameFile(&header{width: sides[0], height: sides[1]}, true, 100)
+		require.Error(t, err, sides)
+	}
+	_, err := frameFile(&header{width: 1, height: maxSide}, true, 100)
+	require.NoError(t, err)
 }
 
 func TestWebPSizesAreCompared(t *testing.T) {
@@ -72,7 +85,8 @@ func TestCompleteFilesOverALimit(t *testing.T) {
 		"gif":  encodeGIF(t, image.Pt(1010, 1000), paletted),
 		"webp": riff(webpChunk("VP8 ", plainVP8(1010, 1000))),
 		// These have fewer pixels, but need more memory.
-		"progressive jpeg":  progressiveFile(808, 808, 0x11, 0x11, 0x11),
+		"progressive jpeg":  progressiveFile(904, 904, 0x11, 0x11, 0x11),
+		"progressive rgb":   rgbFile(markerSOF2, 808, 808, false, 0x11, 0x11, 0x11),
 		"progressive cmyk":  progressiveFile(720, 720, 0x11, 0x11, 0x11, 0x11),
 		"interlaced 16 bit": blackPNG(t, 870, 870, 16, 6),
 	} {

@@ -27,6 +27,25 @@ type header struct {
 	decode      func(file *reader) (image.Image, error)
 }
 
+// checkSides checks a size that a file claims, before anything is computed with it. A side
+// of 0 is as bad as a very large one, because some decoders subtract 1 from it.
+func checkSides(width, height int64) error {
+	if width < 1 || height < 1 || width > maxSide || height > maxSide {
+		return fmt.Errorf("%d x %d pixels", width, height)
+	}
+
+	return nil
+}
+
+// newHeader makes the header of an image or of a frame of an animation, for all formats.
+func newHeader(width, height int64) (*header, error) {
+	if err := checkSides(width, height); err != nil {
+		return nil, err
+	}
+
+	return &header{width: width, height: height}, nil
+}
+
 func (h *header) canvas() image.Rectangle {
 	return image.Rect(0, 0, int(h.width), int(h.height))
 }
@@ -37,8 +56,8 @@ func (h *header) needed() int64 {
 }
 
 func (h *header) check(maxPixels int64) error {
-	if h.width < 1 || h.height < 1 || h.width > maxSide || h.height > maxSide {
-		return fmt.Errorf("%d x %d pixels", h.width, h.height)
+	if err := checkSides(h.width, h.height); err != nil {
+		return err
 	}
 	if h.width*h.height > maxPixels {
 		return fmt.Errorf("%d x %d pixels are more than %d", h.width, h.height, maxPixels)
@@ -109,11 +128,14 @@ func readGIFHeader(content io.Reader) (*header, error) {
 		return nil, err
 	}
 
-	width := int64(data[6]) | int64(data[7])<<8
-	height := int64(data[8]) | int64(data[9])<<8
+	header, err := newHeader(int64(data[6])|int64(data[7])<<8, int64(data[8])|int64(data[9])<<8)
+	if err != nil {
+		return nil, err
+	}
+	header.memory = header.width * header.height * 2 // An interlaced frame is copied once.
+	header.decode = decodeGIF
 
-	// An interlaced frame is copied once.
-	return &header{width: width, height: height, memory: width * height * 2, decode: decodeGIF}, nil
+	return header, nil
 }
 
 func readBMPHeader(content io.Reader) (*header, error) {
@@ -122,6 +144,11 @@ func readBMPHeader(content io.Reader) (*header, error) {
 		return nil, err
 	}
 
-	width, height := int64(config.Width), int64(config.Height)
-	return &header{width: width, height: height, memory: width * height * 4, decode: decodeBMP}, nil
+	header, err := newHeader(int64(config.Width), int64(config.Height))
+	if err != nil {
+		return nil, err
+	}
+	header.memory, header.decode = header.width*header.height*4, decodeBMP
+
+	return header, nil
 }
