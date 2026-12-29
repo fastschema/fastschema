@@ -55,14 +55,16 @@ var sqliteLimits = map[schema.FieldType]string{
 	schema.TypeFloat64: " BETWEEN -1.7976931348623157e308 AND 1.7976931348623157e308",
 }
 
+const mysqlOverflow = ", 0, 1.7e308) * 2"
+
 // mysqlLimits has the text before and after a sum. It is zero for a sum that the field can
-// have, and otherwise makes the sum too large for the column, which then refuses it. The
-// column of a boolean rounds the sum, that of a float32 is a double, and that of a uint
-// holds numbers up to 2^64-1, which are read as int64. The other columns have the limits
-// of their fields.
+// have, and otherwise the statement fails, because the number is too large for its type,
+// also without the strict mode. The column of a boolean rounds the sum, that of a float32
+// is a double, and that of a uint holds numbers up to 2^64-1, which are read as int64. The
+// other columns have the limits of their fields.
 var mysqlLimits = map[schema.FieldType][2]string{
-	schema.TypeBool:    {"ROUND(", ") IN (0, 1), 0, 1000)"},
-	schema.TypeFloat32: {"", float32Range + ", 0, 1.7e308) * 2"},
+	schema.TypeBool:    {"ROUND(", ") IN (0, 1)" + mysqlOverflow},
+	schema.TypeFloat32: {"", float32Range + mysqlOverflow},
 	schema.TypeUint:    {"", " > 9223372036854775807, 9223372036854775808, 0)"},
 }
 
@@ -123,7 +125,7 @@ func (m *Mutation) sumError(err error) error {
 }
 
 // isSumTooLarge returns whether an error can be about the sum for the column. Only MySQL
-// names the column.
+// names the column, alone or in the expression of the sum, which also has the table.
 func isSumTooLarge(err error, column string) bool {
 	var (
 		mysqlErr    *mysql.MySQLError
@@ -132,7 +134,7 @@ func isSumTooLarge(err error, column string) bool {
 	switch {
 	case errors.As(err, &mysqlErr):
 		return slices.Contains([]uint16{1264, 1690}, mysqlErr.Number) &&
-			(strings.Contains(mysqlErr.Message, "'"+column+"'") || strings.Contains(mysqlErr.Message, "`"+column+"`"))
+			(strings.Contains(mysqlErr.Message, "'"+column+"'") || strings.Contains(mysqlErr.Message, ".`"+column+"`,"))
 	case errors.As(err, &postgresErr):
 		return postgresErr.Code == "22003"
 	default:
