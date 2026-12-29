@@ -60,7 +60,7 @@ func (m *Mutation) Update(ctx context.Context, e *entity.Entity) (affected int, 
 		return 0, err
 	}
 
-	if err := m.checkIntegers(e); err != nil {
+	if err := m.checkFieldValues(e); err != nil {
 		return 0, err
 	}
 	invalid, added, err := values.checkUpdate(e)

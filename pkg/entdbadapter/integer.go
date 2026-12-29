@@ -48,14 +48,9 @@ func integerColumn(dialectName string, fieldType schema.FieldType) schema.Intege
 	return column
 }
 
-// checkIntegers returns an error if a value for an integer field is no whole number, or
-// too large for its column. It runs after the hooks, which can change the data.
-func (m *Mutation) checkIntegers(e *entity.Entity) error {
-	if m.client == nil {
-		return nil
-	}
-
-	var invalid []*schema.InvalidField
+// checkIntegers checks if the values for integer fields are whole numbers that are not too
+// large for their columns.
+func (m *Mutation) checkIntegers(e *entity.Entity) (invalid []*schema.InvalidField) {
 	for _, field := range m.model.schema.Fields {
 		if !field.Type.IsInteger() {
 			continue
@@ -79,7 +74,7 @@ func (m *Mutation) checkIntegers(e *entity.Entity) error {
 		}
 	}
 
-	return schema.NewInputError(schema.MergeInvalidFields(nil, invalid))
+	return invalid
 }
 
 // storedInteger converts a text for an integer column of SQLite, which would read some
