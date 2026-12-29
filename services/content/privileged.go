@@ -126,6 +126,9 @@ func (cs *ContentService) checkUpdate(
 	if err := cs.checkWrite(c, model.Schema(), data); err != nil {
 		return err
 	}
+	if err := checkDeletionTime(c, model, data, predicates...); err != nil {
+		return err
+	}
 
 	if c.User().IsRoot() {
 		return nil
@@ -155,6 +158,22 @@ func (cs *ContentService) checkUpdate(
 	}
 
 	return nil
+}
+
+// checkDeletionTime refuses to set the time of deletion of a default role, which would
+// delete it.
+func checkDeletionTime(c fs.Context, model db.Model, data *entity.Entity, predicates ...*db.Predicate) error {
+	if model.Schema().Name != "role" || !changesField(data, entity.FieldDeletedAt) {
+		return nil
+	}
+
+	predicates = append([]*db.Predicate{db.EQ("system", true)}, predicates...)
+	defaultRoles, err := model.Query(predicates...).Count(c, &db.QueryOption{})
+	if err != nil {
+		return errors.InternalServerError().Wrap(err)
+	}
+
+	return roleservice.CheckDelete(defaultRoles > 0)
 }
 
 // checkCreate is checkWrite for a new record. A record for a file that is already
