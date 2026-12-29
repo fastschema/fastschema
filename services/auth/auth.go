@@ -1,6 +1,7 @@
 package authservice
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -11,14 +12,25 @@ import (
 	"github.com/google/uuid"
 )
 
-var providerNames = strings.Join(fs.AuthProviders(), ", ")
-var providerArgs = fs.Args{
-	"provider": fs.Arg{
-		Required:    true,
-		Type:        fs.TypeString,
-		Description: "The auth provider name. Available providers: " + providerNames,
-		Example:     "google",
-	},
+// providerArgs describes the parameter with the providers of this app. Other apps in the
+// same process can have different ones.
+func providerArgs(providers map[string]fs.AuthProvider) fs.Args {
+	names := []string{}
+	for name := range providers {
+		if name != auth.ProviderLocal && name != auth.ProviderOTP {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+
+	return fs.Args{
+		"provider": fs.Arg{
+			Required:    true,
+			Type:        fs.TypeString,
+			Description: "The auth provider name. Available providers: " + strings.Join(names, ", "),
+			Example:     "google",
+		},
+	}
 }
 
 type AppLike interface {
@@ -173,7 +185,7 @@ func (as *AuthService) CreateResource(api *fs.Resource, authProviders map[string
 	if len(authProviders) > 1 {
 		authGroup.Group("provider", &fs.Meta{
 			Prefix: "/:provider",
-			Args:   providerArgs,
+			Args:   providerArgs(authProviders),
 		}).Add(
 			fs.NewResource("login", as.Login, &fs.Meta{
 				Public: true,
