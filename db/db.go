@@ -183,6 +183,11 @@ type Config struct {
 	// faster that read much of a big file.
 	SQLiteCacheSize int `json:"sqlite_cache_size"`
 
+	// SQLiteOnlyMainFile refuses the statements that open or write another file than
+	// the one of the database: ATTACH and VACUUM. It is on if the files of plugins are
+	// restricted.
+	SQLiteOnlyMainFile bool `json:"-"`
+
 	// MigrationDropUnmanaged makes the tables of the schemas exactly like the
 	// schemas: indexes, foreign keys and checks that are not declared are dropped,
 	// and other column types are changed back. By default, a migration only does
@@ -228,6 +233,7 @@ func (c *Config) Clone() *Config {
 		SSLMode:                c.SSLMode,
 		SQLiteJournalMode:      c.SQLiteJournalMode,
 		SQLiteCacheSize:        c.SQLiteCacheSize,
+		SQLiteOnlyMainFile:     c.SQLiteOnlyMainFile,
 		MigrationDropUnmanaged: c.MigrationDropUnmanaged,
 		MaxOpenConns:           c.MaxOpenConns,
 		MaxIdleConns:           c.MaxIdleConns,

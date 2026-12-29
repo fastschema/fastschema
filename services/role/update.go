@@ -24,6 +24,9 @@ func (rs *RoleService) Update(c fs.Context, _ any) (_ *fs.Role, err error) {
 	if updateRoleData == nil {
 		return nil, errors.BadRequest("The request has no body")
 	}
+	if err := checkName(updateRoleData); err != nil {
+		return nil, err
+	}
 	if err := checkSetsRoot(c, updateRoleData); err != nil {
 		return nil, err
 	}
@@ -34,6 +37,12 @@ func (rs *RoleService) Update(c fs.Context, _ any) (_ *fs.Role, err error) {
 		return nil, e().Wrap(err)
 	}
 	if err := checkRootRole(c, role); err != nil {
+		return nil, err
+	}
+	if err := checkDefaultRole(role, updateRoleData); err != nil {
+		return nil, err
+	}
+	if err := checkDeletionTime(updateRoleData); err != nil {
 		return nil, err
 	}
 
@@ -79,9 +88,14 @@ func (rs *RoleService) UpdateRole(
 
 	// System roles are identified by name; renaming them breaks name-based resolution at runtime.
 	if existingRole.System {
-		newName := updateRoleData.GetString("name", "")
-		if newName != "" && newName != existingRole.Name {
-			return nil, errors.BadRequest("Can't rename default roles")
+		names := []string{updateRoleData.GetString("name")}
+		if set, ok := updateRoleData.Get("$set").(*entity.Entity); ok {
+			names = append(names, set.GetString("name"))
+		}
+		for _, name := range names {
+			if name != "" && name != existingRole.Name {
+				return nil, errors.BadRequest("Can't rename default roles")
+			}
 		}
 	}
 

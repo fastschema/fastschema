@@ -1,6 +1,7 @@
 package restfulresolver
 
 import (
+	"cmp"
 	"io/fs"
 	"net/http"
 	"os"
@@ -35,10 +36,19 @@ func isFileError(err error) bool {
 }
 
 // publicError returns the error for the client. Clients get the messages of the
-// app, but not those of the database drivers and the operating system.
+// app, but not those of the database drivers and the operating system, and no places
+// in the code of a plugin.
 func publicError(err *errors.Error) *errors.Error {
 	if !isDatabaseError(err) && !isFileError(err) {
-		return err
+		message, detail := withoutScriptPlaces(err.Message), withoutScriptPlaces(err.Detail)
+		if message == err.Message && detail == err.Detail {
+			return err
+		}
+		if message == "" {
+			message = http.StatusText(cmp.Or(err.Status, http.StatusInternalServerError))
+		}
+
+		return &errors.Error{Status: err.Status, Code: err.Code, Message: message, Detail: detail, Data: err.Data}
 	}
 
 	public := &errors.Error{Status: err.Status, Code: err.Code}
@@ -51,7 +61,7 @@ func publicError(err *errors.Error) *errors.Error {
 
 // publicMessage is publicError for clients that only get a text.
 func publicMessage(err error) string {
-	if !isDatabaseError(err) && !isFileError(err) {
+	if !isDatabaseError(err) && !isFileError(err) && withoutScriptPlaces(err.Error()) == err.Error() {
 		return err.Error()
 	}
 

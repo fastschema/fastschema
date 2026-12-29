@@ -29,6 +29,8 @@ type FileService struct {
 
 	disks    func() []fs.Disk
 	newLinks func() (*linker, error)
+
+	thumbnails *thumbnails // nil if the app has none
 }
 
 // privateFilesApp is what an app needs for private disks.
@@ -48,16 +50,24 @@ func New(app AppLike) *FileService {
 		m.disks = app.Disks
 		m.newLinks = sync.OnceValues(func() (*linker, error) {
 			config := app.Config()
-			base := strings.TrimRight(config.BaseURL, "/") + "/" + config.APIBaseName + "/file/content"
-			return newLinker(app.Key(), base, config.StorageConfig.GetLinkLifetime())
+			base := strings.TrimRight(config.BaseURL, "/") + "/" + config.APIBaseName + "/file"
+			links, err := newLinker(app.Key(), base+"/content", config.StorageConfig.GetLinkLifetime())
+			if err != nil {
+				return nil, err
+			}
+			links.thumbnails = base + "/thumbnail"
+			return links, nil
 		})
+		if config := app.Config(); config != nil && config.StorageConfig != nil {
+			m.thumbnails = newThumbnails(config.StorageConfig.Thumbnails)
+		}
 	}
 
 	return m
 }
 
 func (m *FileService) CreateResource(api *fs.Resource) {
-	api.Group("file").
+	group := api.Group("file").
 		Add(fs.NewResource("upload", m.Upload, &fs.Meta{
 			Post:               "/upload",
 			RequestContentType: "multipart/form-data",
@@ -87,6 +97,9 @@ func (m *FileService) CreateResource(api *fs.Resource) {
 				"download":  {Type: fs.TypeString, Description: "1 to save the file instead of showing it"},
 			},
 		}))
+	if m.thumbnails != nil {
+		group.Add(m.thumbnailResource())
+	}
 }
 
 // FileListHook sets the URLs of public files. The links to private files are made for the

@@ -655,7 +655,8 @@ func (a *App) startCleanup() {
 }
 
 // HTTPAdaptor returns a handler that serves the app with the server of the caller.
-// Shutdown stops the background work and closes the database.
+// Shutdown stops the background work and closes the database. Config.MaxRequestBodySize
+// is the limit of a request, as with Start.
 func (a *App) HTTPAdaptor() (http.HandlerFunc, error) {
 	a.serverMu.Lock()
 	defer a.serverMu.Unlock()
@@ -753,6 +754,7 @@ func (a *App) shutdown() (err error) {
 	if a.services != nil {
 		a.services.Job().Stop(ctx)
 		a.services.Webhook().Stop(ctx)
+		a.services.File().StopThumbnails(ctx)
 		a.services.Auth().StopAPIKeyUses()
 	}
 

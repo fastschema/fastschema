@@ -19,14 +19,15 @@ import (
 // access is what a plugin can use outside of the app. It is a copy of the config from
 // before any plugin runs, because a plugin can change the config of the app.
 type access struct {
-	fetchHosts   []hostPattern
-	fetchTimeout time.Duration
-	fetchMaxSize int64
-	maxCalls     int
-	mail         bool
-	secrets      []string
-	jobs         bool
-	maxJobs      int
+	restrictFiles bool // see ownFiles
+	fetchHosts    []hostPattern
+	fetchTimeout  time.Duration
+	fetchMaxSize  int64
+	maxCalls      int
+	mail          bool
+	secrets       []string
+	jobs          bool
+	maxJobs       int
 }
 
 // hostPattern is an entry of PluginConfig.FetchHosts.
@@ -66,13 +67,14 @@ func newAccess(config *fs.PluginConfig) (*access, error) {
 	}
 
 	a := &access{
-		fetchTimeout: time.Duration(config.FetchTimeout) * time.Second,
-		fetchMaxSize: int64(config.FetchMaxSize),
-		maxCalls:     config.MaxExternalCalls,
-		mail:         config.Mail,
-		secrets:      slices.Clone(config.Secrets),
-		jobs:         config.JobsEnabled(),
-		maxJobs:      config.MaxJobs,
+		restrictFiles: config.RestrictFiles,
+		fetchTimeout:  time.Duration(config.FetchTimeout) * time.Second,
+		fetchMaxSize:  int64(config.FetchMaxSize),
+		maxCalls:      config.MaxExternalCalls,
+		mail:          config.Mail,
+		secrets:       slices.Clone(config.Secrets),
+		jobs:          config.JobsEnabled(),
+		maxJobs:       config.MaxJobs,
 	}
 	if a.fetchTimeout <= 0 {
 		a.fetchTimeout = fs.DefaultPluginFetchTimeout * time.Second

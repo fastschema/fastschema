@@ -35,10 +35,37 @@ func (f *Files) URL(id any, options ...map[string]any) (string, error) {
 		return "", errors.New("$files: the app has no files")
 	}
 
-	file, err := db.Builder[*fs.File](f.app.DB()).Where(db.EQ("id", fmt.Sprint(id))).First(context.Background())
+	file, err := f.file(id)
 	if err != nil {
-		return "", fmt.Errorf("$files: %w", err)
+		return "", err
 	}
 
 	return app.FileURL(file, download)
+}
+
+// Thumbnail returns the address of a small version of an image, like URL. The size is a
+// name from the settings of the storage.
+func (f *Files) Thumbnail(id any, size string) (string, error) {
+	app, ok := f.app.(interface {
+		ThumbnailURL(file *fs.File, size string) (string, error)
+	})
+	if !ok {
+		return "", errors.New("$files: the app has no thumbnails")
+	}
+
+	file, err := f.file(id)
+	if err != nil {
+		return "", err
+	}
+
+	return app.ThumbnailURL(file, size)
+}
+
+func (f *Files) file(id any) (*fs.File, error) {
+	file, err := db.Builder[*fs.File](f.app.DB()).Where(db.EQ("id", fmt.Sprint(id))).First(context.Background())
+	if err != nil {
+		return nil, fmt.Errorf("$files: %w", err)
+	}
+
+	return file, nil
 }

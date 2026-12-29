@@ -143,6 +143,10 @@ func readForSchemas(config *fs.Config) (_ *App, err error) {
 			return nil, err
 		}
 	}
+	// The files that plugins can use also limit the connection to SQLite.
+	if err := a.preparePlugins(); err != nil {
+		return nil, err
+	}
 	if err := a.prepareSchemas(); err != nil {
 		return nil, err
 	}

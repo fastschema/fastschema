@@ -28,6 +28,14 @@ func (a *App) preparePlugins() error {
 		return err
 	}
 
+	// The variable can only take something away, so it also completes a config from the
+	// code of the app.
+	restrict, err := pluginEnvBool("APP_PLUGIN_RESTRICT_FILES", false)
+	if err != nil {
+		return err
+	}
+	a.config.PluginConfig.RestrictFiles = a.config.PluginConfig.RestrictFiles || restrict
+
 	return plugins.ValidateConfig(a.config.PluginConfig)
 }
 
@@ -35,12 +43,12 @@ func (a *App) preparePlugins() error {
 // variables are for one of several instances with the same code.
 func applyPluginJobEnv(config *fs.PluginConfig) error {
 	if config.Jobs == nil {
-		switch value := strings.ToLower(strings.TrimSpace(utils.Env("APP_PLUGIN_JOBS"))); value {
-		case "", "true":
-		case "false":
-			config.Jobs = new(bool)
-		default:
-			return fmt.Errorf("APP_PLUGIN_JOBS must be true or false, not %q", value)
+		jobs, err := pluginEnvBool("APP_PLUGIN_JOBS", true)
+		if err != nil {
+			return err
+		}
+		if !jobs {
+			config.Jobs = &jobs
 		}
 	}
 	if config.MaxJobs == 0 {
@@ -48,6 +56,17 @@ func applyPluginJobEnv(config *fs.PluginConfig) error {
 	}
 
 	return nil
+}
+
+func pluginEnvBool(name string, empty bool) (bool, error) {
+	switch value := strings.ToLower(strings.TrimSpace(utils.Env(name))); value {
+	case "":
+		return empty, nil
+	case "true", "false":
+		return value == "true", nil
+	default:
+		return false, fmt.Errorf("%s must be true or false, not %q", name, value)
+	}
 }
 
 // configureJobs passes the jobs of the plugins to the service that runs them.

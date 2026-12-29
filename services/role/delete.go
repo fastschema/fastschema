@@ -32,8 +32,8 @@ func (rs *RoleService) Delete(c fs.Context, _ any) (any, error) {
 		return nil, errors.InternalServerError().Wrap(err)
 	}
 
-	if role.System {
-		return nil, errors.BadRequest("Can't delete default roles")
+	if err := CheckDelete(role.System); err != nil {
+		return nil, err
 	}
 
 	if err := checkRootRole(c, role); err != nil {

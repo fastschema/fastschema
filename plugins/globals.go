@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/restfulresolver"
 	"github.com/fastschema/qjs"
 )
 
@@ -35,6 +36,16 @@ func (r *pluginRuntime) refusedError(err error) error {
 	return err
 }
 
+// bodyError is refusedError for the body of the request.
+func bodyError(request context.Context, err error) error {
+	refused := restfulresolver.BodyError(request)
+	if refused != nil && err != nil && strings.Contains(err.Error(), refused.Error()) {
+		return refused
+	}
+
+	return err
+}
+
 func (r *pluginRuntime) setGlobals() error {
 	ctx, app := r.Context(), r.plugin.app
 
@@ -48,10 +59,20 @@ func (r *pluginRuntime) setGlobals() error {
 	ctx.SetFunc("$db", func(*qjs.This) (*qjs.Value, error) {
 		pluginDB := NewDB(app.DB)
 		pluginDB.refused = r.refused.Store
+		if limits := r.plugin.limits; limits != nil {
+			return qjs.ToJsValue(ctx, &limitedDB{pluginDB, limits})
+		}
 		return qjs.ToJsValue(ctx, pluginDB)
 	})
 
 	ctx.SetFunc("$logger", func(this *qjs.This) (*qjs.Value, error) {
+		if limits := r.plugin.limits; limits != nil {
+			limited, err := limits.limit(app.Logger())
+			if err != nil {
+				return nil, err
+			}
+			return qjs.ToJsValue(this.Context(), limited)
+		}
 		return qjs.ToJsValue(this.Context(), app.Logger())
 	})
 

@@ -60,6 +60,8 @@ func (a *App) openSchemaDatabase(ctx context.Context, options schemastore.Option
 			return err
 		}
 		client = a.schemaClient
+	} else if err := a.checkClientFiles(client); err != nil {
+		return err
 	}
 
 	store := schemastore.NewDatabase(options)

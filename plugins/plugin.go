@@ -38,9 +38,11 @@ type Plugin struct {
 	file             string
 	dir              string
 	bytecode         []byte
+	wasmBytes        []byte // of QuickJS, or nil for the default
 	runtime          *pluginRuntime
 	limitInit        *qjs.Value // see limitScript
 	access           *access
+	limits           *limiter // nil if the files are not restricted
 	outbound         *outbound.Client
 	places           chan struct{} // see call.places
 	pool             *runtimePool
@@ -161,11 +163,16 @@ func NewPlugin(
 		file:             pluginFile,
 		dir:              pluginDir,
 		hooks:            fs.Hooks{},
+		wasmBytes:        qjsWasmBytes,
 		runtimeSetupFunc: runtimeSetupFunc,
 	}
 
 	if p.access, err = newAccess(app.Config().PluginConfig); err != nil {
 		return nil, err
+	}
+
+	if p.access.restrictFiles {
+		p.limits = &limiter{p}
 	}
 
 	p.places = make(chan struct{}, p.access.maxCalls)
@@ -177,10 +184,7 @@ func NewPlugin(
 		p.outbound = outbound.New(outbound.Config{})
 	}
 
-	rt, err := qjs.New(qjs.Option{
-		CWD:              app.Dir(),
-		QuickJSWasmBytes: qjsWasmBytes,
-	})
+	rt, err := qjs.New(p.runtimeOption(0))
 	if err != nil {
 		return nil, err
 	}
@@ -193,11 +197,7 @@ func NewPlugin(
 
 	// Create pool
 	p.newRuntime = func(limit time.Duration, ctx context.Context) (*pluginRuntime, error) {
-		rt, err := qjs.New(qjs.Option{
-			CWD:              app.Dir(),
-			QuickJSWasmBytes: qjsWasmBytes,
-			MaxExecutionTime: int(limit.Milliseconds()),
-		})
+		rt, err := qjs.New(p.runtimeOption(limit))
 		if err != nil {
 			return nil, err
 		}
@@ -297,7 +297,7 @@ func (p *Plugin) InvokeJsFunc(jsFuncName string, args ...any) (result any, err e
 		// Requests that still run must not settle promises in the next call.
 		unfinished := call.end()
 		rt.call.Store(nil)
-		err = rt.refusedError(err)
+		err = bodyError(call.parent, rt.refusedError(err))
 
 		if r := recover(); r != nil {
 			// The state of the runtime is unknown, so it is not used again.
@@ -327,6 +327,13 @@ func (p *Plugin) InvokeJsFunc(jsFuncName string, args ...any) (result any, err e
 		p.pool.put(rt)
 	}()
 
+	// The call has the original context.
+	if p.limits != nil {
+		if args, err = p.limits.args(args); err != nil {
+			return nil, fmt.Errorf("plugin %s: %s: %w", p.name, jsFuncName, err)
+		}
+	}
+
 	// JS values belong to the runtime, which other goroutines can use after put.
 	defaultExports := rt.Context().Global().GetPropertyStr("defaultExports")
 	defer defaultExports.Free()
@@ -353,7 +360,12 @@ func (p *Plugin) InvokeJsFunc(jsFuncName string, args ...any) (result any, err e
 		return nil, err
 	}
 
-	return plainResult(result, value), nil
+	result = plainResult(result, value)
+	if p.limits != nil {
+		result = unlimited(result)
+	}
+
+	return result, nil
 }
 
 func (p *Plugin) warnUnfinished(jsFuncName string) {

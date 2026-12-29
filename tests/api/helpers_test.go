@@ -135,7 +135,7 @@ type PaginatedResponse struct {
 }
 
 // CreateTestApp creates a fully configured test app with all services
-func CreateTestApp(t *testing.T) *TestApp {
+func CreateTestApp(t *testing.T, changes ...func(*db.Config)) *TestApp {
 	t.Helper()
 
 	schemaDir := t.TempDir()
@@ -170,12 +170,16 @@ func CreateTestApp(t *testing.T) *TestApp {
 	sb, err := schema.NewBuilderFromDir(schemaDir, fs.SystemSchemaTypes...)
 	require.NoError(t, err)
 
-	dbc, err := entdbadapter.NewEntClient(&db.Config{
+	config := &db.Config{
 		Driver:       "sqlite",
 		Name:         path.Join(t.TempDir(), "test_api.db"),
 		MigrationDir: migrationDir,
 		LogQueries:   false,
-	}, sb)
+	}
+	for _, change := range changes {
+		change(config)
+	}
+	dbc, err := entdbadapter.NewEntClient(config, sb)
 	require.NoError(t, err)
 
 	t.Cleanup(func() { _ = dbc.Close() })

@@ -96,17 +96,27 @@ func (m *FileService) Content(c fs.Context, _ any) (*fs.HTTPResponse, error) {
 	return &fs.HTTPResponse{Header: header, Content: content}, nil
 }
 
-// privateFile returns the record of a file. Files that are deleted or in the trash do not
-// exist, and the links are only for private disks.
+// privateFile returns the record of a file. The links are only for private disks.
 func (m *FileService) privateFile(c fs.Context, id uuid.UUID) (*fs.File, fs.Disk, error) {
-	file, err := db.Builder[*fs.File](m.DB()).Where(db.EQ("id", id)).First(c)
+	file, disk, err := m.storedFile(c, id)
+	if err == nil && !fs.IsPrivateDisk(disk) {
+		err = errors.NotFound("The file does not exist")
+	}
+
+	return file, disk, err
+}
+
+// storedFile returns the record of a file and its disk. Files that are deleted or in the
+// trash do not exist.
+func (m *FileService) storedFile(ctx context.Context, id uuid.UUID) (*fs.File, fs.Disk, error) {
+	file, err := db.Builder[*fs.File](m.DB()).Where(db.EQ("id", id)).First(ctx)
 	if err != nil && !db.IsNotFound(err) {
 		return nil, nil, errors.InternalServerError().Wrap(err)
 	}
 
 	// Without soft deletes, a query also finds the records that were in the trash before.
 	if err == nil && file.DeletedAt == nil && !IsAbsoluteURL(file.Path) {
-		if disk := m.Disk(file.Disk); fs.IsPrivateDisk(disk) {
+		if disk := m.Disk(file.Disk); disk != nil {
 			return file, disk, nil
 		}
 	}

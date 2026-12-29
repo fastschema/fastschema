@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"entgo.io/ent/dialect"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
@@ -431,6 +432,9 @@ func (a *App) createDisks() (err error) {
 		a.config.StorageConfig = &fs.StorageConfig{}
 	}
 	if err := a.applyLinkLifetime(); err != nil {
+		return err
+	}
+	if err := a.config.StorageConfig.Thumbnails.Prepare(); err != nil {
 		return err
 	}
 
@@ -911,6 +915,7 @@ func (a *App) prepareDBConfig() error {
 		}
 	}
 
+	a.config.DBConfig.SQLiteOnlyMainFile = a.config.DBConfig.SQLiteOnlyMainFile || a.config.PluginConfig.RestrictFiles
 	a.config.DBConfig.Hooks = func() *db.Hooks {
 		return a.config.Hooks.DBHooks
 	}
@@ -951,8 +956,11 @@ func (a *App) createDBClient() (err error) {
 			return err
 		}
 	} else {
-		if a.DB() != nil {
-			return a.schemaStore.Migrated(context.Background(), a.DB())
+		if client := a.DB(); client != nil {
+			if err := a.checkClientFiles(client); err != nil {
+				return err
+			}
+			return a.schemaStore.Migrated(context.Background(), client)
 		}
 
 		if err := a.prepareDBConfig(); err != nil {
@@ -978,6 +986,20 @@ func (a *App) createDBClient() (err error) {
 	}
 
 	return nil
+}
+
+// checkClientFiles returns an error if the SQL of a plugin could use other files with a
+// client that the app did not open itself.
+func (a *App) checkClientFiles(client db.Client) error {
+	if !a.config.PluginConfig.RestrictFiles || client.Dialect() != dialect.SQLite {
+		return nil
+	}
+	if config := client.Config(); config != nil && config.SQLiteOnlyMainFile {
+		return nil
+	}
+
+	return errors.New("the files of plugins are restricted (APP_PLUGIN_RESTRICT_FILES), " +
+		"so the client in Config.DB must be created with SQLiteOnlyMainFile in its db.Config")
 }
 
 // finishInit does what init could not do before the migrations were applied. An
