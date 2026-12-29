@@ -12,6 +12,7 @@ import (
 
 func TestOIDCConfig(t *testing.T) {
 	fs.RegisterAuthProviderMaker("registered-in-go", func(fs.Map, string) (fs.AuthProvider, error) { return nil, nil })
+	fs.RegisterAuthProviderMaker("Own", func(fs.Map, string) (fs.AuthProvider, error) { return nil, nil })
 	config, err := auth.ParseOIDCConfig("corp-1", fs.Map{"type": "oidc", "issuer": "https://login.example.com/realms/a", "client_id": "id"})
 	require.NoError(t, err)
 	assert.Equal(t, "corp-1", config.Label)
@@ -38,6 +39,7 @@ func TestOIDCConfig(t *testing.T) {
 		{"local", "local", nil, "belongs to another"},
 		{"otp", "otp", nil, "belongs to another"},
 		{"provider of the app", "registered-in-go", nil, "belongs to another"},
+		{"provider of the app in other case", "own", nil, `differs from the provider "Own" only in upper and lower case`},
 		{"route", "methods", nil, "belongs to another"},
 		{"route of the command line", "cli", nil, "belongs to another"},
 		{"no issuer", "corp", fs.Map{"issuer": ""}, "issuer is not set"},

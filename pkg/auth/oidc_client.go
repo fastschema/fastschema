@@ -1,10 +1,9 @@
 package auth
 
 import (
-	"encoding/base64"
 	"io"
 	"net/http"
-	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -69,19 +68,26 @@ func (b *limitedBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// oidcErrorCode is an error such as invalid_grant. The form has no room for a token or
+// for a secret in any encoding.
+var oidcErrorCode = regexp.MustCompile(`^[a-z_]{1,64}$`)
+
 // logText returns an error for the log. Errors of the libraries contain the answer of
 // the provider, which can be long and have any characters.
 func (op *OIDCAuthProvider) logText(err error) string {
 	text := err.Error()
 	var answer *oauth2.RetrieveError
 	if errors.As(err, &answer) {
-		// Its text can have the complete answer, in which a secret has any form.
-		text = "the token endpoint answered " + answer.Response.Status
-		if answer.ErrorCode != "" {
-			text += ": " + answer.ErrorCode + " " + answer.ErrorDescription
+		// The rest of the answer can repeat the request with the secret. This includes the
+		// description of the error.
+		text = "the token endpoint answered " + statusText(answer.Response.StatusCode)
+		if oidcErrorCode.MatchString(answer.ErrorCode) {
+			text += ": " + answer.ErrorCode
 		}
 	}
-	text = op.withoutSecret(text)
+	if op.config.ClientSecret != "" {
+		text = strings.ReplaceAll(text, op.config.ClientSecret, "[secret]")
+	}
 	if len(text) > maxLoggedError {
 		text = text[:maxLoggedError] + "..."
 	}
@@ -89,18 +95,20 @@ func (op *OIDCAuthProvider) logText(err error) string {
 	return strconv.QuoteToGraphic(text)
 }
 
-// withoutSecret removes the client secret, also in the forms of a request. Some providers
-// repeat the request in their error.
-func (op *OIDCAuthProvider) withoutSecret(text string) string {
-	if op.config.ClientSecret == "" {
-		return text
+var statusOfUserInfo = regexp.MustCompile(`^\d{3}\b`)
+
+// userInfoError returns an error of the library without the answer of the provider. The
+// answer can repeat the access token.
+func userInfoError(err error) error {
+	status, convErr := strconv.Atoi(statusOfUserInfo.FindString(err.Error()))
+	if convErr != nil {
+		return err
 	}
 
-	const placeholder = "[secret]"
-	escaped := url.QueryEscape(op.config.ClientSecret)
-	basic := base64.StdEncoding.EncodeToString([]byte(url.QueryEscape(op.config.ClientID) + ":" + escaped))
+	return errors.New("the user info endpoint answered " + statusText(status))
+}
 
-	return strings.NewReplacer(
-		basic, placeholder, escaped, placeholder, op.config.ClientSecret, placeholder,
-	).Replace(text)
+// statusText does not use the text that the provider sends with the status.
+func statusText(code int) string {
+	return strings.TrimSpace(strconv.Itoa(code) + " " + http.StatusText(code))
 }

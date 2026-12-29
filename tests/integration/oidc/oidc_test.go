@@ -13,6 +13,7 @@ import (
 
 	"github.com/fastschema/fastschema"
 	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/internal/oidctest"
 	"github.com/fastschema/fastschema/logger"
@@ -210,6 +211,18 @@ func testOIDC(t *testing.T, ignoresCase bool, create createClient) {
 	} else {
 		assert.Equal(t, 200, first.login("corp", idp))
 		assert.Len(t, first.users("corp"), 2)
+	}
+
+	// So is the same ID at another provider whose name only differs in case.
+	_, err = db.Create[*fs.User](t.Context(), first.DB(),
+		entity.New().Set("username", "capital").Set("provider", "Corp").Set("provider_id", "user-8").Set("active", true))
+	require.NoError(t, err)
+	idp.Claims(map[string]any{"sub": "user-8", "email": "eight@site.local", "preferred_username": "eight"})
+	if ignoresCase {
+		assert.Equal(t, 401, first.login("corp", idp))
+	} else {
+		assert.Equal(t, 200, first.login("corp", idp))
+		assert.Len(t, first.users("corp"), 3)
 	}
 
 	// The IDs of other providers are compared by the database, as before.

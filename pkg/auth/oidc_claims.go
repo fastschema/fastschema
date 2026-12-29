@@ -48,7 +48,7 @@ func (op *OIDCAuthProvider) addUserInfo(
 
 	info, err := connection.provider.UserInfo(ctx, oauth2.StaticTokenSource(token))
 	if err != nil {
-		return err
+		return userInfoError(err)
 	}
 	infoClaims := oidcClaims{}
 	if err := info.Claims(&infoClaims); err != nil {

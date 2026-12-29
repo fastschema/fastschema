@@ -100,6 +100,12 @@ func parseOIDCConfig(name string, entry fs.Map) (*OIDCConfig, error) {
 	if slices.Contains(reservedNames, name) || slices.Contains(fs.AuthProviders(), name) {
 		return nil, errors.New("the name belongs to another provider or route, use a different one")
 	}
+	// MySQL sees no difference between such names, so they would share their accounts.
+	for _, other := range fs.AuthProviders() {
+		if strings.EqualFold(other, name) {
+			return nil, fmt.Errorf("the name differs from the provider %q only in upper and lower case, use a different one", other)
+		}
+	}
 
 	data, err := json.Marshal(entry)
 	if err != nil {

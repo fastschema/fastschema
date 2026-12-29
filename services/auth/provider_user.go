@@ -29,7 +29,7 @@ func (as *AuthService) findProviderUser(c fs.Context, providerUser *fs.User) (*f
 
 	if otherPerson(as.oidcProvider(providerUser.Provider), user, providerUser) {
 		c.Logger().Errorf(
-			"auth provider %s: login refused: the provider_id of the user %s only differs in upper and lower case or accents",
+			"auth provider %s: login refused: the provider or provider_id of the user %s only differs in upper and lower case or accents",
 			providerUser.Provider, user.ID,
 		)
 		return nil, errors.Unauthorized(auth.MSG_ACCOUNT_OF_OTHER_PERSON)
@@ -39,10 +39,10 @@ func (as *AuthService) findProviderUser(c fs.Context, providerUser *fs.User) (*f
 }
 
 // otherPerson reports whether the database has found the account of someone else. The
-// columns of MySQL do not distinguish between "a" and "A", but the IDs of OpenID Connect
-// do. Other providers can have IDs that people type.
+// columns of MySQL do not distinguish between "a" and "A", but the names and IDs of
+// OpenID Connect do. Other providers can have IDs that people type.
 func otherPerson(provider *auth.OIDCAuthProvider, user, providerUser *fs.User) bool {
-	return provider != nil && user.ProviderID != providerUser.ProviderID
+	return provider != nil && (user.Provider != providerUser.Provider || user.ProviderID != providerUser.ProviderID)
 }
 
 // replaceReservedUsername gives people another name if nobody can have the one that they

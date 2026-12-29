@@ -3,6 +3,7 @@ package fastschema_test
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -121,6 +122,25 @@ func TestOIDCRegistration(t *testing.T) {
 	require.Len(t, users, 3)
 	assert.Equal(t, "corp_3-new", users[2].Username)
 	assert.Equal(t, "Root", users[2].ProviderUsername)
+}
+
+// Only providers with OpenID Connect replace a reserved name. The others refuse it.
+func TestReservedUsernameWithoutOIDC(t *testing.T) {
+	github := githubServer(t)
+	app := newOIDCApp(t, t.TempDir(), &fs.AuthConfig{
+		EnabledProviders: []string{"github"},
+		Providers: map[string]fs.Map{"github": {
+			"client_id": "id", "client_secret": "secret", "access_token_url": github, "user_info_url": github,
+		}},
+		Registration: &fs.RegistrationPolicy{ReservedUsernames: []string{"Octo"}},
+	})
+	browser := app.browser()
+	resp, body := browser.open("GET", "/api/auth/github/login", nil)
+	require.Equal(t, 302, resp.StatusCode, body)
+	target, _ := codeOf(t, resp.Header.Get("Location"))
+	resp, body = browser.open("GET", "/api/auth/github/callback?code=1&state="+url.QueryEscape(target.Query().Get("state")), nil)
+	assert.Equal(t, 400, resp.StatusCode, body)
+	assert.Empty(t, app.users("github"))
 }
 
 // TestOIDCFirstLoginTwice has a person with two tabs. Both logins must work.

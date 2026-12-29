@@ -292,6 +292,67 @@ func TestOIDCSecretOfTheRequest(t *testing.T) {
 	}
 }
 
+// A provider can write the request into its error in any encoding. The log must only have
+// parts of the answer in which no secret or token fits.
+func TestOIDCLogOfRefusedRequests(t *testing.T) {
+	t.Parallel()
+	const secret = `s3 cr!t'(x)*/~<&>"%`
+	forms := map[string]string{
+		"query":     url.QueryEscape(secret),
+		"path":      strings.ReplaceAll(url.QueryEscape(secret), "+", "%20"),
+		"lower hex": "s3+cr%21t%27%28x%29%2a%2f~%3c%26%3e%22%25",
+		"browser":   "s3%20cr!t'(x)*%2F~%3C%26%3E%22%25",
+		"base64":    base64.RawURLEncoding.EncodeToString([]byte(secret)),
+	}
+	login := func(t *testing.T, path string, status int, body string) string {
+		t.Helper()
+		idp := oidctest.New(t)
+		settings := fs.Map{}
+		if path == "/token" {
+			settings["client_secret"] = secret
+		}
+		idp.Claims(map[string]any{"email": nil})
+		idp.Intercept(answer(path, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, strings.ReplaceAll(body, "{sent}", r.Header.Get("Authorization")))
+		}))
+		browser := newOIDCBrowser()
+		_, err := browser.signIn(t, newOIDCProvider(t, idp, settings), idp)
+		require.ErrorContains(t, err, "[401]")
+		return browser.logs()
+	}
+
+	for name, form := range forms {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			logs := login(t, "/token", 400, `{"error":"invalid_request","error_description":"bad: client_secret=`+strings.ReplaceAll(form, `"`, "")+`"}`)
+			assert.Contains(t, logs, "the token endpoint answered 400 Bad Request: invalid_request")
+			assert.NotContains(t, logs, "bad:")
+			logs = login(t, "/token", 400, `{"error":"client_secret=`+form+`"}`)
+			assert.Contains(t, logs, "the token endpoint answered 400 Bad Request")
+			assert.NotContains(t, logs, "client_secret")
+			assert.NotContains(t, login(t, "/token", 400, `{"error":"`+form+`"}`), form)
+		})
+	}
+	t.Run("an error with the status of a success", func(t *testing.T) {
+		t.Parallel()
+		logs := login(t, "/token", 200, `{"error":"invalid_grant","error_description":"{sent}","access_token":"a-token"}`)
+		assert.Contains(t, logs, "invalid_grant")
+		assert.NotContains(t, logs, "Basic")
+		assert.NotContains(t, logs, "a-token")
+	})
+	for _, status := range []int{401, 403, 500, 599} {
+		t.Run(fmt.Sprintf("user info %d", status), func(t *testing.T) {
+			t.Parallel()
+			logs := login(t, "/userinfo", status, "invalid token: {sent}")
+			assert.Contains(t, logs, fmt.Sprintf("the user info endpoint answered %d", status))
+			assert.NotContains(t, logs, "invalid token")
+			assert.NotContains(t, logs, "Bearer")
+		})
+	}
+}
+
 func TestOIDCLogIsShort(t *testing.T) {
 	t.Parallel()
 	idp := oidctest.New(t)
