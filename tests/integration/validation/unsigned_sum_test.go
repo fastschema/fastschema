@@ -59,11 +59,11 @@ func testUnsignedSums(t *testing.T, client db.Client) {
 			continue // these databases have no unsigned types
 		}
 		first, zero, last := create(5), create(0), create(7)
-		assertNoInteger(t, update(add(-1), first, zero, last), field, "below 0")
-		assertNoInteger(t, update(add(-1), create(nil)), field, "null below 0")
+		assertRefused(t, update(add(-1), first, zero, last), field, "below 0")
+		assertRefused(t, update(add(-1), create(nil)), field, "null below 0")
 		largest := create(u.If[uint64](field == "visits", math.MaxInt64, math.MaxUint64))
 		for _, amount := range []any{1, 1.0, int64(math.MaxInt64)} {
-			assertNoInteger(t, update(add(amount), first, zero, largest, last), field, "too large")
+			assertRefused(t, update(add(amount), first, zero, largest, last), field, "too large")
 		}
 		for id, want := range map[any]any{first: 5, zero: 0, last: 7} {
 			assert.EqualValues(t, want, stored(id), "no record is changed")

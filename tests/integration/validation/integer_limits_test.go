@@ -53,7 +53,7 @@ func testIntegerLimits(t *testing.T, client db.Client) {
 	}
 	assertLimit := func(err error, field string) {
 		t.Helper()
-		assertNoInteger(t, err, field, field)
+		assertRefused(t, err, field, field)
 		if invalid := schema.AsValidationError(err); invalid != nil {
 			assert.Contains(t, fmt.Sprintf("%+v", *invalid.Data.(*schema.ValidationError).Fields[0]), whole+limits[field])
 		}

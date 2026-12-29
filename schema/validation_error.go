@@ -68,3 +68,13 @@ func AsValidationError(err error) *fserrors.Error {
 
 	return nil
 }
+
+// InvalidTime is the error for a value that a time field cannot have.
+func (f *Field) InvalidTime() *InvalidField {
+	return f.invalid("type", "time", "must be a time from the year 0 to 9999, such as 2026-01-31T12:00:00Z")
+}
+
+// InvalidAmount is the error for $add with a field that has no sum with a number.
+func (f *Field) InvalidAmount() *InvalidField {
+	return f.invalid("type", f.Type.String(), "cannot be used with $add, which is for numbers and relations")
+}

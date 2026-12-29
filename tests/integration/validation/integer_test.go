@@ -15,8 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// assertNoInteger checks the answer for a value that an integer field cannot have.
-func assertNoInteger(t *testing.T, err error, field string, msg ...any) {
+// assertRefused checks the answer for a value that the type of a field does not have.
+func assertRefused(t *testing.T, err error, field string, msg ...any) {
 	t.Helper()
 	invalid := schema.AsValidationError(err)
 	if !assert.NotNil(t, invalid, "%v: %v", msg, err) {
@@ -47,14 +47,14 @@ func testIntegers(t *testing.T, client db.Client) {
 				continue
 			}
 			_, err := model.Create(h.Ctx(), entity.New().Set("title", "Shirt").Set(field, value))
-			assertNoInteger(t, err, field, field, value)
+			assertRefused(t, err, field, field, value)
 			for _, data := range []*entity.Entity{
 				entity.New().Set(field, value),
 				entity.New().Set("$set", entity.New().Set(field, value)),
 			} {
 				id := create(5)
 				_, err := model.Mutation().Where(db.EQ("id", id)).Update(h.Ctx(), data)
-				assertNoInteger(t, err, field, field, data)
+				assertRefused(t, err, field, field, data)
 				assert.EqualValues(t, 5, stored(id))
 			}
 		}
@@ -62,7 +62,7 @@ func testIntegers(t *testing.T, client db.Client) {
 			id := create(5)
 			_, err := model.Mutation().Where(db.EQ("id", id)).
 				Update(h.Ctx(), entity.New().Set("$add", entity.New().Set(field, amount)))
-			assertNoInteger(t, err, field, field, amount)
+			assertRefused(t, err, field, field, amount)
 		}
 	}
 
@@ -94,7 +94,7 @@ func testIntegers(t *testing.T, client db.Client) {
 	other, largest := create(5), create(int64(math.MaxInt64))
 	_, err := model.Mutation().Where(db.In("id", []any{other, largest})).
 		Update(h.Ctx(), entity.New().Set("$add", entity.New().Set("count", 1)))
-	assertNoInteger(t, err, "count")
+	assertRefused(t, err, "count")
 	assert.EqualValues(t, 5, stored(other))
 	assert.EqualValues(t, int64(math.MaxInt64), stored(largest))
 	_ = u.Must(model.Query().Get(h.Ctx()))
