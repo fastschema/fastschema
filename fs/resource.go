@@ -148,7 +148,7 @@ func NewResource[Input, Output any](
 
 			if parseInput {
 				if err := ctx.Bind(&input); err != nil {
-					return nil, errors.BadRequest(err.Error())
+					return nil, errors.InvalidBody(err)
 				}
 			}
 

@@ -15,7 +15,7 @@ func (cs *ContentService) Create(c fs.Context, _ any) (any, error) {
 
 	entity, err := c.Payload()
 	if err != nil {
-		return nil, errors.BadRequest(err.Error())
+		return nil, errors.InvalidBody(err)
 	}
 	if entity == nil {
 		return nil, errors.BadRequest("The request has no body")
