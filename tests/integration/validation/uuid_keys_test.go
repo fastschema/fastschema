@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"entgo.io/ent/dialect"
 	"github.com/fastschema/fastschema/db"
@@ -12,6 +13,7 @@ import (
 	u "github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 	h "github.com/fastschema/fastschema/tests/integration/helpers"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -81,4 +83,47 @@ func testUUIDKeys(t *testing.T, client db.Client) {
 	}
 	assert.Equal(t, 2, u.Must(teams.Query().Count(h.Ctx())))
 	assert.Equal(t, 2, u.Must(members.Query().Count(h.Ctx())))
+}
+
+// A create with the zero value of a type gets a new UUID. Keys of other types are stored,
+// or MySQL generates them.
+func TestKeysWithZeroValues(t *testing.T) {
+	types := []string{"string", "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64"}
+	newBuilder := func() *schema.Builder {
+		dir := t.TempDir()
+		for _, name := range append([]string{"uuid"}, types...) {
+			key := u.If(name == "uuid" || name == "string", `{"key": "PRI"}`, `{"key": "PRI", "increment": true}`)
+			content := fmt.Sprintf(`{"name": "a%[1]s", "namespace": "a%[1]ss", "label_field": "title", "fields": [
+				{"type": "%[1]s", "name": "id", "label": "ID", "db": %[2]s}, {"type": "string", "name": "title", "label": "Title"}]}`, name, key)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, name+".json"), []byte(content), 0o600))
+		}
+		return u.Must(schema.NewBuilderFromDir(dir))
+	}
+	clients := []h.DBClient{h.NewSQLiteClient(t, "sqlite", filepath.Join(t.TempDir(), "test.db"), migrations(t), newBuilder())}
+	for _, config := range h.MysqlConfigs {
+		clients = append(clients, h.NewMySQLClient(t, config, newBuilder(), migrations(t)))
+	}
+	for _, config := range h.PostgresConfigs {
+		clients = append(clients, h.NewPostgresClient(t, config, newBuilder(), migrations(t)))
+	}
+
+	for _, client := range clients {
+		t.Run(client.Name, func(t *testing.T) {
+			create := func(name string, id any) (any, error) {
+				return u.Must(client.C.Model("a"+name)).Create(h.Ctx(), entity.New().Set("title", "a").Set("id", id))
+			}
+			for _, zero := range []any{nil, "", 0, 0.0, uint8(0), false, uuid.Nil, (*uuid.UUID)(nil), time.Time{}, []any{}} {
+				id, err := create("uuid", zero)
+				if !assert.NoError(t, err, "%T", zero) {
+					continue
+				}
+				assert.NotEqual(t, uuid.Nil, id)
+				assert.Equal(t, 1, u.Must(u.Must(client.C.Model("auuid")).Query(db.EQ("id", id)).Count(h.Ctx())))
+			}
+			for _, name := range types {
+				_, err := create(name, u.If[any](name == "string", "", 0))
+				assert.NoError(t, err, name)
+			}
+		})
+	}
 }

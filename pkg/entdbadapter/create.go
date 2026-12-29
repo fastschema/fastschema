@@ -34,15 +34,15 @@ func (m *Mutation) Create(ctx context.Context, e *entity.Entity) (_ any, err err
 		return nil, err
 	}
 
+	// Auto-generate UUID v7 for primary key if not provided. A zero value of any type counts
+	// as not provided, also if it is no UUID.
+	if err := m.autoGenerateUUID(e); err != nil {
+		return nil, err
+	}
 	if err := m.checkFieldValues(e); err != nil {
 		return nil, err
 	}
 	if err := schema.NewValidationError(values.check(e)); err != nil {
-		return nil, err
-	}
-
-	// Auto-generate UUID v7 for primary key if not provided
-	if err := m.autoGenerateUUID(e); err != nil {
 		return nil, err
 	}
 
