@@ -250,6 +250,7 @@ func (ss *SchemaService) removeRelationsTo(name string) []*schema.Schema {
 			return !field.Type.IsRelationType() || field.Relation.TargetSchemaName != name
 		})
 		if len(clone.Fields) != len(s.Fields) {
+			clone.ForgetExcluded()
 			changed = append(changed, clone)
 		}
 	}

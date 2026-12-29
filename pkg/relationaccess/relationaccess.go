@@ -33,6 +33,27 @@ func Can(c fs.Context, resourceID string) bool {
 	return !ok || can(resourceID)
 }
 
+const localPermissionCheckFor = "permission_check_for"
+
+// SetPermissionCheckFor stores the function that checks the rules of a permission with
+// another context than the one of the request.
+func SetPermissionCheckFor(c fs.Context, can func(c fs.Context, resourceID string) bool) {
+	c.Local(localPermissionCheckFor, can)
+}
+
+// CanWith is Can for something that the request leads to, and that has another payload. The
+// rules of the permission see the context of this instead of the one of the request.
+func CanWith(c, action fs.Context, resourceID string) bool {
+	if c.User().IsRoot() {
+		return true
+	}
+	if can, ok := c.Local(localPermissionCheckFor).(func(fs.Context, string) bool); ok {
+		return can(action, resourceID)
+	}
+
+	return Can(c, resourceID)
+}
+
 const localReauthorize = "reauthorize"
 
 // SetReauthorize stores the function that authorizes the request again, with the

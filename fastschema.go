@@ -89,6 +89,7 @@ type App struct {
 	closeLogger        func() error // set if the app created the logger
 	stopSessionCleanup func()
 	stopWebhookCleanup func()
+	stopVersionCleanup func()
 	stopping           atomic.Bool
 	readiness          *readiness
 }
@@ -651,6 +652,7 @@ func (a *App) startCleanup() {
 
 	a.services.Webhook().Start()
 	a.stopWebhookCleanup = a.services.Webhook().StartCleanup()
+	a.stopVersionCleanup = a.services.Version().StartCleanup()
 	a.services.Job().Start()
 }
 
@@ -727,6 +729,9 @@ func (a *App) shutdown() (err error) {
 	}
 	if a.stopWebhookCleanup != nil {
 		a.stopWebhookCleanup()
+	}
+	if a.stopVersionCleanup != nil {
+		a.stopVersionCleanup()
 	}
 
 	ctx, cancel := context.Background(), func() {}

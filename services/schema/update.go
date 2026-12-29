@@ -133,6 +133,7 @@ func (su *SchemaUpdate) update() (err error) {
 	if err := su.updateBasicData(); err != nil {
 		return err
 	}
+	su.updateExcludedFields()
 
 	if err := su.updateRelatedSchemasBackRefs(); err != nil {
 		return err
@@ -401,6 +402,7 @@ func (su *SchemaUpdate) applyRemoveRelationFields() error {
 				return targetField.Name != f.Relation.TargetFieldName
 			},
 		)
+		su.updateSchemas[f.Relation.TargetSchemaName].ForgetExcluded()
 	}
 
 	return nil

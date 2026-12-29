@@ -243,6 +243,9 @@ func (oas *OpenAPISpec) CreateResourcesForSchemas() {
 			Args:       fs.Args{"filter": contentFilterArg},
 			Signatures: []any{nil, 0},
 		})
+		if s.Versions != nil {
+			addVersionResources(schemaGroup, contentIDArg, contentCreateSchema, contentDetailSchema)
+		}
 	}
 }
 

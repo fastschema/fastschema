@@ -9,6 +9,7 @@ import (
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 	"github.com/fastschema/fastschema/services"
+	contentservice "github.com/fastschema/fastschema/services/content"
 )
 
 type AppConfig struct {
@@ -103,6 +104,9 @@ func (a *App) createServices() {
 		a.services.Webhook().Configure(a.config.WebhookConfig, a.outboundClient)
 		a.config.Hooks.DBHooks.Recorders = append(a.config.Hooks.DBHooks.Recorders, a.services.Webhook())
 	}
+
+	a.services.Version().Configure(a.config.ContentConfig, a.config.AuditConfig.RedactFields)
+	a.config.Hooks.DBHooks.Preparers = append(a.config.Hooks.DBHooks.Preparers, a.services.Version())
 
 	a.config.Hooks.PreResolve = append(
 		a.config.Hooks.PreResolve,
@@ -224,6 +228,9 @@ func (a *App) ResourcesList() []*fs.Resource {
 
 		schemaContentGroup := contentGroup.Group(schema.Name)
 		for _, r := range contentResource.Resources() {
+			if !contentservice.HasResource(schema, r.Name()) {
+				continue
+			}
 			schemaContentGroup.AddResource(r.Name(), nil, r.Meta().Clone())
 		}
 

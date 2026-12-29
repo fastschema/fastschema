@@ -71,6 +71,9 @@ func (cs *ContentService) Delete(c fs.Context, _ any) (any, error) {
 	}
 
 	if _, err := model.Mutation().Where(db.EQ(primaryKeyName, idValue)).Delete(c); err != nil {
+		if answer := cs.versionError(c, model.Schema(), err); answer != nil {
+			return nil, answer
+		}
 		return nil, errors.BadRequest().Wrap(err)
 	}
 
@@ -138,6 +141,9 @@ func (cs *ContentService) BulkDelete(c fs.Context, _ any) (int, error) {
 		Where(db.In(primaryKeyName, ids)).
 		Delete(c)
 	if err != nil {
+		if answer := cs.versionError(c, model.Schema(), err); answer != nil {
+			return 0, answer
+		}
 		return 0, errors.InternalServerError().Wrap(err)
 	}
 

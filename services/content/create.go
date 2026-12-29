@@ -34,6 +34,9 @@ func (cs *ContentService) Create(c fs.Context, _ any) (any, error) {
 		if invalid := schema.AsValidationError(err); invalid != nil {
 			return nil, invalid
 		}
+		if answer := cs.versionError(c, model.Schema(), err); answer != nil {
+			return nil, answer
+		}
 		return nil, errors.BadRequest().Wrap(err)
 	}
 

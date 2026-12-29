@@ -63,6 +63,10 @@ func (d *Adapter) Migrate(
 		}
 	}
 
+	if renames, err = d.moveVersions(ctx, driver, renames, changes); err != nil {
+		return err
+	}
+
 	applied := &atlasMigrate.Plan{Name: AutoMigrationName}
 	if renames != nil {
 		if err := applyPlan(ctx, driver, renames); err != nil {

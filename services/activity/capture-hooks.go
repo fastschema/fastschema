@@ -7,6 +7,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/contentversion"
 	"github.com/fastschema/fastschema/schema"
 )
 
@@ -48,11 +49,15 @@ func (s *ActivityService) CaptureUpdateHook(
 			continue
 		}
 
+		id, action := recordID(sch, original), fs.ActivityActionUpdate
+		if request := contentversion.Get(ctx, sch.Name, id); request != nil && request.RestoredFrom > 0 {
+			action = fs.ActivityActionRestore
+		}
 		s.writeActivity(
 			ctx,
-			fs.ActivityActionUpdate,
+			action,
 			sch.Name,
-			recordID(sch, original),
+			id,
 			changes,
 			changedKeys,
 		)

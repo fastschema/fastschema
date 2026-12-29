@@ -40,6 +40,7 @@ var SystemSchemaTypes = []any{
 	PluginJob{},
 	AuthIssuer{},
 	SchemaVersion{},
+	ContentVersion{},
 }
 
 type Arg struct {

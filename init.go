@@ -87,6 +87,10 @@ func (a *App) init() (err error) {
 		return err
 	}
 
+	if err = a.prepareContent(); err != nil {
+		return err
+	}
+
 	a.prepareMCP()
 
 	a.createServices()

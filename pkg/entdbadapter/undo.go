@@ -24,12 +24,8 @@ func undoRenames(ctx context.Context, driver dialect.Driver, managed *managedObj
 	if err := undo.make(planned); err != nil {
 		return err
 	}
-	if len(undo.changes) == 0 {
-		return nil
-	}
-
-	plan, err := planChanges(ctx, managed.atlas, undo.changes)
-	if err != nil {
+	plan, err := undo.plan(driver)
+	if err != nil || plan == nil {
 		return err
 	}
 	if err := applyPlan(ctx, driver, plan); err != nil {
@@ -57,9 +53,11 @@ type undoPlan struct {
 	tables  map[string]*atlasSchema.Table // as they are after the changes
 	changes []atlasSchema.Change
 	done    []*db.RenameItem
+	planned []*db.RenameItem
 }
 
 func (u *undoPlan) make(planned []*db.RenameItem) error {
+	u.planned = planned
 	names := []string{}
 	for _, item := range planned {
 		if item.Type == "table" {
@@ -103,6 +101,38 @@ func (u *undoPlan) make(planned []*db.RenameItem) error {
 	}
 
 	return nil
+}
+
+// plan returns the statements, or nil if there is nothing to undo.
+func (u *undoPlan) plan(driver dialect.Driver) (plan *atlasMigrate.Plan, err error) {
+	names, notDone := []string{}, []*db.RenameItem{}
+	for _, change := range renamesOf(u.changes) {
+		if change.Type == "table" {
+			names = append(names, change.From, change.To)
+		}
+	}
+	for _, item := range u.planned {
+		// The way back can also have stopped before the statement for the versions.
+		if item.Type == "table" && !slices.Contains(u.done, item) && u.table(item.From) != nil && u.table(item.To) == nil {
+			notDone = append(notDone, &db.RenameItem{From: item.To, To: item.From})
+			names = append(names, item.From, item.To)
+		}
+	}
+	moves, err := loadVersionMoves(u.ctx, driver, names)
+	if err != nil {
+		return nil, err
+	}
+	if len(u.changes) > 0 {
+		if plan, err = planChanges(u.ctx, u.managed.atlas, u.changes); err != nil {
+			return nil, err
+		}
+	}
+	if moves != nil {
+		moves.undo = true
+	}
+	moves.add(plan)
+
+	return moves.finish(plan, notDone), nil
 }
 
 // table also finds a name that MySQL stores in lower case.

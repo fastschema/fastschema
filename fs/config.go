@@ -74,6 +74,9 @@ type Config struct {
 
 	// SchemaConfig decides where the schemas are stored, by default in files.
 	SchemaConfig *SchemaConfig `json:"schema_config"`
+
+	// ContentConfig has the limits for the versions of records.
+	ContentConfig *ContentConfig `json:"content_config"`
 }
 
 func (ac *Config) Clone() *Config {
@@ -108,6 +111,7 @@ func (ac *Config) Clone() *Config {
 		WebhookConfig:         ac.WebhookConfig.Clone(),
 		MCPConfig:             ac.MCPConfig.Clone(),
 		SchemaConfig:          ac.SchemaConfig.Clone(),
+		ContentConfig:         ac.ContentConfig.Clone(),
 	}
 
 	if ac.DBConfig != nil {
