@@ -21,12 +21,19 @@ type Store interface {
 	Read(ctx context.Context, name string) ([]byte, error)
 	// NewDraft returns a copy of the current schemas that can be edited.
 	NewDraft(ctx context.Context, options DraftOptions) (Draft, error)
+	// Migrated tells the store that the tables of the client match the schemas of the
+	// last call of Builder.
+	Migrated(ctx context.Context, client db.Client) error
+	// Close ends what the store does in the background. The database must still be open.
+	Close()
 }
 
 // DraftOptions describe a change.
 type DraftOptions struct {
 	// Backup keeps the current schemas after the change.
 	Backup bool
+	// CreatedBy is the ID of the user who makes the change.
+	CreatedBy string
 }
 
 // Draft is a change of the schemas. Each draft needs a Commit or a Rollback.
@@ -40,6 +47,7 @@ type Draft interface {
 	// migration needs to know besides the schemas, they can be nil.
 	Commit(ctx context.Context, changes *db.Changes) error
 	// Rollback makes the schemas from before the draft the current ones, also after a
-	// Commit. After a failed Commit it only removes what is left of the draft.
-	Rollback(ctx context.Context) error
+	// Commit. After a failed Commit it only removes what is left of the draft. The cause
+	// is why the draft is not used.
+	Rollback(ctx context.Context, cause error) error
 }

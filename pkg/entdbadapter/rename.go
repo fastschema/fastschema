@@ -28,6 +28,9 @@ func planRenames(
 	}
 	for _, c := range changes.RenameTables {
 		names = append(names, c.From)
+		if changes.Resumed || changes.Undo {
+			names = append(names, c.To)
+		}
 	}
 	if len(names) == 0 && len(first) == 0 {
 		return nil, nil
@@ -45,6 +48,11 @@ func planRenames(
 	plan := first
 	for _, c := range changes.RenameFields {
 		table, ok := current.Table(c.SchemaNamespace)
+		if changes.Undo || !ok && changes.Resumed {
+			if renamed, found := renamedTable(current, changes, c.SchemaNamespace); found {
+				table, ok = renamed, true
+			}
+		}
 		if !ok {
 			return nil, fmt.Errorf("rename_column: table %s not found", c.SchemaNamespace)
 		}
@@ -68,6 +76,11 @@ func planRenames(
 
 	for _, c := range changes.RenameTables {
 		table, ok := current.Table(c.From)
+		if changes.Undo || !ok && changes.Resumed {
+			if _, ok := current.Table(c.To); ok {
+				continue
+			}
+		}
 		if !ok {
 			return nil, fmt.Errorf("table %s not found", c.From)
 		}
@@ -87,6 +100,17 @@ func planRenames(
 	return migrateDriver.PlanChanges(ctx, "renames", plan, func(options *atlasMigrate.PlanOptions) {
 		options.SchemaQualifier = new(string)
 	})
+}
+
+// renamedTable finds a table that an interrupted migration has renamed.
+func renamedTable(current *atlasSchema.Schema, changes *db.Changes, name string) (*atlasSchema.Table, bool) {
+	for _, c := range changes.RenameTables {
+		if c.From == name {
+			return current.Table(c.To)
+		}
+	}
+
+	return nil, false
 }
 
 // applyPlan executes the plan in a transaction.

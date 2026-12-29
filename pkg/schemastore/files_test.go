@@ -73,13 +73,13 @@ func TestFilesDraft(t *testing.T) {
 				return draft
 			}
 
-			require.NoError(t, change().Rollback(ctx))
+			require.NoError(t, change().Rollback(ctx, nil))
 			assert.Equal(t, before, contentOf(t, dir))
 			assert.Empty(t, backups(t, dir))
 
 			draft := change()
 			require.NoError(t, draft.Commit(ctx, nil))
-			require.NoError(t, draft.Rollback(ctx))
+			require.NoError(t, draft.Rollback(ctx, nil))
 			assert.Equal(t, before, contentOf(t, dir))
 
 			require.NoError(t, change().Commit(ctx, nil))
@@ -115,7 +115,7 @@ func TestFilesDraftWithFailedCommit(t *testing.T) {
 	// The current files cannot be moved there.
 	require.NoError(t, os.MkdirAll(filepath.Join(copies[0]+"_backup", "used"), 0o755))
 	require.Error(t, draft.Commit(t.Context(), nil))
-	require.NoError(t, draft.Rollback(t.Context()))
+	require.NoError(t, draft.Rollback(t.Context(), nil))
 	assert.Equal(t, before, contentOf(t, dir))
 	assert.NoDirExists(t, copies[0])
 }

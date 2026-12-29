@@ -16,7 +16,8 @@ import (
 
 // Files is the store with a JSON file for each schema.
 type Files struct {
-	dir string
+	dir    string
+	copies *copies // nil if there are none
 }
 
 var _ Store = (*Files)(nil)
@@ -79,7 +80,7 @@ func (d *editedFiles) Commit(context.Context, *db.Changes) error {
 	return nil
 }
 
-func (d *editedFiles) Rollback(context.Context) error {
+func (d *editedFiles) Rollback(context.Context, error) error {
 	return restoreFiles(d.dir, d.backup)
 }
 
@@ -189,7 +190,7 @@ func (d *copiedFiles) Commit(context.Context, *db.Changes) error {
 	return nil
 }
 
-func (d *copiedFiles) Rollback(context.Context) error {
+func (d *copiedFiles) Rollback(context.Context, error) error {
 	if !d.exchanged {
 		// Nothing was changed, so the copy is not needed as a backup.
 		_ = os.RemoveAll(d.dir)

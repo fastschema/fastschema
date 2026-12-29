@@ -71,6 +71,9 @@ type Config struct {
 
 	// MCPConfig controls the server for AI clients, which is off by default.
 	MCPConfig *MCPConfig `json:"mcp_config"`
+
+	// SchemaConfig decides where the schemas are stored, by default in files.
+	SchemaConfig *SchemaConfig `json:"schema_config"`
 }
 
 func (ac *Config) Clone() *Config {
@@ -104,6 +107,7 @@ func (ac *Config) Clone() *Config {
 		OutboundConfig:        ac.OutboundConfig.Clone(),
 		WebhookConfig:         ac.WebhookConfig.Clone(),
 		MCPConfig:             ac.MCPConfig.Clone(),
+		SchemaConfig:          ac.SchemaConfig.Clone(),
 	}
 
 	if ac.DBConfig != nil {

@@ -10,6 +10,7 @@ import (
 	"github.com/fastschema/fastschema/pkg/schemastore"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
+	"github.com/google/uuid"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
 )
@@ -36,9 +37,9 @@ func checkSchemaName(name string) error {
 // invalid or the app can't be reloaded with them.
 // The caller must hold ss.mu.
 func (ss *SchemaService) change(c fs.Context, edit func(draft schemastore.Draft) error) (err error) {
-	draft, err := ss.store().NewDraft(c, schemastore.DraftOptions{})
+	draft, err := ss.store().NewDraft(c, schemastore.DraftOptions{CreatedBy: userID(c)})
 	if err != nil {
-		return errors.InternalServerError().Wrap(err)
+		return errors.From(err)
 	}
 
 	reloading := false
@@ -46,7 +47,7 @@ func (ss *SchemaService) change(c fs.Context, edit func(draft schemastore.Draft)
 		if err == nil {
 			return
 		}
-		if e := draft.Rollback(c); e != nil {
+		if e := draft.Rollback(c, err); e != nil {
 			c.Logger().Errorf("could not restore the schema files: %s", e.Error())
 			return
 		}
@@ -69,7 +70,7 @@ func (ss *SchemaService) change(c fs.Context, edit func(draft schemastore.Draft)
 	if err = hiddenschema.CheckSchemas(builder); err != nil {
 		return err
 	}
-	if err = checkJunctionTables(ss.app.SchemaBuilder(), builder); err != nil {
+	if err = CheckJunctionTables(ss.app.SchemaBuilder(), builder); err != nil {
 		return err
 	}
 
@@ -86,9 +87,17 @@ func (ss *SchemaService) change(c fs.Context, edit func(draft schemastore.Draft)
 	return nil
 }
 
-// checkJunctionTables refuses new relations that would share the junction table of
+func userID(c fs.Context) string {
+	if user := c.User(); user != nil && user.ID != uuid.Nil {
+		return user.ID.String()
+	}
+
+	return ""
+}
+
+// CheckJunctionTables refuses new relations that would share the junction table of
 // another one. Relations that already do stay usable.
-func checkJunctionTables(current, updated *schema.Builder) error {
+func CheckJunctionTables(current, updated *schema.Builder) error {
 	known := map[string]bool{}
 	for _, conflict := range current.JunctionTableConflicts() {
 		known[conflict.Message] = true

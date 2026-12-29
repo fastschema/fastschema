@@ -41,6 +41,7 @@ var (
 	UnprocessableEntity = CreateErrorFn(http.StatusUnprocessableEntity)
 	TooManyRequests     = CreateErrorFn(http.StatusTooManyRequests)
 	ServiceUnavailable  = CreateErrorFn(http.StatusServiceUnavailable)
+	Conflict            = CreateErrorFn(http.StatusConflict)
 )
 
 var errStatusMap = map[int]func(msgs ...any) *Error{
@@ -53,6 +54,7 @@ var errStatusMap = map[int]func(msgs ...any) *Error{
 	http.StatusUnprocessableEntity: UnprocessableEntity,
 	http.StatusTooManyRequests:     TooManyRequests,
 	http.StatusServiceUnavailable:  ServiceUnavailable,
+	http.StatusConflict:            Conflict,
 }
 
 func GetErrorByStatus(status int, err error) *Error {

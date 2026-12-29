@@ -297,17 +297,22 @@ func MergeSchemas(target, source *Schema) {
 
 // SaveToFile saves the schema to a file.
 func (s *Schema) SaveToFile(filename string) error {
-	filteredSchema := s.Clone()
-	filteredSchema.Fields = utils.Filter(filteredSchema.Fields, func(field *Field) bool {
-		return !field.IsSystemField
-	})
-
-	fileData, err := json.MarshalIndent(filteredSchema, "", "  ")
+	fileData, err := s.FileContent()
 	if err != nil {
 		return err
 	}
 
 	return os.WriteFile(filename, fileData, 0600)
+}
+
+// FileContent returns the JSON for the file of the schema, which has no system fields.
+func (s *Schema) FileContent() ([]byte, error) {
+	filteredSchema := s.Clone()
+	filteredSchema.Fields = utils.Filter(filteredSchema.Fields, func(field *Field) bool {
+		return !field.IsSystemField
+	})
+
+	return json.MarshalIndent(filteredSchema, "", "  ")
 }
 
 // HasField checks if the schema has a field.

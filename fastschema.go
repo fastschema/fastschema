@@ -53,6 +53,8 @@ type App struct {
 	migrationDir     string
 	pluginsDir       string
 	schemaStore      schemastore.Store
+	schemaClient     db.Client     // connected before the schemas are known, see openSchemaDatabase
+	schemaImport     *schemaImport // set by ImportSchemas
 	schemaBuilder    *schema.Builder
 	restResolver     *rs.RestfulResolver
 	resources        *fs.ResourcesManager
@@ -91,9 +93,14 @@ type App struct {
 	readiness          *readiness
 }
 
-func New(config *fs.Config) (_ *App, err error) {
+func New(config *fs.Config) (*App, error) {
+	return newApp(config, nil)
+}
+
+func newApp(config *fs.Config, schemaImport *schemaImport) (_ *App, err error) {
 	a := &App{
 		config:        config.Clone(),
+		schemaImport:  schemaImport,
 		disks:         []fs.Disk{},
 		roles:         []*fs.Role{},
 		authProviders: map[string]fs.AuthProvider{},
@@ -125,6 +132,13 @@ func New(config *fs.Config) (_ *App, err error) {
 // closeAfterFailedInit closes what New has opened, because the caller gets no app
 // to shut down.
 func (a *App) closeAfterFailedInit(ownDB bool) {
+	if a.schemaStore != nil {
+		a.schemaStore.Close()
+	}
+	if a.schemaClient != nil {
+		_ = a.schemaClient.Close()
+	}
+
 	if ownDB && a.DB() != nil {
 		_ = a.DB().Close()
 	}
@@ -379,6 +393,8 @@ func (a *App) Reload(ctx context.Context, dbChanges *db.Changes) (err error) {
 	a.openAPIMu.Lock()
 	a.openAPISpec = nil
 	a.openAPIMu.Unlock()
+
+	a.storeReloadedSchemas(ctx)
 
 	return nil
 }
@@ -739,6 +755,10 @@ func (a *App) shutdown() (err error) {
 
 	if a.outboundClient != nil {
 		a.outboundClient.CloseIdleConnections()
+	}
+
+	if a.schemaStore != nil {
+		a.schemaStore.Close()
 	}
 
 	if a.DB() != nil {

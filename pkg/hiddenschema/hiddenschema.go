@@ -19,6 +19,7 @@ var tables = map[string]string{
 	fs.WebhookDeliverySchema: fs.WebhookDeliveryTable,
 	fs.PluginJobSchema:       fs.PluginJobTable,
 	fs.AuthIssuerSchema:      fs.AuthIssuerTable,
+	fs.SchemaVersionSchema:   fs.SchemaVersionTable,
 }
 
 // Is reports whether the schema is hidden.

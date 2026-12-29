@@ -1,0 +1,123 @@
+package schemastore
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/fs"
+)
+
+// NewFilesWithCopy returns the store for a directory that also keeps a copy in the
+// database. Only the commands for the schemas read it. The copy must not disturb an app
+// that does not need it, so its errors are warnings.
+func NewFilesWithCopy(options Options) *Files {
+	return &Files{dir: options.Dir, copies: &copies{options: options}}
+}
+
+type copies struct {
+	options Options
+	started bool
+	empty   bool // the files are missing, not removed
+}
+
+// Migrated stores the copy if the schemas have changed.
+func (f *Files) Migrated(ctx context.Context, client db.Client) error {
+	if f.copies == nil {
+		return nil
+	}
+	if err := f.copies.store(ctx, client); err != nil {
+		f.copies.options.Logger.Warn(fmt.Sprintf("schemas: the database has no copy of the current schemas: %v", err))
+	}
+	f.copies.started = true
+
+	return nil
+}
+
+func (f *Files) Close() {}
+
+func (c *copies) store(ctx context.Context, client db.Client) error {
+	// With manual migrations, the table does not exist until somebody creates it.
+	if exists, err := tableExists(ctx, client); err != nil || !exists {
+		return err
+	}
+	files, err := ReadDir(c.options.Dir)
+	if err != nil {
+		return err
+	}
+
+	table := tableOf(client)
+	current, err := table.current(ctx)
+	if err != nil {
+		return err
+	}
+	if !c.started {
+		if err := c.compare(ctx, table, current, files); err != nil {
+			return err
+		}
+	}
+	if current == nil && len(files) == 0 {
+		return nil
+	}
+	// The copy is what a restored database has, so an empty directory must not replace it.
+	if c.empty = c.empty && len(files) == 0; c.empty {
+		return nil
+	}
+
+	for try := 0; ; try++ {
+		row, err := newRow(ctx, table, files, c.options)
+		if err != nil {
+			return err
+		}
+		if current != nil && current.Checksum == row.Checksum {
+			return nil
+		}
+		row.State, row.Source, row.AppliedAt = StateApplied, SourceFiles, row.CreatedAt
+		row.Owner = fmt.Sprintf("files-%d", row.CreatedAt)
+		if err = table.insert(ctx, row); err == nil {
+			return table.prune(ctx, c.options.KeepVersions)
+		}
+		if !errors.Is(err, errTaken) || try == 2 {
+			return err
+		}
+	}
+}
+
+// compare tells at the start how the files and the last version differ.
+func (c *copies) compare(ctx context.Context, table *table, current *version, files Set) error {
+	last, err := table.last(ctx)
+	if err != nil {
+		return err
+	}
+	if last != nil && last.State == StatePending {
+		c.options.Logger.Warn(fmt.Sprintf("schemas: the change to version %d in the database was not finished. "+
+			"It is ignored, because SCHEMA_STORE is files", last.Version))
+	}
+	if current == nil {
+		return nil
+	}
+
+	stored, err := table.schemas(ctx, current)
+	if err != nil {
+		var bad *BadVersionError
+		if errors.As(err, &bad) {
+			c.options.Logger.Warn(fmt.Sprintf("schemas: %v. It is only a copy, the files are used", bad))
+			return nil
+		}
+		return err
+	}
+	if len(files) == 0 && len(stored) > 0 {
+		c.empty = true
+		c.options.Logger.Warn(fmt.Sprintf("schemas: %s has no schema files, but the database has a copy of %d schemas. "+
+			`To use them, stop the app and run "fastschema schema export"`, c.options.Dir, len(stored)))
+		return nil
+	}
+	if difference := stored.Difference(files); !difference.IsEmpty() && current.Source != SourceFiles {
+		c.options.Logger.Warn(fmt.Sprintf("schemas: the files differ from the schemas in the database (%s). "+
+			"The files are used, because SCHEMA_STORE is files. %s has the others as version %d",
+			difference, fs.SchemaVersionTable, current.Version))
+	}
+
+	return nil
+}

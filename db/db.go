@@ -140,6 +140,12 @@ type Changes struct {
 	// RemovedJunctions are the junction tables of removed relations. They are renamed,
 	// so that a new relation with the same name does not get the old links.
 	RemovedJunctions []string
+	// Resumed is set if an earlier migration with these changes was interrupted, so some
+	// of them can already be done.
+	Resumed bool `json:"-"`
+	// Undo is set if the changes are the way back from an interrupted migration. Then a
+	// table or column that still has its old name was not renamed.
+	Undo bool `json:"-"`
 }
 
 type Config struct {

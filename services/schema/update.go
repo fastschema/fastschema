@@ -78,12 +78,12 @@ func (ss *SchemaService) Update(
 		}
 	}
 
-	if su.draft, err = ss.store().NewDraft(c, schemastore.DraftOptions{Backup: true}); err != nil {
-		return nil, errors.InternalServerError().Wrap(err)
+	if su.draft, err = ss.store().NewDraft(c, schemastore.DraftOptions{Backup: true, CreatedBy: userID(c)}); err != nil {
+		return nil, errors.From(err)
 	}
 
 	if err = su.update(); err != nil {
-		su.discard(c)
+		su.discard(c, err)
 		return nil, err
 	}
 
@@ -94,12 +94,12 @@ func (ss *SchemaService) Update(
 		RemovedJunctions: su.removedJunctions,
 	}
 	if err = su.draft.Commit(c, changes); err != nil {
-		su.discard(c)
+		su.discard(c, err)
 		return nil, err
 	}
 
 	if err = ss.app.Reload(c, changes); err != nil {
-		if e := su.draft.Rollback(c); e != nil {
+		if e := su.draft.Rollback(c, err); e != nil {
 			return nil, errors.InternalServerError().Wrap(e)
 		}
 
@@ -114,8 +114,8 @@ func (ss *SchemaService) Update(
 }
 
 // discard removes the draft of an update that has not changed the current schemas.
-func (su *SchemaUpdate) discard(c fs.Context) {
-	if err := su.draft.Rollback(c); err != nil {
+func (su *SchemaUpdate) discard(c fs.Context, cause error) {
+	if err := su.draft.Rollback(c, cause); err != nil {
 		c.Logger().Errorf("could not remove the draft of the schemas: %s", err.Error())
 	}
 }
@@ -152,7 +152,7 @@ func (su *SchemaUpdate) update() (err error) {
 		return err
 	}
 
-	if err := checkJunctionTables(su.currentSchemaBuilder, su.newSchemaBuilder); err != nil {
+	if err := CheckJunctionTables(su.currentSchemaBuilder, su.newSchemaBuilder); err != nil {
 		return err
 	}
 
