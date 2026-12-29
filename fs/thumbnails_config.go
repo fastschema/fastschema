@@ -31,10 +31,12 @@ type ThumbnailsConfig struct {
 	// Sizes are the only sizes that clients can ask for, by their names.
 	Sizes map[string]*ThumbnailSize `json:"sizes"`
 	// MaxPixels is how many pixels an image can have to get thumbnails. It also limits the
-	// memory: an image needs up to 12 bytes for each of these pixels. The default is 40
+	// memory of all images that are decoded at the same time: 12 bytes for each of these
+	// pixels, but at least 150 MB and 5 bytes for each, and one thumbnail. The default is 40
 	// million.
 	MaxPixels int `json:"max_pixels,omitempty"`
-	// Concurrency is how many images the app decodes at the same time. The default is 2.
+	// Concurrency is how many images the app decodes at the same time, if the memory is
+	// enough for them. The default is 2.
 	Concurrency int `json:"concurrency,omitempty"`
 }
 
