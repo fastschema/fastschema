@@ -47,6 +47,9 @@ func (ss *SchemaService) Import(c fs.Context, _ any) (fs.Map, error) {
 		if err := s.ValidateRules(); err != nil {
 			return nil, invalidSchemaError(err)
 		}
+		if err := ss.checkDefaults(s); err != nil {
+			return nil, err
+		}
 		newSchemas[s.Name] = s
 	}
 
