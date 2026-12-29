@@ -140,7 +140,7 @@ func TestBadCurrentVersion(t *testing.T) {
 
 // The tables are changed, but the database does not store the result.
 func TestResultIsStoredLater(t *testing.T) {
-	onAllDatabases(t, func(t *testing.T, d *target) {
+	onEachKind(t, func(t *testing.T, d *target) {
 		if d.name == "sqlite" {
 			t.Skip("its only writer would wait for the migration")
 		}
@@ -167,7 +167,7 @@ func TestResultIsStoredLater(t *testing.T) {
 
 // Without the renames in the database, the next start could not undo them.
 func TestRenamesThatCannotBeStored(t *testing.T) {
-	onAllDatabases(t, func(t *testing.T, d *target) {
+	onEachKind(t, func(t *testing.T, d *target) {
 		if d.name == "sqlite" {
 			t.Skip("its only writer would wait for the migration")
 		}
@@ -269,7 +269,7 @@ func TestDraftOfAnOldVersion(t *testing.T) {
 
 // A second server waits for the first one that changes the schemas.
 func TestStartDuringAChange(t *testing.T) {
-	onAllDatabases(t, func(t *testing.T, d *target) {
+	onEachKind(t, func(t *testing.T, d *target) {
 		dir := appDir(t, map[string]string{"note": noteJSON})
 		a := d.start(t, dir, "database")
 		require.NoError(t, a.create(tagJSON))
@@ -308,7 +308,7 @@ func TestNamesThatDifferInCase(t *testing.T) {
 
 // A migration can take longer than the lease, and a process that stops releases it.
 func TestLeaseOfAChange(t *testing.T) {
-	onAllDatabases(t, func(t *testing.T, d *target) {
+	onEachKind(t, func(t *testing.T, d *target) {
 		dir := appDir(t, map[string]string{"note": noteJSON})
 		a := d.start(t, dir, "database")
 		draft, err := a.SchemaStore().NewDraft(t.Context(), schemastore.DraftOptions{})

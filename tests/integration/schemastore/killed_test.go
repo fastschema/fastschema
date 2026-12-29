@@ -3,6 +3,7 @@ package schemastore
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -29,6 +30,11 @@ func TestMain(m *testing.M) {
 	if input := os.Getenv(processEnv); input != "" {
 		testing.Init()
 		os.Exit(runProcess(input))
+	}
+	// The tests limit themselves, see onDatabases.
+	flag.Parse()
+	if err := flag.Set("test.parallel", "1000"); err != nil {
+		panic(err)
 	}
 	os.Exit(m.Run())
 }
@@ -134,7 +140,7 @@ func variants() [2]string {
 }
 
 func TestKilledDuringAChange(t *testing.T) {
-	onAllDatabases(t, func(t *testing.T, d *target) {
+	onEachKind(t, func(t *testing.T, d *target) {
 		dir := appDir(t, map[string]string{"note": noteJSON})
 		a := d.start(t, dir, "database")
 		a.add("note", "title", "first", "body", "x")
@@ -187,7 +193,7 @@ func TestKilledDuringAChange(t *testing.T) {
 // Relations have a table of their own, which is renamed with the field and set aside when
 // the field is removed.
 func TestKilledDuringAChangeOfARelation(t *testing.T) {
-	onAllDatabases(t, func(t *testing.T, d *target) {
+	onEachKind(t, func(t *testing.T, d *target) {
 		withRelation := func(name string) string {
 			return strings.Replace(noteJSON, `"optional": true}`, `"optional": true},
 				{"type": "relation", "name": "`+name+`", "label": "Tags", "optional": true,
@@ -263,7 +269,7 @@ func (d *target) expireLease(t *testing.T) {
 
 // The first start creates all tables, so only some steps are tried.
 func TestKilledDuringTheFirstStart(t *testing.T) {
-	onAllDatabases(t, func(t *testing.T, d *target) {
+	onEachKind(t, func(t *testing.T, d *target) {
 		dir := appDir(t, map[string]string{"note": noteJSON})
 		tries := 0
 		for step := int64(1); d.runUntil(t, processInput{Dir: dir, Step: step}); step += 5 {
@@ -279,7 +285,7 @@ func TestKilledDuringTheFirstStart(t *testing.T) {
 
 // The last gap: the tables are changed, but the version is not marked.
 func TestKilledBeforeTheResult(t *testing.T) {
-	onAllDatabases(t, func(t *testing.T, d *target) {
+	onEachKind(t, func(t *testing.T, d *target) {
 		dir := appDir(t, map[string]string{"note": noteJSON})
 		a := d.start(t, dir, "database")
 		a.add("note", "title", "first")

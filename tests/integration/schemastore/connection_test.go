@@ -20,7 +20,7 @@ func TestConnectionLostDuringAChange(t *testing.T) { testLostConnection(t, "data
 func TestConnectionLostDuringAChangeOfFiles(t *testing.T) { testLostConnection(t, "files") }
 
 func testLostConnection(t *testing.T, store string) {
-	onAllDatabases(t, func(t *testing.T, d *target) {
+	onEachKind(t, func(t *testing.T, d *target) {
 		if d.name == "sqlite" {
 			t.Skip("it has no server")
 		}

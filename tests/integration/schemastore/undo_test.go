@@ -15,11 +15,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// withStores runs the test with both stores on all databases.
+// withStores runs the test with both stores.
 func withStores(t *testing.T, test func(t *testing.T, d *target, store string)) {
 	for _, store := range []string{"files", "database"} {
 		t.Run(store, func(t *testing.T) {
-			onAllDatabases(t, func(t *testing.T, d *target) { test(t, d, store) })
+			onEachKind(t, func(t *testing.T, d *target) { test(t, d, store) })
 		})
 	}
 }
@@ -278,7 +278,7 @@ func dropTable(t *testing.T, client db.Client, name string) {
 
 // A version without planned renames was interrupted before them, whatever the request was.
 func TestGiveUpWithoutRenames(t *testing.T) {
-	onAllDatabases(t, func(t *testing.T, d *target) {
+	onEachKind(t, func(t *testing.T, d *target) {
 		dir := appDir(t, map[string]string{"note": noteJSON, "tag": tagJSON})
 		a := d.start(t, dir, "database")
 		a.add("tag", "name", "go")

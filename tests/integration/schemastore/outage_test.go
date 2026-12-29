@@ -50,7 +50,7 @@ func TestOutageDuringAChange(t *testing.T) {
 					a = d.start(t, dir, store)
 					if store == "files" {
 						// Only the warning tells it.
-						if d.name != "postgres18" {
+						if d.config.Driver != "pgx" { // PostgreSQL undoes the renames by itself.
 							assert.Contains(t, a.logs(), "created empty now")
 							assert.Contains(t, a.logs(), "notes")
 						}
@@ -71,7 +71,7 @@ func TestOutageDuringAChange(t *testing.T) {
 
 // A table can be missing for other reasons. The warning must not depend on a failed change.
 func TestMissingTableAtTheStart(t *testing.T) {
-	onAllDatabases(t, func(t *testing.T, d *target) {
+	onEachKind(t, func(t *testing.T, d *target) {
 		dir := appDir(t, map[string]string{"note": noteJSON})
 		a := d.start(t, dir, "files")
 		assert.NotContains(t, a.logs(), "created empty now", "the first start")
@@ -99,7 +99,7 @@ func TestMissingTableAtTheStart(t *testing.T) {
 
 // A version without this store only knows the files.
 func TestFilesThatAnotherVersionHasChanged(t *testing.T) {
-	onAllDatabases(t, func(t *testing.T, d *target) {
+	onEachKind(t, func(t *testing.T, d *target) {
 		dir := appDir(t, map[string]string{"note": noteJSON})
 		a := d.start(t, dir, "database")
 		a.add("note", "title", "first")

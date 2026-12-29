@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -45,18 +47,45 @@ type target struct {
 	config db.Config
 }
 
-// slots limits the tests that use a server at the same time, by the name of the server.
-var slots sync.Map
+// slots limits the tests that use a server at the same time, by the name of the server, and
+// running limits all of them. A test that waits for a slow server does not keep the others
+// from running. Most tests wait for a server or a time, so there can be more than processors.
+var (
+	slots   sync.Map
+	running = make(chan struct{}, 16)
+)
 
-// onAllDatabases runs the test with an empty database of every kind.
+// onAllDatabases runs the test with an empty database on every server.
 func onAllDatabases(t *testing.T, test func(t *testing.T, d *target)) {
+	t.Helper()
+	onDatabases(t, h.MysqlConfigs, h.PostgresConfigs, test)
+}
+
+// onEachKind uses one version of each kind of server, the newest. It is for the tests that
+// repeat a change for many of its statements or wait for a time: with all versions, they
+// would need more time than a package has.
+func onEachKind(t *testing.T, test func(t *testing.T, d *target)) {
+	t.Helper()
+	newest := func(servers []h.DBConfig) []h.DBConfig {
+		kinds := map[string]h.DBConfig{}
+		for _, server := range servers {
+			kinds[strings.TrimRight(server.Name, "0123456789")] = server
+		}
+		return slices.Collect(maps.Values(kinds))
+	}
+	onDatabases(t, newest(h.MysqlConfigs), newest(h.PostgresConfigs), test)
+}
+
+func onDatabases(t *testing.T, mysql, postgres []h.DBConfig, test func(t *testing.T, d *target)) {
+	t.Helper()
 	t.Parallel()
 	run := func(name string, create func(t *testing.T) db.Config) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			slot, _ := slots.LoadOrStore(name, make(chan struct{}, 5))
 			slot.(chan struct{}) <- struct{}{}
-			t.Cleanup(func() { <-slot.(chan struct{}) })
+			running <- struct{}{}
+			t.Cleanup(func() { <-running; <-slot.(chan struct{}) })
 			test(t, &target{name: name, config: create(t)})
 		})
 	}
@@ -64,18 +93,18 @@ func onAllDatabases(t *testing.T, test func(t *testing.T, d *target)) {
 	run("sqlite", func(t *testing.T) db.Config {
 		return db.Config{Driver: "sqlite", Name: filepath.Join(t.TempDir(), "schemas.db")}
 	})
-	for _, server := range h.MysqlConfigs {
+	for _, server := range mysql {
 		run(server.Name, func(t *testing.T) db.Config {
 			return newDatabase(t, db.Config{
 				Driver: "mysql", Name: "mysql", User: "root", Pass: "123", Host: "127.0.0.1", Port: strconv.Itoa(server.Port),
-			}, "DROP DATABASE %s", " CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
+			}, " CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
 		})
 	}
-	for _, server := range h.PostgresConfigs {
+	for _, server := range postgres {
 		run(server.Name, func(t *testing.T) db.Config {
 			return newDatabase(t, db.Config{
 				Driver: "pgx", Name: "postgres", User: "postgres", Pass: "123", Host: "127.0.0.1", Port: strconv.Itoa(server.Port),
-			}, "DROP DATABASE %s WITH (FORCE)", "")
+			}, "")
 		})
 	}
 }
@@ -83,7 +112,7 @@ func onAllDatabases(t *testing.T, test func(t *testing.T, d *target)) {
 // newDatabase creates a database that no other test has, and removes it after the test. The
 // host is an address: with "localhost", every connection to PostgreSQL is much slower on
 // Windows.
-func newDatabase(t *testing.T, server db.Config, drop, options string) db.Config {
+func newDatabase(t *testing.T, server db.Config, options string) db.Config {
 	t.Helper()
 	config := server
 	config.Name = "fastschema_schemastore_" + strings.ReplaceAll(uuid.NewString(), "-", "")
@@ -96,7 +125,12 @@ func newDatabase(t *testing.T, server db.Config, drop, options string) db.Config
 		}
 	}
 	exec("CREATE DATABASE " + config.Name + options)
-	t.Cleanup(func() { exec(fmt.Sprintf(drop, config.Name)) })
+	t.Cleanup(func() {
+		if config.Driver == "pgx" { // Older versions cannot do it with DROP DATABASE.
+			exec("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '" + config.Name + "'")
+		}
+		exec("DROP DATABASE " + config.Name)
+	})
 	return config
 }
 
