@@ -34,12 +34,17 @@ func BuiltinPolicyValidator(p *fs.RegistrationPolicy) fs.PreUserRegisterHook {
 			return errors.BadRequest(MSG_EMAIL_DOMAIN_NOT_ALLOWED)
 		}
 
-		if in.Username != "" && containsFold(p.ReservedUsernames, in.Username) {
+		if IsReservedUsername(p, in.Username) {
 			return errors.BadRequest(MSG_USERNAME_NOT_AVAILABLE)
 		}
 
 		return nil
 	}
+}
+
+// IsReservedUsername reports whether nobody can register with the username.
+func IsReservedUsername(p *fs.RegistrationPolicy, username string) bool {
+	return p != nil && username != "" && containsFold(p.ReservedUsernames, username)
 }
 
 // NormalizeEmail lowercases and punycode-encodes the domain part while

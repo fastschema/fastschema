@@ -22,6 +22,12 @@ type AuthProvider interface {
 	VerifyIDToken(Context, IDToken) (*User, error)
 }
 
+// LabeledAuthProvider is an auth provider with a name for its login button.
+type LabeledAuthProvider interface {
+	AuthProvider
+	Label() string
+}
+
 var (
 	authProviderMakersMu sync.RWMutex
 	authProviderMakers   = make(map[string]AuthProviderMaker)
