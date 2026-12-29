@@ -28,7 +28,7 @@ func (m *Mutation) Update(ctx context.Context, e *entity.Entity) (affected int, 
 	}
 
 	values := newRuleChecker(m.model.schema, e)
-	if err := m.model.schema.ApplySetters(ctx, e, expr.Config{
+	if err := m.model.schema.ApplyUpdateSetters(ctx, e, expr.Config{
 		DB: func() expr.DBLike {
 			return m.client
 		},

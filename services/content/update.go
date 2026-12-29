@@ -115,7 +115,16 @@ func (cs *ContentService) Update(c fs.Context, _ any) (*entity.Entity, error) {
 		return nil, errors.InternalServerError().Wrap(err)
 	}
 
-	return entity.Delete("password"), nil
+	return withoutPassword(entity), nil
+}
+
+// withoutPassword returns the data of an update for the answer.
+func withoutPassword(data *entity.Entity) *entity.Entity {
+	if set, ok := data.Get("$set").(*entity.Entity); ok {
+		set.Delete("password")
+	}
+
+	return data.Delete("password")
 }
 
 func (cs *ContentService) BulkUpdate(c fs.Context, _ any) (int, error) {
