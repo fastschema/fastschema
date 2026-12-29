@@ -79,9 +79,14 @@ func (rs *RoleService) UpdateRole(
 
 	// System roles are identified by name; renaming them breaks name-based resolution at runtime.
 	if existingRole.System {
-		newName := updateRoleData.GetString("name", "")
-		if newName != "" && newName != existingRole.Name {
-			return nil, errors.BadRequest("Can't rename default roles")
+		names := []string{updateRoleData.GetString("name")}
+		if set, ok := updateRoleData.Get("$set").(*entity.Entity); ok {
+			names = append(names, set.GetString("name"))
+		}
+		for _, name := range names {
+			if name != "" && name != existingRole.Name {
+				return nil, errors.BadRequest("Can't rename default roles")
+			}
 		}
 	}
 
