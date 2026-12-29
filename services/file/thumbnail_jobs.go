@@ -26,12 +26,17 @@ const (
 	noThumbnailMemory = 10 * time.Minute
 	failedMemory      = time.Minute
 	maxRemembered     = 10_000
+
+	// maxThumbnailRequests is how many requests can wait at the same time. Each one keeps a
+	// connection open.
+	maxThumbnailRequests = 1000
 )
 
 var (
 	errThumbnailBusy   = stderrors.New("too many thumbnails are being made")
 	errThumbnailFailed = stderrors.New("the thumbnail could not be made")
 	errNoThumbnail     = stderrors.New("the image cannot have a thumbnail")
+	errThumbnailSlow   = stderrors.New("the image needs too much time")
 )
 
 // thumbnailExtensions are the types that thumbnails can have.
@@ -45,6 +50,7 @@ type thumbnails struct {
 	limits thumbnail.Limits
 	wait   time.Duration
 	slots  chan struct{} // for each image that is decoded
+	memory *thumbnailMemory
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -53,6 +59,7 @@ type thumbnails struct {
 	stopped bool
 	jobs    map[string]*thumbnailJob
 	failed  map[string]thumbnailFailure
+	waiting int // requests
 	running sync.WaitGroup
 }
 
@@ -61,6 +68,7 @@ type thumbnailSource struct {
 	file *fs.File
 	disk fs.ThumbnailDisk
 	size *fs.ThumbnailSize
+	dir  string // for all thumbnails of the image
 }
 
 // thumbnailJob is shared by all requests for the same thumbnail.
@@ -72,6 +80,8 @@ type thumbnailJob struct {
 type thumbnailFailure struct {
 	err   error
 	until time.Time
+	// missing has the sizes that are known to be not stored.
+	missing map[string]bool
 }
 
 type storedThumbnail struct {
@@ -86,11 +96,13 @@ func newThumbnails(config *fs.ThumbnailsConfig) *thumbnails {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
+	limits := thumbnail.Limits{
+		MaxPixels: int64(config.MaxPixels), MaxBytes: maxThumbnailSource, Timeout: thumbnailTimeout,
+	}
 	return &thumbnails{
-		sizes: config.Sizes,
-		limits: thumbnail.Limits{
-			MaxPixels: int64(config.MaxPixels), MaxBytes: maxThumbnailSource, Timeout: thumbnailTimeout,
-		},
+		sizes:  config.Sizes,
+		limits: limits,
+		memory: newThumbnailMemory(config.Sizes, limits),
 		wait:   thumbnailWait,
 		slots:  make(chan struct{}, max(config.Concurrency, 1)),
 		ctx:    ctx,
@@ -101,7 +113,7 @@ func newThumbnails(config *fs.ThumbnailsConfig) *thumbnails {
 }
 
 func (s *thumbnailSource) path() string {
-	return thumbnailDir(s.file.Path) + "/" + thumbnailSettings(s.size)
+	return s.dir + "/" + thumbnailSettings(s.size)
 }
 
 // key is the same for all sizes of an image.
@@ -138,6 +150,11 @@ func (t *thumbnails) request(
 	if err != nil {
 		return err
 	}
+	defer func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.waiting--
+	}()
 
 	timer := time.NewTimer(t.wait)
 	defer timer.Stop()
@@ -151,7 +168,20 @@ func (t *thumbnails) request(
 	return errThumbnailBusy
 }
 
-// job starts the work, or returns the one that is running.
+// failure returns the error of a thumbnail that is known to be missing, so that the store
+// is not asked for it again.
+func (t *thumbnails) failure(source *thumbnailSource) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if failure, ok := t.failed[source.key()]; ok && failure.missing[thumbnailSettings(source.size)] && time.Now().Before(failure.until) {
+		return failure.err
+	}
+
+	return nil
+}
+
+// job starts the work, or returns the one that is running. The caller waits for it, and has
+// to count itself out after that.
 func (t *thumbnails) job(
 	log logger.Logger,
 	source *thumbnailSource,
@@ -161,10 +191,15 @@ func (t *thumbnails) job(
 	defer t.mu.Unlock()
 
 	if failure, ok := t.failed[source.key()]; ok && time.Now().Before(failure.until) {
+		failure.missing[thumbnailSettings(source.size)] = true
 		return nil, failure.err
+	}
+	if t.waiting >= maxThumbnailRequests {
+		return nil, errThumbnailBusy
 	}
 	key := source.key() + "\n" + thumbnailSettings(source.size)
 	if job, ok := t.jobs[key]; ok {
+		t.waiting++
 		return job, nil
 	}
 	if t.stopped {
@@ -173,6 +208,7 @@ func (t *thumbnails) job(
 
 	job := &thumbnailJob{done: make(chan struct{})}
 	t.jobs[key] = job
+	t.waiting++
 	t.running.Go(func() {
 		err := t.make(source, isCurrent)
 		t.mu.Lock()
@@ -207,7 +243,7 @@ func (t *thumbnails) make(source *thumbnailSource, isCurrent func(context.Contex
 	if err == nil && current {
 		return storeErr
 	}
-	err = stderrors.Join(err, source.disk.DeleteThumbnails(context.WithoutCancel(ctx), thumbnailDir(source.file.Path)))
+	err = stderrors.Join(err, source.disk.DeleteThumbnails(context.WithoutCancel(ctx), source.dir))
 	if err == nil {
 		err = iofs.ErrNotExist
 	}
@@ -240,9 +276,24 @@ func (t *thumbnails) decode(source *thumbnailSource) (*thumbnail.Thumbnail, erro
 		return nil, err
 	}
 
-	return thumbnail.Make(t.ctx, thumbnail.Source{Size: content.Size, Open: content.Open}, thumbnail.Size{
-		Width: source.size.Width, Height: source.size.Height, Cover: source.size.Fit == fs.ThumbnailCover,
-	}, t.limits)
+	limits := t.limits
+	limits.Reserve = func(ctx context.Context, bytes int64) (func(), error) {
+		ctx, cancel := context.WithTimeout(ctx, t.wait)
+		defer cancel()
+		release, err := t.memory.reserve(ctx, bytes)
+		if err != nil {
+			return nil, errThumbnailBusy
+		}
+		return release, nil
+	}
+	result, err := thumbnail.Make(
+		t.ctx, thumbnail.Source{Size: content.Size, Open: content.Open}, thumbnailSize(source.size), limits,
+	)
+	if stderrors.Is(err, context.DeadlineExceeded) {
+		err = fmt.Errorf("%w: %w", errThumbnailSlow, err)
+	}
+
+	return result, err
 }
 
 // remember returns the error for the requests. The mutex must be locked.
@@ -258,6 +309,10 @@ func (t *thumbnails) remember(log logger.Logger, source *thumbnailSource, err er
 		err, duration = errNoThumbnail, noThumbnailMemory
 	default:
 		log.Errorf("failed to make a thumbnail of the file %s of disk %s: %v", source.file.ID, source.file.Disk, err)
+		if stderrors.Is(err, errThumbnailSlow) {
+			// It would keep a decoder busy for as long again.
+			duration = noThumbnailMemory
+		}
 		err = fmt.Errorf("%w: %w", errThumbnailFailed, err)
 	}
 
@@ -268,7 +323,9 @@ func (t *thumbnails) remember(log logger.Logger, source *thumbnailSource, err er
 	if len(t.failed) >= maxRemembered {
 		clear(t.failed)
 	}
-	t.failed[source.key()] = thumbnailFailure{err: err, until: now.Add(duration)}
+	t.failed[source.key()] = thumbnailFailure{
+		err: err, until: now.Add(duration), missing: map[string]bool{thumbnailSettings(source.size): true},
+	}
 
 	return err
 }

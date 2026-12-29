@@ -51,11 +51,12 @@ func thumbnailSettings(size *fs.ThumbnailSize) string {
 	return fmt.Sprintf("%dx%d-%s-%d", size.Width, size.Height, size.Fit, thumbnailVersion)
 }
 
-// thumbnailDir returns the directory for all thumbnails of a file. It has the hash of the
-// path, so that nobody can choose it.
-func thumbnailDir(path string) string {
-	sum := sha256.Sum256([]byte(path))
-	name := hex.EncodeToString(sum[:16])
+// thumbnailDir returns the directory for all thumbnails of a file. Its name needs the key of
+// the app, so that nobody can find or choose the address of a copy on a public disk.
+func (l *linker) thumbnailDir(path string) string {
+	mac := hmac.New(sha256.New, l.directories)
+	mac.Write([]byte(path))
+	name := hex.EncodeToString(mac.Sum(nil)[:16])
 
 	return fs.ThumbnailsDir + "/" + name[:2] + "/" + name[2:]
 }
@@ -163,6 +164,9 @@ func (m *FileService) Thumbnail(c fs.Context, _ any) (*fs.HTTPResponse, error) {
 		return nil, err
 	}
 
+	if err := m.thumbnails.failure(source); err != nil {
+		return nil, thumbnailError(c, source.file, err)
+	}
 	stored, err := m.thumbnails.find(c, source)
 	if stderrors.Is(err, iofs.ErrNotExist) {
 		if err = m.thumbnails.request(c, source, m.isCurrent); err == nil {
@@ -222,7 +226,7 @@ func (m *FileService) thumbnailSource(c fs.Context) (*thumbnailSource, string, e
 		return nil, "", notFound
 	}
 
-	source := &thumbnailSource{file: file, disk: store, size: size}
+	source := &thumbnailSource{file: file, disk: store, size: size, dir: links.thumbnailDir(file.Path)}
 	switch {
 	case isPrivate:
 		return source, cacheControl(left), nil
@@ -271,6 +275,10 @@ func (m *FileService) DeleteThumbnails(c fs.Context, files []*fs.File) error {
 	if m == nil || m.thumbnails == nil {
 		return nil
 	}
+	links, err := m.links()
+	if err != nil {
+		return errors.InternalServerError("Failed to delete the thumbnails: %s", err)
+	}
 
 	failed := 0
 	for _, file := range files {
@@ -278,7 +286,7 @@ func (m *FileService) DeleteThumbnails(c fs.Context, files []*fs.File) error {
 		if !ok || file.Path == "" || IsAbsoluteURL(file.Path) {
 			continue
 		}
-		if err := disk.DeleteThumbnails(c, thumbnailDir(file.Path)); err != nil {
+		if err := disk.DeleteThumbnails(c, links.thumbnailDir(file.Path)); err != nil {
 			c.Logger().Errorf("Failed to delete the thumbnails of file %s of disk %s: %s", file.Path, file.Disk, err)
 			failed++
 		}

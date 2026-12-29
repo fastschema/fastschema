@@ -46,7 +46,6 @@ func scaled(length, scale float64) int {
 // golang.org/x/image/draw need far more memory than the image. The canvas can be larger
 // than the image, for the first frame of an animation.
 func resize(source image.Image, canvas image.Rectangle, size Size) *image.RGBA {
-	const stripHeight = 16
 	p := place(canvas, size)
 	picture := image.NewRGBA(image.Rect(0, 0, p.width, p.height))
 	width, height := p.crop.Dx(), p.crop.Dy()

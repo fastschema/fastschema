@@ -13,8 +13,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
@@ -205,6 +209,9 @@ func TestThumbnailLinkOfFileThatBecomesPrivate(t *testing.T) {
 	link := thumbnailOf(file, "small")
 	require.Equal(t, 200, a.open(link).status)
 	files := db.Builder[*entity.Entity](a.DB(), "file").Where(db.EQ("id", file["id"]))
+	// The image exists at each place, so only the link can be the reason for the answer.
+	a.copyFile(file, "documents", file["path"].(string))
+	a.copyFile(file, "public", "2026/01/other.jpg")
 	for _, change := range []*entity.Entity{
 		entity.New().Set("disk", "documents"), entity.New().Set("disk", "public").Set("path", "2026/01/other.jpg"),
 	} {
@@ -214,10 +221,76 @@ func TestThumbnailLinkOfFileThatBecomesPrivate(t *testing.T) {
 	}
 }
 
+func (a *privateFilesApp) copyFile(file map[string]any, disk, path string) {
+	a.t.Helper()
+	content, err := os.ReadFile(filepath.Join(a.Disk(file["disk"].(string)).Root(), file["path"].(string)))
+	require.NoError(a.t, err)
+	name := filepath.Join(a.Disk(disk).Root(), path)
+	require.NoError(a.t, os.MkdirAll(filepath.Dir(name), 0o755))
+	require.NoError(a.t, os.WriteFile(name, content, 0o600))
+}
+
+// A link to a private thumbnail does not say where the file is.
+func TestThumbnailLinkOfPrivateFileThatMoves(t *testing.T) {
+	a := newThumbnailApp(t)
+	file := a.uploadFile("?disk=documents", "photo.jpg", jpegFile(t, 100, 100))
+	link := thumbnailOf(file, "small")
+	require.Equal(t, 200, a.open(link).status)
+	for _, place := range [][2]string{{"documents", ".thumbnails/a.jpg"}, {"public", "a.jpg"}} {
+		a.copyFile(file, place[0], place[1])
+		// The record can be older than the setting, so no hook has checked its path.
+		_, err := a.DB().Exec(context.Background(), "UPDATE files SET disk = ?, path = ?", place[0], place[1])
+		require.NoError(t, err)
+		assert.Equal(t, 404, a.open(link).status, place)
+	}
+}
+
+func TestThumbnailLinkOfAnotherSize(t *testing.T) {
+	a := newThumbnailApp(t)
+	link := thumbnailOf(a.uploadFile("", "photo.jpg", jpegFile(t, 100, 100)), "small")
+	assert.Equal(t, 404, a.open(strings.Replace(link, "/small?", "/square?", 1)).status)
+	assert.Empty(t, a.storedThumbnails("public"))
+	assert.Equal(t, 200, a.open(link).status)
+}
+
+func TestThumbnailLinkExpires(t *testing.T) {
+	a := newPrivateFilesApp(t, strings.Replace(privateStorage, "{", thumbnailSettings+`"link_lifetime": 2,`, 1))
+	link := thumbnailOf(a.uploadFile("?disk=documents", "photo.jpg", jpegFile(t, 100, 100)), "small")
+	require.Equal(t, 200, a.open(link).status, "it works for more than a second")
+	parsed, err := url.Parse(link)
+	require.NoError(t, err)
+	expires, err := strconv.ParseInt(parsed.Query().Get("expires"), 10, 64)
+	require.NoError(t, err)
+	time.Sleep(time.Until(time.Unix(expires, 0)) + 10*time.Millisecond)
+	resp := a.open(link)
+	assert.Equal(t, 403, resp.status)
+	assert.Equal(t, "no-store", resp.header.Get("Cache-Control"))
+}
+
+// The work uses the database and the disks, so it must end before the app does.
+func TestShutdownStopsThumbnails(t *testing.T) {
+	a := newThumbnailApp(t)
+	content := jpegFile(t, 3000, 2000)
+	var requests sync.WaitGroup
+	for range 10 {
+		link := thumbnailOf(a.uploadFile("", "photo.jpg", content), "small")
+		requests.Go(func() { a.open(link) })
+	}
+	isWorking := func() bool {
+		stacks := make([]byte, 4<<20)
+		return bytes.Contains(stacks[:runtime.Stack(stacks, true)], []byte("file.(*thumbnails).make"))
+	}
+	require.Eventually(t, isWorking, 10*time.Second, time.Millisecond)
+	require.NoError(t, a.Shutdown())
+	assert.False(t, isWorking())
+	requests.Wait()
+}
+
 func TestThumbnailsAreDeletedWithFile(t *testing.T) {
 	a := newThumbnailApp(t)
 	for _, tt := range []struct{ disk, method, address string }{
 		{"public", "DELETE", "/api/file"}, {"documents", "DELETE", "/api/content/file/"},
+		{"public", "DELETE", "/api/content/file/delete"},
 	} {
 		file := a.uploadFile("?disk="+tt.disk, "photo.jpg", jpegFile(t, 200, 100))
 		kept := a.uploadFile("?disk="+tt.disk, "kept.jpg", jpegFile(t, 200, 100))
@@ -225,15 +298,20 @@ func TestThumbnailsAreDeletedWithFile(t *testing.T) {
 		for _, link := range []string{link, thumbnailOf(file, "square"), thumbnailOf(kept, "small")} {
 			require.Equal(t, 200, a.open(link).status)
 		}
-		require.Len(t, a.storedThumbnails(tt.disk), 3)
+		stored := len(a.storedThumbnails(tt.disk))
+		original := filepath.Join(a.Disk(tt.disk).Root(), file["path"].(string))
+		require.FileExists(t, original)
 		address, body := tt.address, any([]any{file["id"]})
 		if tt.disk == "documents" {
 			address, body = address+file["id"].(string), nil
+		} else if strings.Contains(address, "/content/") {
+			address, body = address+"?filter="+url.QueryEscape(`{"id":"`+file["id"].(string)+`"}`), nil
 		}
 		resp := a.send(tt.method, address, a.user, body)
 		require.Equal(t, 200, resp.status, resp.body)
 		assert.Equal(t, 404, a.open(link).status)
-		assert.Len(t, a.storedThumbnails(tt.disk), 1)
+		assert.Len(t, a.storedThumbnails(tt.disk), stored-2)
+		assert.NoFileExists(t, original)
 		assert.Equal(t, 200, a.open(thumbnailOf(kept, "small")).status)
 	}
 }

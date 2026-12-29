@@ -4,7 +4,10 @@ import (
 	"bufio"
 	"encoding/binary"
 	"errors"
+	"image"
+	"image/jpeg"
 	"io"
+	"math"
 )
 
 const (
@@ -12,6 +15,7 @@ const (
 	markerSOF2 = 0xc2
 	markerRST0 = 0xd0
 	markerRST7 = 0xd7
+	markerSOI  = 0xd8
 	markerEOI  = 0xd9
 	markerSOS  = 0xda
 	markerAPP1 = 0xe1
@@ -101,6 +105,7 @@ func parseFrame(segment []byte, progressive bool) (*header, error) {
 		return nil, errJPEG
 	}
 
+	layout := &frame{}
 	var maxH, maxV, blocks int64
 	for i := range components {
 		h, v := int64(segment[7+3*i]>>4), int64(segment[7+3*i]&15)
@@ -111,10 +116,18 @@ func parseFrame(segment []byte, progressive bool) (*header, error) {
 			h, v = 1, 1
 		}
 		maxH, maxV, blocks = max(maxH, h), max(maxV, v), blocks+h*v
+		layout.components = append(layout.components, segment[6+3*i])
+		layout.blocks = append(layout.blocks, h*v)
 	}
 
 	units := ((width + 8*maxH - 1) / (8 * maxH)) * ((height + 8*maxV - 1) / (8 * maxV))
-	memory := units * blocks * 64
+	for i := range layout.blocks {
+		layout.blocks[i] *= units
+		if !progressive {
+			layout.blocks[i] *= sequentialWork
+		}
+	}
+	memory := units * blocks * blockPixels
 	if progressive {
 		memory *= 5
 	}
@@ -124,5 +137,17 @@ func parseFrame(segment []byte, progressive bool) (*header, error) {
 		memory += width * height * 4
 	}
 
-	return &header{width: width, height: height, memory: memory, decode: decodeJPEG}, nil
+	return &header{width: width, height: height, memory: memory, decode: layout.decode}, nil
+}
+
+func (f *frame) decode(file *reader) (image.Image, error) {
+	limiter := &scanLimiter{check: file.check, frame: f, left: math.MaxInt64}
+	if file.maxPixels > 0 {
+		limiter.left = file.maxPixels/blockPixels*scansPerPixel + minScanWork
+	}
+
+	return decodeAll(func(content io.Reader) (image.Image, error) {
+		limiter.reader = content
+		return jpeg.Decode(limiter)
+	})(file)
 }

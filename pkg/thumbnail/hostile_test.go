@@ -9,6 +9,7 @@ import (
 	"image/color"
 	"image/color/palette"
 	"io"
+	"math"
 	"runtime"
 	"testing"
 	"testing/iotest"
@@ -170,12 +171,48 @@ func TestScanBomb(t *testing.T) {
 }
 
 func TestScanLimiterCountsAcrossReads(t *testing.T) {
-	data := bytes.Repeat([]byte{0xff, markerSOS, 0xff, 0, markerSOS}, maxScans)
-	n, err := io.Copy(io.Discard, iotest.OneByteReader(&scanLimiter{reader: bytes.NewReader(data)}))
-	require.NoError(t, err)
-	assert.Equal(t, int64(len(data)), n)
-	_, err = io.ReadAll(&scanLimiter{reader: iotest.OneByteReader(bytes.NewReader(append(data, 0xff, markerSOS)))})
-	require.ErrorIs(t, err, errTooManyScans)
+	scan := []byte{0xff, markerSOS, 0, 8, 1, 7, 0, 0, 63, 0, 1, 2, 0xff, 0, markerSOS, 0xff, markerRST0, 3}
+	limiter := func(content io.Reader, left int64) *scanLimiter {
+		layout := &frame{components: []byte{7}, blocks: []int64{10}}
+		return &scanLimiter{reader: content, check: func() error { return nil }, frame: layout, left: left}
+	}
+	data := append([]byte{0xff, markerSOI}, bytes.Repeat(scan, maxScans)...)
+	for _, oneByte := range []bool{false, true} {
+		open := func(data []byte, left int64) io.Reader {
+			if oneByte {
+				return iotest.OneByteReader(limiter(iotest.OneByteReader(bytes.NewReader(data)), left))
+			}
+			return limiter(bytes.NewReader(data), left)
+		}
+		read, err := io.ReadAll(open(data, math.MaxInt64))
+		require.NoError(t, err)
+		assert.Equal(t, data, read)
+		_, err = io.ReadAll(open(append(bytes.Clone(data), scan...), math.MaxInt64))
+		require.ErrorIs(t, err, errTooManyScans)
+
+		// Each scan visits 10 blocks.
+		_, err = io.ReadAll(open(data, 10*maxScans))
+		require.NoError(t, err)
+		_, err = io.ReadAll(open(data, 10*maxScans-1))
+		require.ErrorIs(t, err, errTooManyScans)
+	}
+}
+
+// Many scans fit into one read of the decoder, which must not go on when the time is over.
+func TestTimeIsCheckedForEachScan(t *testing.T) {
+	content := grayJPEG(markerSOF2, 80, 80, []byte{0x11}, usualScans(1)...)
+	checks, over := 0, errors.New("the time is over")
+	limiter := &scanLimiter{reader: bytes.NewReader(content), frame: &frame{}, left: math.MaxInt64}
+	limiter.check = func() error {
+		if checks++; checks > 3 {
+			return over
+		}
+		return nil
+	}
+	read, err := io.ReadAll(limiter)
+	require.ErrorIs(t, err, over)
+	assert.Equal(t, 3, bytes.Count(read, []byte{0xff, markerSOS}))
+	assert.Less(t, len(content), 4096)
 }
 
 // A file that ends at any place, or with a changed byte, must not end the app.

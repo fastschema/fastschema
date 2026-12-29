@@ -129,10 +129,14 @@ func newJobTest(t *testing.T, files ...string) *jobTest {
 	return test
 }
 
+func (t *jobTest) source(path, size string) *thumbnailSource {
+	return &thumbnailSource{
+		file: &fs.File{Disk: "memory", Path: path}, disk: t.disk, size: t.sizes[size], dir: fs.ThumbnailsDir + "/" + path,
+	}
+}
+
 func (t *jobTest) get(path, size string) error {
-	return t.request(t.context, &thumbnailSource{
-		file: &fs.File{Disk: "memory", Path: path}, disk: t.disk, size: t.sizes[size],
-	}, t.current)
+	return t.request(t.context, t.source(path, size), t.current)
 }
 
 func TestThumbnailRequestsShareOneJob(t *testing.T) {
@@ -220,7 +224,7 @@ func TestThumbnailFailuresAreRemembered(t *testing.T) {
 func TestThumbnailMemoryOfFailuresIsLimited(t *testing.T) {
 	test := newJobTest(t)
 	for i := range maxRemembered + 10 {
-		source := &thumbnailSource{file: &fs.File{Path: strings.Repeat("x", i%100) + time.Duration(i).String()}}
+		source := &thumbnailSource{file: &fs.File{Path: strings.Repeat("x", i%100) + time.Duration(i).String()}, size: &fs.ThumbnailSize{}}
 		_ = test.remember(test.context.log, source, errors.New("failed"))
 	}
 	assert.LessOrEqual(t, len(test.failed), maxRemembered)
@@ -261,9 +265,16 @@ func TestStopThumbnails(t *testing.T) {
 func TestThumbnailNames(t *testing.T) {
 	size := &fs.ThumbnailSize{Width: 300, Fit: fs.ThumbnailInside}
 	assert.Equal(t, "300x0-inside-1", thumbnailSettings(size))
-	dir := thumbnailDir("2026/01/a.jpg")
+	links, err := newLinker("key", "", time.Minute)
+	require.NoError(t, err)
+	dir := links.thumbnailDir("2026/01/a.jpg")
 	assert.Regexp(t, `^\.thumbnails/[0-9a-f]{2}/[0-9a-f]{30}$`, dir)
-	assert.NotEqual(t, dir, thumbnailDir("2026/01/b.jpg"))
+	assert.Equal(t, dir, links.thumbnailDir("2026/01/a.jpg"))
+	assert.NotEqual(t, dir, links.thumbnailDir("2026/01/b.jpg"))
+	otherLinks, err := newLinker("other key", "", time.Minute)
+	require.NoError(t, err)
+	assert.NotEqual(t, dir, otherLinks.thumbnailDir("2026/01/a.jpg"), "the name cannot be found without the key")
+	assert.NotEqual(t, links.key, links.directories)
 	assert.True(t, fs.IsThumbnailPath(dir))
 
 	// Names cannot be arranged so that one signature is valid for another file.

@@ -41,6 +41,10 @@ type Limits struct {
 	MaxPixels int64
 	MaxBytes  int64
 	Timeout   time.Duration // for reading and decoding
+
+	// Reserve waits until the app has the memory for an image, and returns a function that
+	// gives it back. It gets at most MaxMemory and OutputMemory of the size. It is optional.
+	Reserve func(ctx context.Context, bytes int64) (release func(), err error)
 }
 
 // Size is the largest size of a thumbnail.
@@ -63,9 +67,9 @@ func Make(ctx context.Context, source Source, size Size, limits Limits) (_ *Thum
 		return nil, fmt.Errorf("%w: the file has %d bytes", ErrSource, source.Size)
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, limits.Timeout)
+	headerCtx, cancel := context.WithTimeout(ctx, limits.Timeout)
 	defer cancel()
-	file := &reader{ctx: ctx, source: source}
+	file := &reader{ctx: headerCtx, source: source, maxPixels: limits.MaxPixels}
 
 	// The decoders are made for untrusted files, but a panic would end the whole app.
 	defer func() {
@@ -85,9 +89,29 @@ func Make(ctx context.Context, source Source, size Size, limits Limits) (_ *Thum
 		return nil, fmt.Errorf("%w: %w", ErrSource, err)
 	}
 
+	memory := header.needed() + header.outputMemory(size)
+	if memory > limits.MaxMemory()+OutputMemory(size) {
+		return nil, fmt.Errorf("%w: a thumbnail of this size needs %d MB", ErrSource, memory/1_000_000)
+	}
+	if limits.Reserve != nil {
+		release, err := limits.Reserve(ctx, memory)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
+
+	// The time to wait for the memory does not count.
+	decodeCtx, cancel := context.WithTimeout(ctx, limits.Timeout)
+	defer cancel()
+	file.ctx = decodeCtx
 	decoded, err := header.decode(file)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrSource, err)
+	}
+	// Some decoders read all of the file first, and do not notice the end of the time.
+	if err := file.check(); err != nil {
+		return nil, err
 	}
 
 	return encode(header.orientation.apply(resize(decoded, header.canvas(), header.orientation.size(size))))

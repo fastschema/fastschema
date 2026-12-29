@@ -40,8 +40,35 @@ func TestFormats(t *testing.T) {
 			result, thumbnail := makeThumbnail(t, content, Size{Width: 24, Height: 24})
 			assert.Equal(t, image.Pt(24, 16), result.Bounds().Size())
 			assert.Equal(t, "image/jpeg", thumbnail.Type)
-			requireColor(t, red, result, 4, 8)
-			requireColor(t, blue, result, 20, 8)
+			// So small a JPEG has its own differences, so the picture is compared before that.
+			picture := makePicture(t, content, Size{Width: 24, Height: 24})
+			for x, want := range map[int]color.NRGBA{4: red, 20: blue} {
+				requireColor(t, want, picture, x, 8)
+				requireColorWithin(t, 8, want, result, x, 8)
+			}
+		})
+	}
+}
+
+// The colors of a lossy WebP have a smaller range than those of a JPEG.
+func TestRangeOfLossyWebP(t *testing.T) {
+	image64 := fromBase64(t, whiteAndBlackWebP)[12:]
+	alpha := webpChunk("ALPH", append([]byte{0}, bytes.Repeat([]byte{128}, 64*32)...))
+	for name, tt := range map[string]struct {
+		content []byte
+		alpha   uint8
+	}{
+		"image":     {riff(image64), 255},
+		"alpha":     {riff(vp8x(1<<4, 64, 32), alpha, image64), 128},
+		"animation": {riff(vp8x(1<<1, 64, 32), animationFrame(0, 0, 64, 32, image64)), 255},
+		"animation with alpha": {
+			riff(vp8x(1<<1|1<<4, 64, 32), animationFrame(0, 0, 64, 32, append(bytes.Clone(alpha), image64...))), 128,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			result, _ := makeThumbnail(t, tt.content, Size{Width: 16})
+			requireColor(t, color.NRGBA{255, 255, 255, tt.alpha}, result, 2, 4)
+			requireColor(t, color.NRGBA{0, 0, 0, tt.alpha}, result, 13, 4)
 		})
 	}
 }

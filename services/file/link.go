@@ -22,14 +22,15 @@ import (
 
 // linker signs and checks the links to private files.
 type linker struct {
-	key        []byte
-	base       string // the URL of the route
-	thumbnails string // the URL of the route for thumbnails
-	lifetime   time.Duration
-	now        func() time.Time
+	key         []byte
+	directories []byte // the key for the names of the directories with thumbnails
+	base        string // the URL of the route
+	thumbnails  string // the URL of the route for thumbnails
+	lifetime    time.Duration
+	now         func() time.Time
 }
 
-// newLinker derives a key from the key of the app, which also signs access tokens, so
+// newLinker derives its keys from the key of the app, which also signs access tokens, so
 // that no signature of one kind can be used for the other.
 func newLinker(appKey, base string, lifetime time.Duration) (*linker, error) {
 	if appKey == "" {
@@ -41,7 +42,12 @@ func newLinker(appKey, base string, lifetime time.Duration) (*linker, error) {
 		return nil, err
 	}
 
-	return &linker{key: key, base: base, lifetime: lifetime, now: time.Now}, nil
+	directories, err := hkdf.Key(sha256.New, []byte(appKey), nil, "fastschema thumbnail directory", sha256.Size)
+	if err != nil {
+		return nil, err
+	}
+
+	return &linker{key: key, directories: directories, base: base, lifetime: lifetime, now: time.Now}, nil
 }
 
 func (l *linker) sign(id uuid.UUID, expires int64, download bool) string {

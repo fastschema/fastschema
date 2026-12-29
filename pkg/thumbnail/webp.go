@@ -6,6 +6,7 @@ import (
 	"errors"
 	"image"
 	"io"
+	"math"
 
 	"golang.org/x/image/webp"
 )
@@ -59,7 +60,7 @@ func readWebPHeader(file *reader) (*header, error) {
 	}
 
 	var canvas *header
-	hasEXIF, offset := false, int64(webpHeaderSize)
+	hasAlpha, hasEXIF, offset := false, false, int64(webpHeaderSize)
 	for range maxChunks {
 		c, err := readChunk(file, offset, limit)
 		if err != nil {
@@ -76,11 +77,19 @@ func readWebPHeader(file *reader) (*header, error) {
 				return nil, err
 			}
 			canvas = &header{width: uint24(data[4:]) + 1, height: uint24(data[7:]) + 1}
-			hasEXIF = data[0]&(1<<3) != 0
+			hasAlpha, hasEXIF = data[0]&(1<<4) != 0, data[0]&(1<<3) != 0
 		case "ALPH", "VP8 ", "VP8L":
 			found, err := readImageChunk(file, c, limit)
 			if err != nil {
 				return nil, err
+			}
+			// The decoder uses the canvas for the transparency, and only looks at the size of
+			// the image after that.
+			if canvas != nil && (found.width != canvas.width || found.height != canvas.height) {
+				return nil, errWebP
+			}
+			if c.kind == "ALPH" && !hasAlpha {
+				return nil, errWebP
 			}
 			found.decode = decodeWebP
 			if hasEXIF {
@@ -105,14 +114,16 @@ func readWebPHeader(file *reader) (*header, error) {
 	return nil, errWebP
 }
 
-// readImageChunk reads the size from the data of the image itself. The decoder refuses an
-// image whose size differs from the one in VP8X.
+// readImageChunk reads the size from the data of the image itself.
 func readImageChunk(file *reader, c chunk, limit int64) (*header, error) {
-	hasAlpha := c.kind == "ALPH"
+	hasAlpha, alphaSize := c.kind == "ALPH", c.size
 	if hasAlpha {
 		var err error
 		if c, err = readChunk(file, c.end(), limit); err != nil {
 			return nil, err
+		}
+		if c.kind != "VP8 " {
+			return nil, errWebP
 		}
 	}
 
@@ -123,8 +134,8 @@ func readImageChunk(file *reader, c chunk, limit int64) (*header, error) {
 		}
 		sides := int64(binary.LittleEndian.Uint32(data[1:]))
 		width, height := sides&0x3fff+1, sides>>14&0x3fff+1
-		// The pixels, a copy for a transformation, and tables for tiles of 4 pixels.
-		return &header{width: width, height: height, memory: width * height * 9}, nil
+		memory, tables := losslessMemory(width, height, c.size)
+		return &header{width: width, height: height, memory: memory, tables: tables}, nil
 	}
 	if c.kind != "VP8 " {
 		return nil, errWebP
@@ -135,12 +146,80 @@ func readImageChunk(file *reader, c chunk, limit int64) (*header, error) {
 
 	width := int64(binary.LittleEndian.Uint16(data[6:]) & 0x3fff)
 	height := int64(binary.LittleEndian.Uint16(data[8:]) & 0x3fff)
-	bytesPerPixel := int64(2)
+	firstPartition := uint24(data[:]) >> 5 // The decoder does not compare it with the size of the chunk.
+	found := &header{width: width, height: height, memory: lossyMemory(width, height) + firstPartition + c.size}
 	if hasAlpha {
-		bytesPerPixel = 10 // The transparency is an image like VP8L.
+		// The transparency is an image like VP8L, which is copied at the end.
+		memory, tables := losslessMemory(width, height, alphaSize)
+		found.memory += memory + width*height
+		found.tables = tables
 	}
 
-	return &header{width: width, height: height, memory: width*height*bytesPerPixel + c.size}, nil
+	return found, nil
+}
+
+// lossyMemory is for whole blocks of 16 pixels, and what the decoder keeps for each of them.
+func lossyMemory(width, height int64) int64 {
+	const blockSize = 16*16*3/2 + 4 + 8
+	return (width + 15) / 16 * ((height + 15) / 16) * blockSize
+}
+
+const (
+	// maxCodeTables is how many groups of code tables the decoder accepts. Each tile of 4 x 4
+	// pixels can have its own group.
+	maxCodeTables = 2600
+	// codeTableSize is the largest size of a group.
+	codeTableSize = 57_500
+	// codeTableRatio is how much larger the tables are than their data. This is a group of
+	// 2700 bytes for 20 bits.
+	codeTableRatio = 1100
+)
+
+// losslessMemory returns the memory for the pixels, and what is needed before that together
+// with the tables.
+func losslessMemory(width, height, size int64) (memory, tables int64) {
+	tiles := (width + 3) / 4 * ((height + 3) / 4)
+	// Two transformations and the numbers of the tables have 4 bytes for each tile.
+	pixels := width*height*4 + tiles*12 + codeTableSize
+	// Up to 16 colors are two or more pixels in one, which are then copied to an image.
+	memory = pixels + (width+1)/2*height*4
+
+	return memory, pixels + min(min(tiles, maxCodeTables)*codeTableSize, size*codeTableRatio)
+}
+
+// readWebP decodes an image, or the frame of an animation.
+func readWebP(content io.Reader) (image.Image, error) {
+	picture, err := webp.Decode(content)
+	if err != nil {
+		return nil, err
+	}
+
+	switch picture := picture.(type) {
+	case *image.YCbCr:
+		toFullRange(picture)
+	case *image.NYCbCrA:
+		toFullRange(&picture.YCbCr)
+	}
+
+	return picture, nil
+}
+
+// toFullRange changes the colors of a lossy WebP, which are from 16 to 235 or 240, to those
+// of a JPEG. The image package only knows these.
+func toFullRange(picture *image.YCbCr) {
+	var luma, chroma [256]uint8
+	for i := range 256 {
+		luma[i] = uint8(min(max(math.Round(float64(i-16)*255/219), 0), 255))
+		chroma[i] = uint8(min(max(math.Round(float64(i-128)*255/224)+128, 0), 255))
+	}
+	for i, value := range picture.Y {
+		picture.Y[i] = luma[value]
+	}
+	for _, plane := range [][]uint8{picture.Cb, picture.Cr} {
+		for i, value := range plane {
+			plane[i] = chroma[value]
+		}
+	}
 }
 
 // readFirstFrame completes the header of an animation.
@@ -166,7 +245,7 @@ func readFirstFrame(file *reader, frame chunk, canvas *header) error {
 		return errWebP
 	}
 
-	canvas.memory = found.memory
+	canvas.memory, canvas.tables = found.memory, found.tables
 	canvas.decode = func(file *reader) (image.Image, error) {
 		offset, size := frame.offset+frameHeaderSize, frame.size-frameHeaderSize
 		stream, err := file.open(offset, size)
@@ -176,7 +255,7 @@ func readFirstFrame(file *reader, frame chunk, canvas *header) error {
 		defer func() { _ = stream.Close() }()
 
 		// The decoder knows no animations, so it gets the frame as a file.
-		picture, err := webp.Decode(io.MultiReader(frameFile(found, first.kind == "ALPH", size), stream))
+		picture, err := readWebP(io.MultiReader(frameFile(found, first.kind == "ALPH", size), stream))
 		if err != nil {
 			return nil, err
 		}

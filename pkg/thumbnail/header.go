@@ -7,12 +7,10 @@ import (
 	"fmt"
 	"image"
 	"image/gif"
-	"image/jpeg"
 	"image/png"
 	"io"
 
 	"golang.org/x/image/bmp"
-	"golang.org/x/image/webp"
 )
 
 var errFormat = errors.New("the format is not supported")
@@ -21,13 +19,21 @@ var errFormat = errors.New("the format is not supported")
 type header struct {
 	width, height int64
 	// memory is the largest number of bytes that the decoder needs at the same time.
-	memory      int64
+	memory int64
+	// tables is what a lossless WebP needs before that, together with its code tables. They
+	// do not depend much on the size of the image, so they have their own limit.
+	tables      int64
 	orientation orientation
 	decode      func(file *reader) (image.Image, error)
 }
 
 func (h *header) canvas() image.Rectangle {
 	return image.Rect(0, 0, int(h.width), int(h.height))
+}
+
+// needed returns the memory for decoding.
+func (h *header) needed() int64 {
+	return max(h.memory, h.tables)
 }
 
 func (h *header) check(maxPixels int64) error {
@@ -89,11 +95,10 @@ func decodeAll(decode func(io.Reader) (image.Image, error)) func(*reader) (image
 }
 
 var (
-	decodeJPEG = decodeAll(func(r io.Reader) (image.Image, error) { return jpeg.Decode(&scanLimiter{reader: r}) })
-	decodePNG  = decodeAll(png.Decode)
+	decodePNG = decodeAll(png.Decode)
 	// Only the first frame is read.
 	decodeGIF  = decodeAll(gif.Decode)
-	decodeWebP = decodeAll(webp.Decode)
+	decodeWebP = decodeAll(readWebP)
 	decodeBMP  = decodeAll(bmp.Decode)
 )
 

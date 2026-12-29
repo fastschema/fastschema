@@ -3,6 +3,8 @@ package fs
 import (
 	"context"
 	"path"
+	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -30,10 +32,20 @@ func CanHaveThumbnails(contentType string) bool {
 }
 
 // IsThumbnailPath reports whether a path leads into ThumbnailsDir, also on file systems
-// that ignore the case of letters and the dots at the end of a name.
+// that ignore the case of letters and the dots at the end of a name, and that have streams.
 func IsThumbnailPath(name string) bool {
 	name = path.Clean("/" + strings.ReplaceAll(name, `\`, "/"))
-	first, _, _ := strings.Cut(name[1:], "/")
+	for part := range strings.SplitSeq(name, "/") {
+		part, _, _ = strings.Cut(part, ":")
+		// A part that only has dots and spaces can be the same directory.
+		if part = strings.TrimRight(part, ". "); part != "" {
+			return strings.EqualFold(part, ThumbnailsDir) || (runtime.GOOS == "windows" && shortThumbnailsDir.MatchString(part))
+		}
+	}
 
-	return strings.EqualFold(strings.TrimRight(first, ". "), ThumbnailsDir)
+	return false
 }
+
+// shortThumbnailsDir matches the second name that Windows can give to ThumbnailsDir. The
+// one with hexadecimal digits is used if there are many similar names.
+var shortThumbnailsDir = regexp.MustCompile(`^(?i:thumbn|th[0-9a-f]{4})~[0-9]+$`)

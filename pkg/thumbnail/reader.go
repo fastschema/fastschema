@@ -11,6 +11,18 @@ type reader struct {
 	ctx    context.Context
 	source Source
 	err    error // why the source could not be read
+
+	maxPixels int64 // Limits.MaxPixels, 0 for no limit
+}
+
+// check returns an error if the time is over.
+func (r *reader) check() error {
+	err := r.ctx.Err()
+	if err != nil {
+		r.err = err
+	}
+
+	return err
 }
 
 func (r *reader) open(offset, length int64) (io.ReadCloser, error) {
@@ -49,8 +61,7 @@ type part struct {
 }
 
 func (p *part) Read(data []byte) (int, error) {
-	if err := p.reader.ctx.Err(); err != nil {
-		p.reader.err = err
+	if err := p.reader.check(); err != nil {
 		return 0, err
 	}
 	if p.left <= 0 {
@@ -61,34 +72,6 @@ func (p *part) Read(data []byte) (int, error) {
 	p.left -= int64(n)
 	if err != nil && !errors.Is(err, io.EOF) {
 		p.reader.err = err
-	}
-
-	return n, err
-}
-
-// maxScans is far more than any encoder writes. Each scan of a progressive JPEG visits all
-// blocks of the image, and needs only a few bytes for that.
-const maxScans = 500
-
-var errTooManyScans = errors.New("too many scans")
-
-// scanLimiter ends a JPEG with too many scans.
-type scanLimiter struct {
-	reader io.Reader
-	scans  int
-	marker bool // the last byte was the first one of a marker
-}
-
-func (l *scanLimiter) Read(data []byte) (int, error) {
-	n, err := l.reader.Read(data)
-	for _, value := range data[:n] {
-		if l.marker && value == markerSOS {
-			l.scans++
-		}
-		l.marker = value == 0xff
-	}
-	if l.scans > maxScans {
-		return 0, errTooManyScans
 	}
 
 	return n, err

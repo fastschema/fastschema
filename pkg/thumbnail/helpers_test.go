@@ -50,12 +50,29 @@ func halves(width, height int) *image.NRGBA {
 	return picture
 }
 
+// requireColor allows the differences of a lossy format, but not those of a wrong color model.
 func requireColor(t *testing.T, want color.NRGBA, picture image.Image, x, y int) {
+	t.Helper()
+	requireColorWithin(t, 4, want, picture, x, y)
+}
+
+func requireColorWithin(t *testing.T, delta float64, want color.NRGBA, picture image.Image, x, y int) {
 	t.Helper()
 	got := color.NRGBAModel.Convert(picture.At(x, y)).(color.NRGBA)
 	for _, pair := range [][2]uint8{{want.R, got.R}, {want.G, got.G}, {want.B, got.B}, {want.A, got.A}} {
-		require.InDelta(t, pair[0], pair[1], 16, "%v at %d,%d instead of %v", got, x, y, want)
+		require.InDelta(t, pair[0], pair[1], delta, "%v at %d,%d instead of %v", got, x, y, want)
 	}
+}
+
+// makePicture returns a thumbnail before it is encoded.
+func makePicture(t *testing.T, content []byte, size Size) image.Image {
+	t.Helper()
+	file := &reader{ctx: t.Context(), source: sourceOf(content)}
+	header, err := readHeader(file)
+	require.NoError(t, err)
+	decoded, err := header.decode(file)
+	require.NoError(t, err)
+	return resize(decoded, header.canvas(), size)
 }
 
 func encodeJPEG(t testing.TB, picture image.Image) []byte {
@@ -87,6 +104,9 @@ func fromBase64(t testing.TB, text string) []byte {
 	require.NoError(t, err)
 	return content
 }
+
+// whiteAndBlackWebP has 64 x 32 pixels. The left half is white.
+const whiteAndBlackWebP = "UklGRjgAAABXRUJQVlA4ICwAAAAQAwCdASpAACAAPjEWiUMiISEWBAAgAwS0gAAuDNEJZoAA/v5V93+5Z4AAAA=="
 
 // These files show halves(48, 32). In the second one, the transparency grows from the
 // bottom to the top.
