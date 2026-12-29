@@ -44,21 +44,15 @@ const renamedHint = "If the app was stopped after a failed rename, their content
 // ExplainStart adds to the error of a start why the migration can have failed. The names are
 // what it would have created.
 func (f *Files) ExplainStart(ctx context.Context, client db.Client, names []string, cause error) error {
-	files, err := ReadDir(f.dir)
-	if err != nil {
-		return cause
-	}
+	files, filesErr := ReadDir(f.dir)
 	table := tableOf(client)
 	current, err := table.current(ctx)
-	if err != nil || current == nil {
+	if filesErr != nil || err != nil || current == nil {
 		return cause
 	}
 	stored, err := table.schemas(ctx, current)
-	if err != nil {
-		return cause
-	}
 	missing := stored.usedNames(files, names)
-	if len(missing) == 0 {
+	if err != nil || len(missing) == 0 {
 		return cause
 	}
 

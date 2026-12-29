@@ -37,11 +37,7 @@ func undoRenames(ctx context.Context, driver dialect.Driver, managed *managedObj
 		}
 		for _, item := range undo.done {
 			back := []*db.RenameItem{{From: item.To, To: item.From, SchemaNamespace: item.SchemaNamespace}}
-			if item.Type == "table" {
-				managed.rename(&db.Changes{RenameTables: back})
-			} else {
-				managed.rename(&db.Changes{RenameFields: back})
-			}
+			managed.rename(utils.If(item.Type == "table", &db.Changes{RenameTables: back}, &db.Changes{RenameFields: back}))
 		}
 		managed.warnf("these renames of a change that did not end were undone: %s", db.DescribeRenames(undo.done))
 	}
@@ -89,14 +85,11 @@ func (u *undoPlan) readCase() error {
 func (u *undoPlan) make(planned []*db.RenameItem) error {
 	names := []string{}
 	for _, item := range planned {
-		if item.Type == "table" {
-			names = append(names, item.From, item.To)
-		} else {
-			names = append(names, item.SchemaNamespace)
+		tables := utils.If(item.Type == "table", []string{item.From, item.To}, []string{item.SchemaNamespace})
+		names = append(names, tables...)
+		if u.anyCase {
+			names = append(names, utils.Map(tables, strings.ToLower)...)
 		}
-	}
-	if u.anyCase {
-		names = append(names, utils.Map(names, strings.ToLower)...)
 	}
 	current, err := u.managed.atlas.InspectSchema(u.ctx, "", &atlasSchema.InspectOptions{Tables: utils.Unique(names)})
 	if err != nil {
