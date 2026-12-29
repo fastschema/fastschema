@@ -427,6 +427,9 @@ func (a *App) createDisks() (err error) {
 	if err := a.applyLinkLifetime(); err != nil {
 		return err
 	}
+	if err := a.config.StorageConfig.Thumbnails.Prepare(); err != nil {
+		return err
+	}
 
 	defaultDiskName := a.config.StorageConfig.DefaultDisk
 	// if threre is no disk config, add a default disk

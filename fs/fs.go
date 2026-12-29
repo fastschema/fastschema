@@ -55,6 +55,9 @@ type File struct {
 	UpdatedAt *time.Time `json:"updated_at,omitempty" fs:"sortable;filterable"`
 	DeletedAt *time.Time `json:"deleted_at,omitempty"`
 	Reader    io.Reader  `json:"-"`
+
+	// Thumbnails has the URLs of the small versions of an image, see StorageConfig.Thumbnails.
+	Thumbnails map[string]string `json:"thumbnails,omitempty" fs:"-"`
 }
 
 // Close closes the reader of the file, if it can be closed.
@@ -127,6 +130,9 @@ type StorageConfig struct {
 	// LinkLifetime is how many seconds a link to a private file works. The default is
 	// 600, the maximum are 7 days.
 	LinkLifetime int `json:"link_lifetime"`
+
+	// Thumbnails are small versions of images. The default is nil, which means none.
+	Thumbnails *ThumbnailsConfig `json:"thumbnails,omitempty"`
 }
 
 // Clone returns a clone of the storage configuration
@@ -139,6 +145,7 @@ func (sc *StorageConfig) Clone() *StorageConfig {
 		DefaultDisk:  sc.DefaultDisk,
 		Disks:        make([]*DiskConfig, len(sc.Disks)),
 		LinkLifetime: sc.LinkLifetime,
+		Thumbnails:   sc.Thumbnails.Clone(),
 	}
 
 	for i, dc := range sc.Disks {

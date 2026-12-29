@@ -17,6 +17,8 @@ type AppConfig struct {
 	Resources []*fs.Resource   `json:"resources"`
 	// Webhooks tells a root user that webhooks are on.
 	Webhooks bool `json:"webhooks,omitempty"`
+	// Thumbnails has the sizes of the thumbnails that images have, by their names.
+	Thumbnails map[string]*fs.ThumbnailSize `json:"thumbnails,omitempty"`
 	// PluginJobs tells a root user that a plugin has a job.
 	PluginJobs bool `json:"plugin_jobs,omitempty"`
 	// MCP tells a root user that AI clients can connect.
@@ -71,6 +73,11 @@ func (a *App) createServices() {
 		a.services.Auth().TokenDeleteHook,
 		realTimeService.ContentDeleteHook,
 	)
+
+	if a.config.StorageConfig.Thumbnails != nil {
+		a.config.Hooks.DBHooks.PreDBCreate = append(a.config.Hooks.DBHooks.PreDBCreate, a.services.File().CheckCreateHook)
+		a.config.Hooks.DBHooks.PreDBUpdate = append(a.config.Hooks.DBHooks.PreDBUpdate, a.services.File().CheckUpdateHook)
+	}
 
 	// Register audit-trail capture only when enabled; honor the configured
 	// skip/redact lists.
@@ -154,6 +161,7 @@ func (a *App) createResources() {
 			Resources:  a.ResourcesList(),
 			Webhooks:   a.config.WebhookConfig.IsEnabled() && isRoot,
 			PluginJobs: a.services.Job().HasJobs() && isRoot,
+			Thumbnails: a.thumbnailSizes(),
 			MCP:        a.config.MCPConfig.IsEnabled() && isRoot,
 		}, nil
 	}))

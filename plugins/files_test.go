@@ -70,3 +70,35 @@ func TestPluginLinksToPrivateFiles(t *testing.T) {
 	_, err = plugin.InvokeJsFunc("link", "0198c0de-0000-7000-8000-000000000000")
 	require.Error(t, err)
 }
+
+func TestPluginThumbnails(t *testing.T) {
+	storage := &fs.StorageConfig{
+		Disks:      []*fs.DiskConfig{{Name: "public", Driver: "local", Root: "./public"}},
+		Thumbnails: &fs.ThumbnailsConfig{Sizes: map[string]*fs.ThumbnailSize{"small": {Width: 10}}},
+	}
+	app, plugin := newAccessPlugin(t, &fs.Config{BaseURL: "http://localhost:8000", StorageConfig: storage}, `
+		const thumbnail = (id, size) => $files().Thumbnail(id, size);
+		export default { thumbnail };
+	`)
+	ctx := context.Background()
+	user, err := db.Create[*fs.User](ctx, app.DB(), fs.Map{"username": "user", "provider": "local"})
+	require.NoError(t, err)
+	create := func(contentType string) string {
+		file, err := db.Create[*fs.File](ctx, app.DB(), fs.Map{
+			"disk": "public", "name": "a", "path": "a", "type": contentType, "size": 10, "owner_id": user.ID,
+		})
+		require.NoError(t, err)
+		return file.ID.String()
+	}
+
+	id := create("image/png")
+	link, err := plugin.InvokeJsFunc("thumbnail", id, "small")
+	require.NoError(t, err)
+	assert.Contains(t, link, "http://localhost:8000/api/file/thumbnail/"+id+"/small?")
+	_, err = plugin.InvokeJsFunc("thumbnail", id, "large")
+	require.ErrorContains(t, err, "large")
+	_, err = plugin.InvokeJsFunc("thumbnail", create("text/plain"), "small")
+	require.ErrorContains(t, err, "image")
+	_, err = plugin.InvokeJsFunc("thumbnail", "0198c0de-0000-7000-8000-000000000000", "small")
+	require.Error(t, err)
+}

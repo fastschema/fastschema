@@ -34,7 +34,7 @@ func isValidationError(err error) bool {
 func checkEmptyRelations(c fs.Context, s *schema.Schema) error {
 	body, err := c.Body()
 	if err != nil {
-		return errors.BadRequest(err.Error())
+		return errors.InvalidBody(err)
 	}
 
 	check := func(key, value []byte, dataType jsonparser.ValueType, _ int) error {
@@ -74,7 +74,7 @@ func (cs *ContentService) Update(c fs.Context, _ any) (*entity.Entity, error) {
 	pkName := model.Schema().PrimaryKeyName()
 	entity, err := c.Payload()
 	if err != nil {
-		return nil, errors.BadRequest(err.Error())
+		return nil, errors.InvalidBody(err)
 	}
 
 	if entity == nil {
@@ -153,7 +153,7 @@ func (cs *ContentService) BulkUpdate(c fs.Context, _ any) (int, error) {
 
 	entity, err := c.Payload()
 	if err != nil {
-		return 0, errors.BadRequest(err.Error())
+		return 0, errors.InvalidBody(err)
 	}
 	if entity == nil {
 		return 0, errors.BadRequest("The request has no body")

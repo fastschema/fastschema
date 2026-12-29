@@ -135,9 +135,11 @@ func (r *RestfulResolver) registerStatics() {
 		}
 
 		var modifyResponse fiber.Handler
+		var skip func(c *fiber.Ctx) bool
 		compress, cacheDuration := config.Compress, config.CacheDuration
 		if config.Untrusted {
 			modifyResponse = neutralizeActiveContent
+			skip = isThumbnailRequest(staticResource.BasePath)
 
 			// It would store a compressed copy next to the file, which would
 			// still be served after the file is deleted. The server compresses
@@ -161,7 +163,23 @@ func (r *RestfulResolver) registerStatics() {
 			CacheDuration: cacheDuration,
 
 			ModifyResponse: modifyResponse,
+			Next:           skip,
 		})
+	}
+}
+
+// isThumbnailRequest reports whether a request is for the stored copy of a thumbnail. The app
+// only sends these itself, because the image can be deleted or its disk can be private now.
+func isThumbnailRequest(basePath string) func(c *fiber.Ctx) bool {
+	prefix := len(strings.Trim(basePath, "/"))
+	if prefix > 0 {
+		prefix++
+	}
+
+	return func(c *fiber.Ctx) bool {
+		// The file server cuts off the prefix from this path, which is decoded, too.
+		name := c.Context().Path()
+		return fs.IsThumbnailPath(string(name[min(prefix, len(name)):]))
 	}
 }
 

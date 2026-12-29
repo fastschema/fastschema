@@ -32,7 +32,13 @@ func (m *FileService) Delete(c fs.Context, fileIDs []uuid.UUID) (any, error) {
 		return nil, errors.InternalServerError("Failed to delete files: %s", err)
 	}
 
-	return nil, DeleteContent(c, m.Disk, files)
+	err = DeleteContent(c, m.Disk, files)
+	// The thumbnails must not stay if the content of a file cannot be deleted.
+	if failed := m.DeleteThumbnails(c, files); err == nil {
+		err = failed
+	}
+
+	return nil, err
 }
 
 // DeleteContent deletes the content of files whose records are already deleted, so

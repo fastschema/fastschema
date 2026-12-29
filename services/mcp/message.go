@@ -19,9 +19,12 @@ import (
 func readMessage(c *restfulresolver.Context) ([]byte, *fs.HTTPResponse) {
 	// The body stays as it was sent, so its size is known before the server reads it.
 	request := &c.Context().Request
-	for _, encoding := range request.Header.PeekAll("Content-Encoding") {
-		if len(encoding) > 0 {
-			return nil, refuse(http.StatusUnsupportedMediaType, "Compressed requests are not supported")
+	for _, header := range request.Header.PeekAll("Content-Encoding") {
+		for encoding := range strings.SplitSeq(string(header), ",") {
+			encoding = strings.TrimSpace(encoding)
+			if encoding != "" && !strings.EqualFold(encoding, "identity") {
+				return nil, refuse(http.StatusUnsupportedMediaType, "Compressed requests are not supported")
+			}
 		}
 	}
 

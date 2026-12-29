@@ -160,5 +160,11 @@ func (cs *ContentService) deleteFileContent(c fs.Context, s *schema.Schema, reco
 		files = append(files, &fs.File{Disk: record.GetString("disk"), Path: record.GetString("path")})
 	}
 
-	return fileservice.DeleteContent(c, cs.Disk, files)
+	err := fileservice.DeleteContent(c, cs.Disk, files)
+	// The thumbnails must not stay if the content of a file cannot be deleted.
+	if failed := cs.files.DeleteThumbnails(c, files); err == nil {
+		err = failed
+	}
+
+	return err
 }

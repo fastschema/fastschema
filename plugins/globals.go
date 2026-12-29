@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/restfulresolver"
 	"github.com/fastschema/qjs"
 )
 
@@ -28,6 +29,16 @@ type pluginRuntime struct {
 // exception only has its text, but clients need the status and the invalid fields.
 func (r *pluginRuntime) refusedError(err error) error {
 	refused := r.refused.Swap(nil)
+	if refused != nil && err != nil && strings.Contains(err.Error(), refused.Error()) {
+		return refused
+	}
+
+	return err
+}
+
+// bodyError is refusedError for the body of the request.
+func bodyError(request context.Context, err error) error {
+	refused := restfulresolver.BodyError(request)
 	if refused != nil && err != nil && strings.Contains(err.Error(), refused.Error()) {
 		return refused
 	}
