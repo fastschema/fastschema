@@ -43,14 +43,11 @@ func (s *Database) attend(ctx context.Context, table *table, c *change) {
 }
 
 // finish ends the change of this process.
-func (s *Database) finish(ctx context.Context, state string, cause error) {
+func (s *Database) finish(ctx context.Context, state string) {
 	if s.change == nil || s.change.state != StatePending {
 		return
 	}
 	s.change.state = state
-	if cause != nil {
-		s.change.err = storedError(cause)
-	}
 	if !s.tryFinish(ctx) {
 		s.options.Logger.Errorf("schemas: the database does not store that version %d is %s, it is tried again",
 			s.change.version, state)

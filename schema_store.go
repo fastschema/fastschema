@@ -119,7 +119,7 @@ func (a *App) startSchemaDatabase() error {
 			return err
 		}
 		if err := a.migrateSchemas(ctx, nil); err != nil {
-			return errors.Join(err, draft.Rollback(ctx, err))
+			return errors.Join(err, a.undoImport(ctx, store, draft, err))
 		}
 		return store.Migrated(ctx, a.DB())
 	}
@@ -142,6 +142,21 @@ func (a *App) startSchemaDatabase() error {
 		err = a.migrateSchemas(ctx, changes)
 	}
 	if err != nil {
+		return err
+	}
+
+	return store.Migrated(ctx, a.DB())
+}
+
+// undoImport goes back to the schemas from before an import.
+func (a *App) undoImport(ctx context.Context, store *schemastore.Database, draft schemastore.Draft, cause error) (err error) {
+	if err := draft.Rollback(ctx, cause); err != nil {
+		return err
+	}
+	if a.schemaBuilder, err = a.newSchemaBuilder(ctx); err != nil {
+		return err
+	}
+	if err := a.migrateSchemas(ctx, nil); err != nil {
 		return err
 	}
 

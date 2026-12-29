@@ -135,6 +135,9 @@ func (d *target) start(t *testing.T, dir, store string, change ...func(*fs.Confi
 }
 
 func (a *app) logs() string {
+	if a.log == nil {
+		return "" // The test has another logger.
+	}
 	lines := []string{}
 	for _, message := range a.log.All() {
 		if message.Type != "Debug" {

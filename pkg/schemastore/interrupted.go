@@ -91,14 +91,14 @@ func (s *Database) Resume() (changes *db.Changes, canGiveUp bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.change != nil && s.change.interrupted && s.change.state == StatePending {
+	if s.change != nil && s.change.interrupted && !s.change.abandoned {
 		return s.change.changes, true
 	}
 
 	return s.undo, false
 }
 
-// GiveUp marks the interrupted change as failed and goes back to the schemas from before.
+// GiveUp stops the interrupted change and goes back to the schemas from before.
 // Resume then returns the renames that undo those of the change.
 func (s *Database) GiveUp(ctx context.Context, cause error) error {
 	s.mu.Lock()
@@ -109,10 +109,10 @@ func (s *Database) GiveUp(ctx context.Context, cause error) error {
 
 func (s *Database) giveUp(ctx context.Context, cause error) error {
 	c := s.change
-	s.undo = reversed(c.changes)
+	s.undo = c.changes.Reverse()
 	s.options.Logger.Errorf("schemas: the interrupted change to version %d cannot be completed: %v. "+
 		"The app uses the version from before", c.version, cause)
-	s.finish(ctx, StateFailed, cause)
+	c.abandon(cause)
 
 	stored, err := s.table.current(ctx)
 	if err != nil {
@@ -129,26 +129,4 @@ func (s *Database) giveUp(ctx context.Context, cause error) error {
 	s.current = s.loaded
 
 	return nil
-}
-
-// reversed returns the renames back.
-func reversed(changes *db.Changes) *db.Changes {
-	back := &db.Changes{Undo: true}
-	names := map[string]string{}
-	for _, rename := range changes.RenameTables {
-		names[rename.From] = rename.To
-		item := *rename
-		item.From, item.To = rename.To, rename.From
-		back.RenameTables = append(back.RenameTables, &item)
-	}
-	for _, rename := range changes.RenameFields {
-		item := *rename
-		item.From, item.To = rename.To, rename.From
-		if table, ok := names[rename.SchemaNamespace]; ok {
-			item.SchemaNamespace = table
-		}
-		back.RenameFields = append(back.RenameFields, &item)
-	}
-
-	return back
 }

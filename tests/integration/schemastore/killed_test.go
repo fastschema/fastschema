@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
 	"github.com/stretchr/testify/assert"
@@ -49,13 +50,14 @@ const (
 
 var writes = regexp.MustCompile(`(?i)query=\s*(CREATE|ALTER|INSERT|UPDATE|DELETE|DROP|RENAME)|committed|Commit`)
 
-// killer ends the process like a power failure: nothing is completed or closed.
+// killer does something before a statement is executed.
 type killer struct {
 	*logger.MockLogger
 
 	armed atomic.Bool
 	step  atomic.Int64
 	at    int64
+	act   func()
 }
 
 func (k *killer) WithContext(logger.LogContext, ...int) logger.Logger { return k }
@@ -65,7 +67,7 @@ func (k *killer) Debug(args ...any) { k.count(args) }
 
 func (k *killer) count(args []any) {
 	if k.armed.Load() && writes.MatchString(fmt.Sprint(args...)) && k.step.Add(1) == k.at {
-		os.Exit(exitKilled)
+		k.act()
 	}
 }
 
@@ -78,7 +80,8 @@ func runProcess(text string) int {
 	d := &target{config: db.Config{
 		Driver: c["driver"], Name: c["name"], User: c["user"], Pass: c["pass"], Host: c["host"], Port: c["port"],
 	}}
-	log := &killer{MockLogger: logger.CreateMockLogger(true), at: input.Step}
+	// Like after a power failure, nothing is completed or closed.
+	log := &killer{MockLogger: logger.CreateMockLogger(true), at: input.Step, act: func() { os.Exit(exitKilled) }}
 	log.armed.Store(input.Schema == "")
 	code := exitDone
 	// The helpers need a test.
@@ -90,7 +93,11 @@ func runProcess(text string) int {
 		if input.Schema != "" {
 			a.log = log.MockLogger
 			log.armed.Store(true)
-			require.NoError(t, a.update("note", input.Schema, input.From, input.To))
+			renames := []string{}
+			if input.From != "" {
+				renames = append(renames, input.From, input.To)
+			}
+			require.NoError(t, a.update("note", input.Schema, renames...))
 			log.armed.Store(false)
 		}
 	}}}, nil, nil)
@@ -175,6 +182,78 @@ func TestKilledDuringAChange(t *testing.T) {
 			}
 		}
 		assert.Positive(t, interrupted)
+	})
+}
+
+// Relations have a table of their own, which is renamed with the field and set aside when
+// the field is removed.
+func TestKilledDuringAChangeOfARelation(t *testing.T) {
+	onAllDatabases(t, func(t *testing.T, d *target) {
+		withRelation := func(name string) string {
+			return strings.Replace(noteJSON, `"optional": true}`, `"optional": true},
+				{"type": "relation", "name": "`+name+`", "label": "Tags", "optional": true,
+				 "relation": {"schema": "tag", "field": "notes", "type": "m2m", "owner": true, "optional": true}}`, 1)
+		}
+		dir := appDir(t, map[string]string{"tag": tagJSON})
+		a := d.start(t, dir, "database")
+		require.NoError(t, a.create(withRelation("tags")))
+		tag, err := db.Create[*entity.Entity](t.Context(), a.DB(), entity.New().Set("name", "go"), "tag")
+		require.NoError(t, err)
+		a.add("note", "title", "first", "tags", []*entity.Entity{entity.New(tag.ID())})
+		a.stop()
+
+		fields := [2]string{"tags", "labels"}
+		now, interrupted := 0, 0
+		stride := int64(1)
+		if d.name != "sqlite" {
+			stride = 4
+		}
+		change := func(input processInput) (killed bool) {
+			killed = d.runUntil(t, input)
+			if last := d.status(t, dir, "database").Last; last != nil && last.State == "pending" {
+				interrupted++
+				d.expireLease(t)
+			}
+			return killed
+		}
+		for step := int64(1); ; step += stride {
+			next := 1 - now
+			killed := change(processInput{Dir: dir, Schema: withRelation(fields[next]), From: fields[now], To: fields[next], Step: step})
+			a := d.start(t, dir, "database")
+			note, err := a.SchemaBuilder().Schema("note")
+			require.NoError(t, err)
+			require.True(t, note.HasField(fields[next]), "step %d", step)
+			now = next
+			records, err := db.Builder[*entity.Entity](a.DB(), "note").Select("title", fields[now]+".name").Get(t.Context())
+			require.NoError(t, err)
+			require.Len(t, records, 1)
+			assert.Contains(t, encoded(t, records[0]), `"go"`, "step %d", step)
+			assert.NotContains(t, strings.Join(a.versions(), " "), "failed", a.logs())
+			a.stop()
+			if !killed || t.Failed() {
+				break
+			}
+		}
+		assert.Positive(t, interrupted)
+
+		for step := int64(1); ; step += stride {
+			killed := change(processInput{Dir: dir, Schema: noteJSON, Step: step})
+			a := d.start(t, dir, "database")
+			note, err := a.SchemaBuilder().Schema("note")
+			require.NoError(t, err)
+			assert.False(t, note.HasField(fields[now]), "step %d", step)
+			assert.NotContains(t, strings.Join(a.versions(), " "), "failed", "step %d: %s", step, a.logs())
+
+			// The new relation has no links, the old ones are kept in the other table.
+			require.NoError(t, a.update("note", withRelation(fields[now])))
+			records, err := db.Builder[*entity.Entity](a.DB(), "note").Select("title", fields[now]+".name").Get(t.Context())
+			require.NoError(t, err)
+			assert.NotContains(t, encoded(t, records[0]), `"go"`, "step %d", step)
+			a.stop()
+			if !killed || t.Failed() {
+				break
+			}
+		}
 	})
 }
 

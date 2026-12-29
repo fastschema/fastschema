@@ -185,13 +185,21 @@ func TestCommands(t *testing.T) {
 		assert.Equal(t, []string{"note"}, result.Difference.Removed)
 		_, err = importFrom(appDir(t, map[string]string{"bad": `{"name": "bad"}`, "tag": tagJSON}), false)
 		require.Error(t, err)
+		d.exec(t, "CREATE VIEW memos AS SELECT 1 AS x")
+		memos := strings.NewReplacer("note", "memo", "Note", "Memo").Replace(noteJSON)
+		_, err = importFrom(appDir(t, map[string]string{"memo": memos, "tag": tagJSON}), false)
+		require.Error(t, err)
+		status = d.status(t, tags, "database")
+		assert.Equal(t, "failed", status.Last.State)
+		assert.True(t, status.IsOK())
+		d.exec(t, "DROP VIEW memos")
 		result, err = importFrom(appDir(t, map[string]string{"note": noteJSON, "tag": tagJSON}), false)
 		require.NoError(t, err)
-		assert.EqualValues(t, 3, result.Version)
+		assert.EqualValues(t, 4, result.Version)
 
 		a = d.start(t, dir, "database")
 		assert.Equal(t, []string{"first"}, a.values("note", "title"), "the table of a removed schema stays")
-		assert.Equal(t, []string{"1 cli applied", "2 cli applied", "3 cli applied"}, a.versions())
+		assert.Equal(t, []string{"1 cli applied", "2 cli applied", "3 cli failed", "4 cli applied"}, a.versions())
 		a.stop()
 
 		// Exports of all versions, and never over other files.

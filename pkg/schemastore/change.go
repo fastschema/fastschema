@@ -23,9 +23,17 @@ type change struct {
 
 	// state is pending until the migration has a result. After that, the change only waits
 	// for the database to store it.
-	state string
-	err   string
-	stop  func() // of the lease
+	state     string
+	abandoned bool // the tables of the version before are needed
+	err       string
+	stop      func() // of the lease
+}
+
+func (c *change) abandon(cause error) {
+	c.abandoned = true
+	if cause != nil {
+		c.err = storedError(cause)
+	}
 }
 
 // storedChanges is the JSON of the changes of a version.
@@ -52,7 +60,7 @@ func (s *Database) NewDraft(ctx context.Context, options DraftOptions) (Draft, e
 	defer s.mu.Unlock()
 
 	if s.change != nil && (s.change.state == StatePending || !s.tryFinish(ctx)) {
-		return nil, fserrors.ServiceUnavailable("The last change of the schemas is not finished yet")
+		return nil, fserrors.ServiceUnavailable("The last change of the schemas is not finished yet. Try it again later, or restart the app to finish it")
 	}
 	if s.current == nil {
 		return nil, fserrors.ServiceUnavailable("The schemas are not in the database yet, start the app first")
@@ -167,15 +175,18 @@ func (d *databaseDraft) Commit(ctx context.Context, changes *db.Changes) error {
 	return nil
 }
 
-// Rollback marks the version of the draft as failed. The tables must be the old ones
-// again, except for what the migration could not undo.
-func (d *databaseDraft) Rollback(ctx context.Context, cause error) error {
+// Rollback goes back to the version before. The one of the draft is marked as failed by
+// Migrated: until the tables are the old ones again, the next start has to know that a
+// change was not finished.
+func (d *databaseDraft) Rollback(_ context.Context, cause error) error {
 	if !d.committed {
 		return nil
 	}
 	d.store.mu.Lock()
 	defer d.store.mu.Unlock()
-	d.store.finish(ctx, StateFailed, cause)
+	if c := d.store.change; c != nil && c.state == StatePending {
+		c.abandon(cause)
+	}
 
 	return nil
 }

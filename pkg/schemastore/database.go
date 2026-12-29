@@ -14,6 +14,7 @@ import (
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
 	fserrors "github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 	"github.com/google/uuid"
 )
@@ -78,7 +79,7 @@ func (s *Database) load(ctx context.Context) error {
 		s.loaded = &state{set: s.draft.set}
 		return nil
 	}
-	if s.change != nil && s.change.state == StatePending {
+	if s.change != nil && s.change.state == StatePending && !s.change.abandoned {
 		s.loaded = &state{version: s.change.version, set: s.change.set}
 		return nil
 	}
@@ -146,9 +147,9 @@ func (s *Database) Migrated(ctx context.Context, client db.Client) error {
 	defer s.mu.Unlock()
 
 	s.table = tableOf(client)
-	if s.change != nil && s.change.state == StatePending && s.loaded.version == s.change.version {
+	if s.change != nil && s.change.state == StatePending {
 		s.current = s.loaded
-		s.finish(ctx, StateApplied, nil)
+		s.finish(ctx, utils.If(s.change.abandoned, StateFailed, StateApplied))
 	} else if s.loaded.version == 0 {
 		if err := s.storeFiles(ctx, client); err != nil {
 			return err

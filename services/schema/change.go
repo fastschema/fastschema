@@ -3,7 +3,9 @@ package schemaservice
 import (
 	"fmt"
 	"regexp"
+	"time"
 
+	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/hiddenschema"
@@ -52,9 +54,7 @@ func (ss *SchemaService) change(c fs.Context, edit func(draft schemastore.Draft)
 			return
 		}
 		if reloading {
-			if e := ss.app.Reload(c, nil); e != nil {
-				c.Logger().Errorf("could not reload the restored schemas: %s", e.Error())
-			}
+			_ = ss.reloadRestored(c, nil)
 		}
 	}()
 
@@ -85,6 +85,26 @@ func (ss *SchemaService) change(c fs.Context, edit func(draft schemastore.Draft)
 	}
 
 	return nil
+}
+
+const (
+	reloadTries = 3
+	reloadPause = time.Second
+)
+
+// reloadRestored goes back to the schemas from before a change. If the change failed
+// because of a lost connection, the next one can work.
+func (ss *SchemaService) reloadRestored(c fs.Context, changes *db.Changes) (err error) {
+	for try := 1; ; try++ {
+		if err = ss.app.Reload(c, changes); err == nil {
+			return nil
+		}
+		if try == reloadTries {
+			c.Logger().Errorf("could not reload the restored schemas, restart the app: %s", err.Error())
+			return err
+		}
+		time.Sleep(reloadPause)
+	}
 }
 
 func userID(c fs.Context) string {

@@ -143,8 +143,8 @@ type Changes struct {
 	// Resumed is set if an earlier migration with these changes was interrupted, so some
 	// of them can already be done.
 	Resumed bool
-	// Undo is set if the changes are the way back from an interrupted migration. Then a
-	// table or column that still has its old name was not renamed.
+	// Undo is set if the changes are the way back from a migration that did not end, see
+	// Reverse. Then a table or column that still has its old name was not renamed.
 	Undo bool
 }
 

@@ -103,7 +103,8 @@ func (ss *SchemaService) Update(
 			return nil, errors.InternalServerError().Wrap(e)
 		}
 
-		if e := ss.app.Reload(c, nil); e != nil {
+		// The migration undoes its renames, but not if it has lost the connection.
+		if e := ss.reloadRestored(c, changes.Reverse()); e != nil {
 			return nil, errors.InternalServerError().Wrap(e)
 		}
 

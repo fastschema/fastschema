@@ -2,6 +2,8 @@ package schemastore
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -263,6 +265,47 @@ func TestStartDuringAChange(t *testing.T) {
 		assert.Contains(t, a.logs(), "waiting")
 		_, err = a.SchemaBuilder().Schema("tag")
 		assert.NoError(t, err)
+	})
+}
+
+// A migration can take longer than the lease, and a process that stops releases it.
+func TestLeaseOfAChange(t *testing.T) {
+	onAllDatabases(t, func(t *testing.T, d *target) {
+		dir := appDir(t, map[string]string{"note": noteJSON})
+		a := d.start(t, dir, "database")
+		draft, err := a.SchemaStore().NewDraft(t.Context(), schemastore.DraftOptions{})
+		require.NoError(t, err)
+		require.NoError(t, draft.Save(parse(t, tagJSON)))
+		require.NoError(t, draft.Commit(t.Context(), nil))
+
+		client := d.connect(t)
+		defer client.Close()
+		lease := func() (until int64) {
+			require.NoError(t, client.DB().QueryRow("SELECT lease_until FROM _schema_versions WHERE version = 2").Scan(&until))
+			return until
+		}
+		before := lease()
+		assert.Eventually(t, func() bool { return lease() > before }, 12*time.Second, 100*time.Millisecond)
+		a.stop()
+		assert.Zero(t, lease())
+
+		a = d.start(t, dir, "database")
+		assert.NotContains(t, a.logs(), "waiting")
+		assert.Equal(t, "2 api applied", a.versions()[1])
+		a.add("tag", "name", "go")
+	})
+}
+
+// The size is checked before the row is read.
+func TestVersionThatIsTooLarge(t *testing.T) {
+	onAllDatabases(t, func(t *testing.T, d *target) {
+		dir := appDir(t, map[string]string{"note": noteJSON})
+		d.start(t, dir, "database").stop()
+		text := `{"note":` + strings.Repeat(" ", schemastore.MaxSize) + noteJSON + `}`
+		d.set(t, "schemas", text)
+		d.set(t, "checksum", fmt.Sprintf("%x", sha256.Sum256([]byte(text))))
+		_, err := d.open(t, dir, "database")
+		require.ErrorContains(t, err, "the limit is 5242880")
 	})
 }
 

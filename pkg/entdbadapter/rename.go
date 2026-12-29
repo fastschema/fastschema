@@ -53,6 +53,9 @@ func planRenames(
 				table, ok = renamed, true
 			}
 		}
+		if !ok && changes.Undo {
+			continue
+		}
 		if !ok {
 			return nil, fmt.Errorf("rename_column: table %s not found", c.SchemaNamespace)
 		}
@@ -62,6 +65,9 @@ func planRenames(
 		}
 
 		from, ok := table.Column(c.From)
+		if !ok && changes.Undo {
+			continue
+		}
 		if !ok {
 			return nil, fmt.Errorf("rename_column: column %s.%s not found", c.SchemaNamespace, c.From)
 		}
@@ -80,6 +86,9 @@ func planRenames(
 			if _, ok := current.Table(c.To); ok {
 				continue
 			}
+		}
+		if !ok && changes.Undo {
+			continue
 		}
 		if !ok {
 			return nil, fmt.Errorf("table %s not found", c.From)
