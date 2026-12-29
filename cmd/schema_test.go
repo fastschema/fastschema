@@ -49,6 +49,8 @@ func TestSchemaCommands(t *testing.T) {
 	output, code, _ := run(t, "status", dir)
 	assert.Zero(t, code, output)
 	assert.Contains(t, output, "Database: no schemas")
+	assert.Contains(t, output, "neither schema files nor schemas in the database")
+	assert.NotContains(t, output, "the same schemas")
 	require.NoError(t, os.WriteFile(filepath.Join(schemas, "note.json"), []byte(noteJSON), 0o600))
 	output, code, _ = run(t, "status", dir)
 	assert.Equal(t, exitDifferent, code)
@@ -88,6 +90,49 @@ func TestSchemaCommands(t *testing.T) {
 	output, code, _ = run(t, "export", "--dir", target, "--force", dir)
 	assert.Zero(t, code)
 	assert.Contains(t, output, "that were replaced")
+}
+
+// Scripts must notice a mistake in the command.
+func TestSchemaCommandsWithWrongArguments(t *testing.T) {
+	t.Setenv("APP_DIR", "")
+	t.Setenv("APP_PORT", "1")
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing")
+	for _, command := range []string{"status", "export", "import"} {
+		_, code, err := run(t, command, missing)
+		assert.Equal(t, 1, code)
+		require.ErrorContains(t, err, "missing does not exist")
+		assert.NoDirExists(t, missing)
+
+		_, code, err = run(t, command, dir, "--dir", missing)
+		assert.Equal(t, 1, code)
+		require.ErrorContains(t, err, "before the app directory")
+	}
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+}
+
+func TestImportThatRemovesASchema(t *testing.T) {
+	for _, name := range []string{"SCHEMA_KEEP_VERSIONS", "APP_DIR", "DB_DRIVER", "DB_NAME", "DB_MIGRATION_MODE", "MAIL", "AUTH", "STORAGE"} {
+		t.Setenv(name, "")
+	}
+	t.Setenv("APP_KEY", strings.Repeat("k", 32))
+	t.Setenv("APP_PORT", "1")
+	t.Setenv("SCHEMA_STORE", "database")
+	dir, schemas := t.TempDir(), t.TempDir()
+	write := func(name string) {
+		require.NoError(t, os.WriteFile(filepath.Join(schemas, name+".json"), []byte(strings.ReplaceAll(noteJSON, "note", name)), 0o600))
+	}
+	write("note")
+	output, _, err := run(t, "import", "--dir", schemas, dir)
+	require.NoError(t, err)
+	assert.NotContains(t, output, "not available")
+	require.NoError(t, os.Remove(filepath.Join(schemas, "note.json")))
+	write("memo")
+	output, _, err = run(t, "import", "--dir", schemas, "--remove-missing", dir)
+	require.NoError(t, err)
+	assert.Contains(t, output, "The content of note is not available anymore. It stays in the tables")
 }
 
 func TestImportWithARunningServer(t *testing.T) {

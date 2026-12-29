@@ -55,8 +55,23 @@ func schemaCommand() *cli.Command {
 	}
 }
 
+// appConfig returns the configuration for the directory after the options. Options after it
+// would be ignored.
+func appConfig(c *cli.Context) (*fs.Config, error) {
+	if c.Args().Len() > 1 {
+		return nil, fmt.Errorf("too many arguments: %s. All options must be before the app directory",
+			strings.Join(c.Args().Tail(), " "))
+	}
+
+	return &fs.Config{Dir: c.Args().First()}, nil
+}
+
 func schemaStatus(c *cli.Context) error {
-	status, err := fastschema.ReadSchemaStatus(c.Context, &fs.Config{Dir: c.Args().Get(0)})
+	config, err := appConfig(c)
+	if err != nil {
+		return err
+	}
+	status, err := fastschema.ReadSchemaStatus(c.Context, config)
 	if err != nil {
 		return err
 	}
@@ -101,6 +116,8 @@ func printSchemaStatus(w io.Writer, status *schemastore.Status) error {
 
 	switch difference := status.Difference; {
 	case status.Problem != "":
+	case status.Current == nil && status.Files == 0:
+		lines = append(lines, "There are neither schema files nor schemas in the database")
 	case difference.IsEmpty():
 		lines = append(lines, "The files and the database have the same schemas")
 	default:
@@ -124,9 +141,11 @@ func formatTime(milliseconds int64) string {
 }
 
 func schemaExport(c *cli.Context) error {
-	result, err := fastschema.ExportSchemas(
-		c.Context, &fs.Config{Dir: c.Args().Get(0)}, c.String("dir"), c.Int64("version"), c.Bool("force"),
-	)
+	config, err := appConfig(c)
+	if err != nil {
+		return err
+	}
+	result, err := fastschema.ExportSchemas(c.Context, config, c.String("dir"), c.Int64("version"), c.Bool("force"))
 	if err != nil {
 		return err
 	}
@@ -141,14 +160,18 @@ func schemaExport(c *cli.Context) error {
 }
 
 func schemaImport(c *cli.Context) error {
+	config, err := appConfig(c)
+	if err != nil {
+		return err
+	}
 	if !c.Bool("force") {
-		if url := runningServer(c.Args().Get(0)); url != "" {
+		if url := runningServer(config.Dir); url != "" {
 			return fmt.Errorf("a FastSchema server is running at %s. It would not know the new schemas. "+
 				"Stop it first, or use --force if it is another app", url)
 		}
 	}
 
-	result, err := fastschema.ImportSchemas(&fs.Config{Dir: c.Args().Get(0)}, c.String("dir"), c.Bool("remove-missing"))
+	result, err := fastschema.ImportSchemas(config, c.String("dir"), c.Bool("remove-missing"))
 	if err != nil {
 		return err
 	}
@@ -158,6 +181,9 @@ func schemaImport(c *cli.Context) error {
 		text += ". The schemas are the same as before"
 	} else {
 		text += ". " + result.Difference.String()
+	}
+	if removed := result.Difference.Removed; len(removed) > 0 {
+		text += fmt.Sprintf("\nThe content of %s is not available anymore. It stays in the tables", strings.Join(removed, ", "))
 	}
 	_, err = fmt.Fprintln(c.App.Writer, text)
 

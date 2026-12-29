@@ -91,11 +91,10 @@ type SchemaImport struct {
 // migrates it. The default directory is the one of the app. Schemas that have no file are
 // an error, unless they are to be removed. No server of the app may run.
 func ImportSchemas(config *fs.Config, dir string, removeMissing bool) (_ *SchemaImport, err error) {
-	a, client, err := openForSchemas(config)
+	a, err := readForSchemas(config)
 	if err != nil {
 		return nil, err
 	}
-	closeClient(client)
 	if !a.config.SchemaConfig.InDatabase() {
 		return nil, fmt.Errorf("SCHEMA_STORE is files: the app uses the files in %s, and the database only has a copy "+
 			"of them. Change the files, or set SCHEMA_STORE=database", a.schemasDir)
@@ -129,23 +128,33 @@ func ImportSchemas(config *fs.Config, dir string, removeMissing bool) (_ *Schema
 	return result, nil
 }
 
-// openForSchemas reads the configuration without creating anything. The client is nil if
-// the database is a file that does not exist.
-func openForSchemas(config *fs.Config) (_ *App, client db.Client, err error) {
+// readForSchemas reads the configuration without creating anything.
+func readForSchemas(config *fs.Config) (_ *App, err error) {
 	a := &App{config: config.Clone()}
 	if a.wd, err = os.Getwd(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	a.setDirs()
+	if !utils.IsFileExists(a.dir) {
+		return nil, fmt.Errorf("the app directory %s does not exist", a.dir)
+	}
 	if envFile := path.Join(a.dataDir, ".env"); utils.IsFileExists(envFile) {
 		if err := godotenv.Load(envFile); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
 	if err := a.prepareSchemas(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	if err := a.prepareDBConfig(); err != nil {
+
+	return a, a.prepareDBConfig()
+}
+
+// openForSchemas also connects to the database. The client is nil if that is a file that
+// does not exist.
+func openForSchemas(config *fs.Config) (_ *App, client db.Client, err error) {
+	a, err := readForSchemas(config)
+	if err != nil {
 		return nil, nil, err
 	}
 
