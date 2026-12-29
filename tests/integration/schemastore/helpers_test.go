@@ -66,14 +66,15 @@ func onAllDatabases(t *testing.T, test func(t *testing.T, d *target)) {
 // would need more time than a package has.
 func onEachKind(t *testing.T, test func(t *testing.T, d *target)) {
 	t.Helper()
-	newest := func(servers []h.DBConfig) []h.DBConfig {
-		kinds := map[string]h.DBConfig{}
-		for _, server := range servers {
-			kinds[strings.TrimRight(server.Name, "0123456789")] = server
-		}
-		return slices.Collect(maps.Values(kinds))
-	}
 	onDatabases(t, newest(h.MysqlConfigs), newest(h.PostgresConfigs), test)
+}
+
+func newest(servers []h.DBConfig) []h.DBConfig {
+	kinds := map[string]h.DBConfig{}
+	for _, server := range servers {
+		kinds[strings.TrimRight(server.Name, "0123456789")] = server
+	}
+	return slices.Collect(maps.Values(kinds))
 }
 
 func onDatabases(t *testing.T, mysql, postgres []h.DBConfig, test func(t *testing.T, d *target)) {

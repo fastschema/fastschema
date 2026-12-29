@@ -11,15 +11,21 @@ import (
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
+	h "github.com/fastschema/fastschema/tests/integration/helpers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// withStores runs the test with both stores.
+// withStores runs the test with both stores. MySQL and MariaDB get the same statements, and
+// they need most of the time, because every change of a table waits for the disk. So each of
+// them has one of the stores.
 func withStores(t *testing.T, test func(t *testing.T, d *target, store string)) {
-	for _, store := range []string{"files", "database"} {
+	for store, kind := range map[string]string{"files": "mariadb", "database": "mysql"} {
+		servers := slices.DeleteFunc(newest(h.MysqlConfigs), func(server h.DBConfig) bool {
+			return !strings.HasPrefix(server.Name, kind)
+		})
 		t.Run(store, func(t *testing.T) {
-			onEachKind(t, func(t *testing.T, d *target) { test(t, d, store) })
+			onDatabases(t, servers, newest(h.PostgresConfigs), func(t *testing.T, d *target) { test(t, d, store) })
 		})
 	}
 }
