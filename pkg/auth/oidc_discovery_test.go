@@ -250,3 +250,22 @@ func TestOIDCKeysChange(t *testing.T) {
 	time.Sleep(350 * time.Millisecond)
 	assert.Error(t, verify(first))
 }
+
+// Anyone can send tokens with unknown keys, so each of them must only write a short line.
+func TestOIDCLogOfUnknownKeys(t *testing.T) {
+	t.Parallel()
+	idp := oidctest.New(t)
+	provider := newOIDCProvider(t, idp, nil)
+	token := oidctest.RSAKey("made-up").Sign(idp.TokenClaims(nil))
+	_, err := newOIDCBrowser().verify(provider, token)
+	require.ErrorContains(t, err, "[401]")
+	require.Equal(t, 1, idp.Requests("/keys"))
+
+	browser := newOIDCBrowser()
+	_, err = browser.verify(provider, token)
+	require.ErrorContains(t, err, "[401]")
+	assert.Equal(t, 1, idp.Requests("/keys"))
+	assert.Contains(t, browser.logs(), "the keys were requested a moment ago")
+	assert.NotContains(t, browser.logs(), idp.URL)
+	assert.Less(t, len(browser.logs()), 140)
+}

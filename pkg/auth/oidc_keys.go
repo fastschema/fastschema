@@ -10,6 +10,8 @@ import (
 	"github.com/fastschema/fastschema/pkg/errors"
 )
 
+var errKeysDelay = errors.New("the keys were requested a moment ago")
+
 // oidcKeys are the keys of a provider. The key set of the library loads them again for
 // every token that it can not verify, and never forgets a key. Anyone can send tokens,
 // so both need a limit.
@@ -33,7 +35,13 @@ func newOIDCKeys(url string, limits oidcLimits) *oidcKeys {
 
 // VerifySignature implements oidc.KeySet.
 func (k *oidcKeys) VerifySignature(ctx context.Context, token string) ([]byte, error) {
-	return k.current().VerifySignature(ctx, token)
+	payload, err := k.current().VerifySignature(ctx, token)
+	if errors.Is(err, errKeysDelay) {
+		// Every made-up token leads here, so the log only gets the reason.
+		return nil, errKeysDelay
+	}
+
+	return payload, err
 }
 
 func (k *oidcKeys) current() *oidc.RemoteKeySet {
@@ -59,7 +67,7 @@ func (k *oidcKeys) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	k.mu.Unlock()
 	if wait {
-		return nil, errors.New("the keys were requested a moment ago")
+		return nil, errKeysDelay
 	}
 
 	return limitedTransport{}.RoundTrip(r)
