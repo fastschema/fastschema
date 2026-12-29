@@ -1,6 +1,7 @@
 package roles
 
 import (
+	"maps"
 	"net/url"
 	"testing"
 
@@ -112,4 +113,87 @@ func testDefaultRoleFlags(t *testing.T, a *testApp) {
 	_, err := db.Update[*fs.Role](t.Context(), a.DB(), map[string]any{"system": false}, []*db.Predicate{db.EQ("name", "User")})
 	require.NoError(t, err)
 	assert.False(t, a.flagsOf()["User"].System)
+}
+
+// testDefaultRoleRoot checks that the flag "root" can be taken back from the default roles
+// that do not begin with it, and from no other default role.
+func testDefaultRoleRoot(t *testing.T, a *testApp) {
+	ids := map[string]string{}
+	for _, role := range u.Must(db.Builder[*fs.Role](a.DB()).Get(t.Context())) {
+		ids[role.Name] = role.ID.String()
+	}
+	before := a.flagsOf()
+	bulk := "/api/content/role/update?filter="
+	put := func(path string, body map[string]any) int {
+		t.Helper()
+		status, _ := a.send("PUT", path, a.root, body)
+		return status
+	}
+	// The cache decides who is a root user.
+	assertFlags := func(want map[string]flags, msg ...any) {
+		t.Helper()
+		require.Equal(t, want, a.flagsOf(), msg...)
+		for _, role := range a.Roles() {
+			require.Equal(t, want[role.Name].Root, role.Root, msg...)
+		}
+		status, _ := a.send("GET", "/api/role", "", nil)
+		require.Equal(t, want["Guest"].Root, status == 200, msg...)
+	}
+	give := func(names ...string) map[string]flags {
+		t.Helper()
+		all := maps.Clone(before)
+		for _, name := range names {
+			require.Equal(t, 200, put("/api/role/"+ids[name], map[string]any{"root": true}))
+			all[name] = flags{Root: true, System: before[name].System}
+		}
+		assertFlags(all, "%v", names)
+		return all
+	}
+	assertFlags(before)
+
+	bodies := []map[string]any{
+		{"root": false}, {"$set": map[string]any{"root": false}}, {"$clear": map[string]any{"root": true}},
+		{"root": nil}, {"root": false, "system": true, "description": "New"},
+	}
+	for _, name := range []string{"Guest", "User"} {
+		for _, path := range []string{"/api/role/" + ids[name], "/api/content/role/" + ids[name], bulk + url.QueryEscape(`{"name":"`+name+`"}`)} {
+			for _, body := range bodies {
+				given := give(name)
+				require.Equal(t, 400, put(path, map[string]any{"root": false, "system": false}), path)
+				assertFlags(given, path)
+				require.Equal(t, 200, put(path, body), "%s %v", path, body)
+				assertFlags(before, "%s %v", path, body)
+			}
+		}
+	}
+
+	// One update of several roles.
+	given := give("Guest", "User", "reader")
+	for _, filter := range []string{`{}`, `{"root":true}`, `{"system":true}`, `{"name":{"$in":["Guest","Admin"]}}`, `{"users.username":"admin"}`} {
+		require.Equal(t, 400, put(bulk+url.QueryEscape(filter), map[string]any{"root": false}), filter)
+		assertFlags(given, filter)
+	}
+	require.Equal(t, 200, put(bulk+url.QueryEscape(`{"name":{"$in":["Guest","User","reader"]}}`), map[string]any{"root": false}))
+	assertFlags(before)
+
+	// The name in the database counts, not the new one.
+	rename := func(from, to string) {
+		t.Helper()
+		_, err := db.Update[*fs.Role](t.Context(), a.DB(), map[string]any{"name": to}, []*db.Predicate{db.EQ("name", from)})
+		require.NoError(t, err)
+		ids[to], before[to] = ids[from], before[from]
+		delete(before, from)
+	}
+	require.Equal(t, 400, put("/api/role/"+ids["Admin"], map[string]any{"name": "User", "root": false}))
+	require.Equal(t, 400, put("/api/content/role/"+ids["Admin"], map[string]any{"name": "Visitor", "root": false}))
+	assertFlags(before)
+	rename("Admin", "Owner")
+	rename("User", "Member")
+	given = give("Member")
+	for _, name := range []string{"Owner", "Member"} {
+		for _, path := range []string{"/api/role/" + ids[name], "/api/content/role/" + ids[name], bulk + url.QueryEscape(`{"name":"`+name+`"}`)} {
+			require.Equal(t, 400, put(path, map[string]any{"root": false}), path)
+			assertFlags(given, path)
+		}
+	}
 }

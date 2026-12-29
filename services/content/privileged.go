@@ -8,6 +8,7 @@ import (
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/relationaccess"
+	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 	fileservice "github.com/fastschema/fastschema/services/file"
 	roleservice "github.com/fastschema/fastschema/services/role"
@@ -167,26 +168,26 @@ func checkDefaultRoles(c fs.Context, model db.Model, data *entity.Entity, predic
 		return nil
 	}
 
-	hasFlag := func(flag string) (bool, error) {
+	withFlag := func(flag string) ([]string, error) {
 		defaultRoles := append([]*db.Predicate{db.EQ("system", true), db.EQ(flag, true)}, predicates...)
-		count, err := model.Query(defaultRoles...).Count(c, &db.QueryOption{})
+		roles, err := model.Query(defaultRoles...).Select("name").Get(c)
 		if err != nil {
-			return false, errors.InternalServerError().Wrap(err)
+			return nil, errors.InternalServerError().Wrap(err)
 		}
-		return count > 0, nil
+		return utils.Map(roles, func(role *entity.Entity) string { return role.GetString("name") }), nil
 	}
 
 	if changesField(data, entity.FieldDeletedAt) {
-		found, err := hasFlag("system")
+		names, err := withFlag("system")
 		if err != nil {
 			return err
 		}
-		if err := roleservice.CheckDelete(found); err != nil {
+		if err := roleservice.CheckDelete(len(names) > 0); err != nil {
 			return err
 		}
 	}
 
-	return roleservice.CheckFlags(data, hasFlag)
+	return roleservice.CheckFlags(data, withFlag)
 }
 
 // checkCreate is checkWrite for a new record. A record for a file that is already

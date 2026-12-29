@@ -19,19 +19,23 @@ func CheckDelete(system bool) error {
 }
 
 // CheckFlags refuses an update that takes the flag "system" or "root" from a default role.
-// The function hasFlag reports whether the update changes a default role that has the flag.
-// It is only called for a flag that does not stay true.
-func CheckFlags(data *entity.Entity, hasFlag func(flag string) (bool, error)) error {
+// "root" can be taken from the roles that do not begin with it, so that giving it to them
+// can be undone. The function withFlag returns the names of the default roles in the update
+// that have the flag. It is only called for a flag that does not stay true.
+func CheckFlags(data *entity.Entity, withFlag func(flag string) ([]string, error)) error {
 	for _, flag := range []string{"system", "root"} {
 		if !takesFlag(data, flag) {
 			continue
 		}
-		has, err := hasFlag(flag)
+		names, err := withFlag(flag)
 		if err != nil {
 			return err
 		}
-		if has {
-			return errors.BadRequest("Can't remove the flag %q from default roles", flag)
+		for _, name := range names {
+			if flag == "root" && (name == fs.RoleUser.Name || name == fs.RoleGuest.Name) {
+				continue
+			}
+			return errors.BadRequest("Can't remove the flag %q from the default role %s", flag, name)
 		}
 	}
 
@@ -39,8 +43,11 @@ func CheckFlags(data *entity.Entity, hasFlag func(flag string) (bool, error)) er
 }
 
 func checkRoleFlags(role *fs.Role, data *entity.Entity) error {
-	return CheckFlags(data, func(flag string) (bool, error) {
-		return role.System && (flag == "system" || role.Root), nil
+	return CheckFlags(data, func(flag string) ([]string, error) {
+		if role.System && (flag == "system" || role.Root) {
+			return []string{role.Name}, nil
+		}
+		return nil, nil
 	})
 }
 
