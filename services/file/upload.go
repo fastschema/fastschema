@@ -92,6 +92,9 @@ func (m *FileService) Upload(c fs.Context, _ any) (_ fs.Map, err error) {
 				c.Logger().Errorf("Error creating the link to a file: %s", err)
 			}
 		}
+		if err := m.addThumbnails(savedFile); err != nil {
+			c.Logger().Errorf("Error creating the links to thumbnails: %s", err)
+		}
 		uploadedFiles = append(uploadedFiles, savedFile)
 	}
 
