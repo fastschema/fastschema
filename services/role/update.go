@@ -24,7 +24,7 @@ func (rs *RoleService) Update(c fs.Context, _ any) (_ *fs.Role, err error) {
 	if updateRoleData == nil {
 		return nil, errors.BadRequest("The request has no body")
 	}
-	if err := checkNameIsText(updateRoleData); err != nil {
+	if err := checkName(updateRoleData); err != nil {
 		return nil, err
 	}
 	if err := checkSetsRoot(c, updateRoleData); err != nil {
@@ -39,30 +39,14 @@ func (rs *RoleService) Update(c fs.Context, _ any) (_ *fs.Role, err error) {
 	if err := checkRootRole(c, role); err != nil {
 		return nil, err
 	}
-	if err := checkRoleFlags(role, updateRoleData); err != nil {
+	if err := checkDefaultRole(role, updateRoleData); err != nil {
+		return nil, err
+	}
+	if err := checkDeletionTime(updateRoleData); err != nil {
 		return nil, err
 	}
 
 	return rs.UpdateRole(c, id, updateRoleData)
-}
-
-// checkNameIsText refuses a name of another type, which the database would change to a text.
-func checkNameIsText(data *entity.Entity) error {
-	blocks := []*entity.Entity{data}
-	for _, name := range []string{"$set", "$add"} {
-		if block, ok := data.Get(name).(*entity.Entity); ok {
-			blocks = append(blocks, block)
-		}
-	}
-	for _, block := range blocks {
-		if value := block.Get("name"); value != nil {
-			if _, isText := value.(string); !isText {
-				return errors.BadRequest("The name of a role must be a text")
-			}
-		}
-	}
-
-	return nil
 }
 
 func (rs *RoleService) UpdateRole(

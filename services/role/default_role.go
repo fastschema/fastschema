@@ -2,6 +2,7 @@ package roleservice
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
@@ -18,11 +19,22 @@ func CheckDelete(system bool) error {
 	return nil
 }
 
-// CheckFlags refuses an update that takes the flag "system" or "root" from a default role.
-// "root" can be taken from the roles that do not begin with it, so that giving it to them
-// can be undone. The function withFlag returns the names of the default roles in the update
-// that have the flag. It is only called for a flag that does not stay true.
-func CheckFlags(data *entity.Entity, withFlag func(flag string) ([]string, error)) error {
+// CheckDefaultRoles refuses an update that deletes a default role with a time of deletion,
+// or that takes the flag "system" or "root" from it. "root" can be taken from the roles that
+// do not begin with it, so that giving it to them can be undone. The function withFlag
+// returns the names of the default roles in the update that have the flag. It is only
+// called if the update can be refused.
+func CheckDefaultRoles(data *entity.Entity, withFlag func(flag string) ([]string, error)) error {
+	if changesDeletionTime(data) {
+		names, err := withFlag("system")
+		if err != nil {
+			return err
+		}
+		if err := CheckDelete(len(names) > 0); err != nil {
+			return err
+		}
+	}
+
 	for _, flag := range []string{"system", "root"} {
 		if !takesFlag(data, flag) {
 			continue
@@ -42,8 +54,8 @@ func CheckFlags(data *entity.Entity, withFlag func(flag string) ([]string, error
 	return nil
 }
 
-func checkRoleFlags(role *fs.Role, data *entity.Entity) error {
-	return CheckFlags(data, func(flag string) ([]string, error) {
+func checkDefaultRole(role *fs.Role, data *entity.Entity) error {
+	return CheckDefaultRoles(data, func(flag string) ([]string, error) {
 		if role.System && (flag == "system" || role.Root) {
 			return []string{role.Name}, nil
 		}
@@ -51,23 +63,41 @@ func checkRoleFlags(role *fs.Role, data *entity.Entity) error {
 	})
 }
 
-// takesFlag reports whether an update sets a flag to another value than true.
-func takesFlag(data *entity.Entity, flag string) bool {
-	if value, exists := data.Data().Get(flag); exists && !isTrue(value) {
-		return true
-	}
+// fieldChange is a value for a field in an update. The block is empty for a plain value.
+type fieldChange struct {
+	block string
+	value any
+}
 
-	for _, name := range []string{"$set", "$add", "$clear"} {
-		block, ok := data.Get(name).(*entity.Entity)
-		if !ok {
+func changesOf(data *entity.Entity, field string) []fieldChange {
+	changes := []fieldChange{}
+	for _, name := range []string{"", "$set", "$add", "$clear"} {
+		block, ok := data, true
+		if name != "" {
+			block, ok = data.Get(name).(*entity.Entity)
+		}
+		if !ok || block == nil {
 			continue
 		}
-		if value, exists := block.Data().Get(flag); exists && (name != "$set" || !isTrue(value)) {
-			return true
+		if value, exists := block.Data().Get(field); exists {
+			changes = append(changes, fieldChange{name, value})
 		}
 	}
 
-	return false
+	return changes
+}
+
+func changesDeletionTime(data *entity.Entity) bool {
+	return slices.ContainsFunc(changesOf(data, entity.FieldDeletedAt), func(change fieldChange) bool {
+		return change.value != nil || change.block == "$clear"
+	})
+}
+
+// takesFlag reports whether an update sets a flag to another value than true.
+func takesFlag(data *entity.Entity, flag string) bool {
+	return slices.ContainsFunc(changesOf(data, flag), func(change fieldChange) bool {
+		return change.block == "$add" || change.block == "$clear" || !isTrue(change.value)
+	})
 }
 
 // isTrue reports whether a value is stored as true. SQLite would store the text "true".

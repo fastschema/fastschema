@@ -54,7 +54,7 @@ func testDefaultRoleFlags(t *testing.T, a *testApp) {
 			{"description": "x", "$set": map[string]any{flag: false}}, {flag: true, "$set": map[string]any{flag: false}},
 			{flag: false, "$set": map[string]any{flag: true}},
 		}
-		for _, value := range []any{false, nil, 0, "false", "", "true"} {
+		for _, value := range []any{false, nil, 0, "false", "", "true", "1"} {
 			bodies = append(bodies, map[string]any{flag: value}, map[string]any{"$set": map[string]any{flag: value}})
 		}
 		return bodies

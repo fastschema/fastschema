@@ -177,17 +177,7 @@ func checkDefaultRoles(c fs.Context, model db.Model, data *entity.Entity, predic
 		return utils.Map(roles, func(role *entity.Entity) string { return role.GetString("name") }), nil
 	}
 
-	if changesField(data, entity.FieldDeletedAt) {
-		names, err := withFlag("system")
-		if err != nil {
-			return err
-		}
-		if err := roleservice.CheckDelete(len(names) > 0); err != nil {
-			return err
-		}
-	}
-
-	return roleservice.CheckFlags(data, withFlag)
+	return roleservice.CheckDefaultRoles(data, withFlag)
 }
 
 // checkCreate is checkWrite for a new record. A record for a file that is already
