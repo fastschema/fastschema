@@ -220,6 +220,25 @@ func TestPluginJobAfterReload(t *testing.T) {
 	require.Eventually(t, func() bool { return a.ok("GET", "/api/content/later", nil).get("total") == 2.0 }, 10*time.Second, 20*time.Millisecond)
 }
 
+// stepsDuring counts how many times the test can sleep for 10 milliseconds while the
+// function runs. On a busy computer, the steps also take longer.
+func stepsDuring(function func()) (steps int) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		function()
+	}()
+	for {
+		select {
+		case <-done:
+			return steps
+		default:
+			time.Sleep(10 * time.Millisecond)
+			steps++
+		}
+	}
+}
+
 func TestShutdownWithPluginJobs(t *testing.T) {
 	for name, function := range map[string]string{
 		"fetch":   "async () => { await fetch(base); }",
@@ -235,9 +254,11 @@ func TestShutdownWithPluginJobs(t *testing.T) {
 				config.DBConfig = &db.Config{Driver: "sqlite", Name: file, Logger: config.Logger}
 			}).start()
 			a.ok("POST", jobPath("run"), nil)
-			start := time.Now()
-			require.NoError(t, a.Shutdown())
-			assert.Less(t, time.Since(start), 5*time.Second)
+			// It waits for one second twice. The next longer waits of the app are ten times as
+			// long: the default for ShutdownTimeout and the time limit of the job.
+			var err error
+			assert.Less(t, stepsDuring(func() { err = a.Shutdown() }), 500)
+			require.NoError(t, err)
 			assert.Equal(t, 503, a.send("POST", jobPath("run"), a.root, nil).status)
 
 			other, err := fastschema.New(&fs.Config{

@@ -26,6 +26,7 @@ import (
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/pkg/zaplogger"
 	"github.com/fastschema/fastschema/plugins"
+	schemaservice "github.com/fastschema/fastschema/services/schema"
 	ts "github.com/fastschema/fastschema/services/tool"
 	"github.com/joho/godotenv"
 )
@@ -99,6 +100,7 @@ func (a *App) init() (err error) {
 	if err = a.createDBClient(); err != nil {
 		return err
 	}
+	schemaservice.WarnInvalidDefaults(a.Logger(), a.DB(), a.schemaBuilder.Schemas()...)
 
 	// An app that is not started with Start can also change content.
 	if !a.migrationsNeeded {

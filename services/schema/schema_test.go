@@ -136,6 +136,7 @@ type testApp struct {
 	disks     []fs.Disk
 	schemaDir string
 	reloadFn  func(*db.Changes) error
+	log       *logger.MockLogger
 }
 
 func (s *testApp) Schema(name string) *schema.Schema {
@@ -215,7 +216,8 @@ func createSchemaService(t *testing.T, config *testSchemaSeviceConfig) (
 		Root:    t.TempDir(),
 		BaseURL: "http://localhost:3000/files",
 	}}, t.TempDir()))
-	testApp := &testApp{sb: sb, db: db, schemaDir: schemaDir, disks: disks, reloadFn: reloadFn}
+	log := logger.CreateMockLogger(true)
+	testApp := &testApp{sb: sb, db: db, schemaDir: schemaDir, disks: disks, reloadFn: reloadFn, log: log}
 	schemaService := schemaservice.New(testApp)
 
 	resources := fs.NewResourcesManager()
@@ -245,7 +247,7 @@ func createSchemaService(t *testing.T, config *testSchemaSeviceConfig) (
 	assert.NoError(t, resources.Init())
 	restResolver := restfulresolver.NewRestfulResolver(&restfulresolver.ResolverConfig{
 		ResourceManager: resources,
-		Logger:          logger.CreateMockLogger(true),
+		Logger:          log,
 	})
 
 	return testApp, schemaService, restResolver.Server()

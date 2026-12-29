@@ -36,6 +36,9 @@ func (ss *SchemaService) Create(c fs.Context, newSchemaData *schema.Schema) (*sc
 	if err := newSchemaData.Validate(); err != nil {
 		return nil, invalidSchemaError(err)
 	}
+	if err := ss.checkDefaults(newSchemaData); err != nil {
+		return nil, err
+	}
 
 	updateSchemas[newSchemaData.Name] = newSchemaData
 	if err := ss.change(c, func(draft schemastore.Draft) error {

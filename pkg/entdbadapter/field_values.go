@@ -2,13 +2,14 @@ package entdbadapter
 
 import (
 	"database/sql/driver"
-	"time"
+	"strings"
 
 	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/sql"
 	"github.com/fastschema/fastschema/entity"
+	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
-	"github.com/ncruces/go-sqlite3"
+	"github.com/google/uuid"
 )
 
 // checkFieldValues returns an error if a value does not fit to the type of its field. It
@@ -18,7 +19,7 @@ func (m *Mutation) checkFieldValues(e *entity.Entity) error {
 		return nil
 	}
 
-	invalid := append(m.checkIntegers(e), m.checkTimes(e)...)
+	invalid := append(m.checkIntegers(e), m.checkReadable(e)...)
 	if block := updateBlock(e, "$add"); block != nil {
 		invalid = append(invalid, m.checkAmounts(block)...)
 	}
@@ -26,35 +27,28 @@ func (m *Mutation) checkFieldValues(e *entity.Entity) error {
 	return schema.NewInputError(schema.MergeInvalidFields(nil, invalid))
 }
 
-// checkAmounts refuses $add for times and UUIDs, which have no sum with a number. The
-// other types are up to the database: MySQL and SQLite add to a number in a text, for
-// example, and apps can depend on it.
+// checkAmounts refuses $add for times and UUIDs, which have no sum with a number, and for
+// booleans on PostgreSQL, which cannot add to them. The other types are up to the database:
+// MySQL and SQLite add to a number in a text, for example, and apps can depend on it.
 func (m *Mutation) checkAmounts(block *entity.Entity) (invalid []*schema.InvalidField) {
+	isPostgres := m.client.Dialect() == dialect.Postgres
 	for _, field := range m.model.schema.Fields {
-		isRefused := field.Type == schema.TypeTime || field.Type == schema.TypeUUID
-		if isRefused && getValue(block, field.Name).exists {
-			invalid = append(invalid, field.InvalidAmount())
-		}
-	}
-
-	return invalid
-}
-
-// checkTimes checks the values for the time fields of SQLite, which stores any value. The
-// other databases refuse what is no time.
-func (m *Mutation) checkTimes(e *entity.Entity) (invalid []*schema.InvalidField) {
-	if m.client.Dialect() != dialect.SQLite {
-		return nil
-	}
-
-	for _, field := range m.model.schema.Fields {
-		if field.Type != schema.TypeTime {
+		amount := getValue(block, field.Name)
+		if !amount.exists {
 			continue
 		}
-		for _, value := range getValues(e, field.Name) {
-			// Go code can use an SQL expression as a value.
-			if _, isSQL := value.value.(sql.Querier); value.exists && !isSQL && !isSQLiteTime(value.value) {
-				invalid = append(invalid, field.InvalidTime())
+		switch field.Type {
+		case schema.TypeTime, schema.TypeUUID:
+			invalid = append(invalid, field.InvalidAmount())
+		case schema.TypeBool:
+			if isPostgres {
+				invalid = append(invalid, field.InvalidAmount())
+			}
+		case schema.TypeFloat32, schema.TypeFloat64:
+			// The rules check the sum, too, with their own error.
+			if utils.IsNumber(amount.value) && !isReadable(m.client.Dialect(), field, amount.value) &&
+				len(field.CheckSum(nil, amount.value)) == 0 {
+				invalid = append(invalid, field.InvalidValue())
 			}
 		}
 	}
@@ -62,29 +56,49 @@ func (m *Mutation) checkTimes(e *entity.Entity) (invalid []*schema.InvalidField)
 	return invalid
 }
 
-// isSQLiteTime reports whether SQLite reads a value as a time again, or as null. Numbers
-// are seconds, parts of seconds or days. JSON only has times with four digits for the year.
-func isSQLiteTime(value any) bool {
-	value, err := driver.DefaultParameterConverter.ConvertValue(value)
-	if err != nil {
-		return false
+// checkReadable refuses the values that cannot be read again as the type of the field.
+func (m *Mutation) checkReadable(e *entity.Entity) (invalid []*schema.InvalidField) {
+	dialectName, blocks := m.client.Dialect(), []*entity.Entity{e}
+	if block := updateBlock(e, "$set"); block != nil {
+		blocks = append(blocks, block)
 	}
-
-	var t time.Time
-	switch v := value.(type) {
-	case nil:
-		return true
-	case bool:
-		return false // it would be stored as the first or second day
-	case string:
-		var ok bool
-		if t, ok = parseTime(v); !ok {
-			t, err = sqlite3.TimeFormatAuto.Decode(v)
+	for _, field := range m.model.schema.Fields {
+		if readable[field.Type] == nil {
+			continue
 		}
-	default:
-		t, err = sqlite3.TimeFormatAuto.Decode(v)
+		for _, block := range blocks {
+			value := getValue(block, field.Name)
+			// Go code can use an SQL expression as a value.
+			if _, isSQL := value.value.(sql.Querier); !value.exists || isSQL || isReadable(dialectName, field, value.value) {
+				continue
+			}
+			if id, ok := looseUUID(field, value.value); ok {
+				block.Set(field.Name, id)
+				continue
+			}
+			// The rules have their own error. They do not check the result of a setter.
+			if field.Setter == "" && len(field.CheckValue(value.value)) > 0 {
+				continue
+			}
+			invalid = append(invalid, field.InvalidValue())
+		}
 	}
-	year := t.UTC().Year()
 
-	return err == nil && year >= 0 && year <= 9999
+	return invalid
+}
+
+// looseUUID returns the UUID of a text with other hyphens than usual, or none. MariaDB can
+// store it, but MySQL and SQLite would not return a UUID.
+func looseUUID(field *schema.Field, value any) (id uuid.UUID, ok bool) {
+	if stored, err := driver.DefaultParameterConverter.ConvertValue(value); err == nil {
+		value = stored
+	}
+	text, isText := toText(value)
+	digits := strings.ReplaceAll(text, "-", "")
+	if field.Type != schema.TypeUUID || !isText || len(digits) != 32 {
+		return id, false
+	}
+	id, err := uuid.Parse(digits)
+
+	return id, err == nil
 }

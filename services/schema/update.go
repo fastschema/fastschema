@@ -2,9 +2,11 @@ package schemaservice
 
 import (
 	"fmt"
+	"reflect"
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/entdbadapter"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/hiddenschema"
 	"github.com/fastschema/fastschema/pkg/schemastore"
@@ -66,6 +68,9 @@ func (ss *SchemaService) Update(
 	if err := su.updateData.Data.ValidateRules(); err != nil {
 		return nil, invalidSchemaError(err)
 	}
+	if err := su.checkDefaults(ss.app.DB()); err != nil {
+		return nil, err
+	}
 
 	if su.updateData.Data.Name != su.currentSchema.Name {
 		if err := checkSchemaName(su.updateData.Data.Name); err != nil {
@@ -119,6 +124,32 @@ func (su *SchemaUpdate) discard(c fs.Context, cause error) {
 	if err := su.draft.Rollback(c, cause); err != nil {
 		c.Logger().Errorf("could not remove the draft of the schemas: %s", err.Error())
 	}
+}
+
+// checkDefaults refuses the new and the changed defaults that new records could not be read
+// with. One that the schema already has does not prevent other changes.
+func (su *SchemaUpdate) checkDefaults(client db.Client) error {
+	if client == nil {
+		return nil
+	}
+
+	updated := su.updateData.Data
+	names := map[string]string{}
+	for _, rename := range su.updateData.RenameFields {
+		if rename != nil {
+			names[rename.To] = rename.From
+		}
+	}
+	errs := utils.Filter(entdbadapter.InvalidDefaults(client.Dialect(), updated), func(err *schema.FieldError) bool {
+		name := err.Field
+		if from, ok := names[name]; ok {
+			name = from
+		}
+		field, current := updated.Field(err.Field), su.currentSchema.Field(name)
+		return current == nil || current.Type != field.Type || !reflect.DeepEqual(current.Default, field.Default)
+	})
+
+	return invalidDefaults(updated, errs)
 }
 
 func (su *SchemaUpdate) update() (err error) {
