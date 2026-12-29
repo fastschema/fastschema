@@ -3,8 +3,10 @@ package entdbadapter
 import (
 	"strings"
 
+	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/sql"
 	"github.com/fastschema/fastschema/entity"
+	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 	"github.com/google/uuid"
 )
@@ -24,14 +26,29 @@ func (m *Mutation) checkFieldValues(e *entity.Entity) error {
 	return schema.NewInputError(schema.MergeInvalidFields(nil, invalid))
 }
 
-// checkAmounts refuses $add for times and UUIDs, which have no sum with a number. The
-// other types are up to the database: MySQL and SQLite add to a number in a text, for
-// example, and apps can depend on it.
+// checkAmounts refuses $add for times and UUIDs, which have no sum with a number, and for
+// booleans on PostgreSQL, which cannot add to them. The other types are up to the database:
+// MySQL and SQLite add to a number in a text, for example, and apps can depend on it.
 func (m *Mutation) checkAmounts(block *entity.Entity) (invalid []*schema.InvalidField) {
+	isPostgres := m.client.Dialect() == dialect.Postgres
 	for _, field := range m.model.schema.Fields {
-		isRefused := field.Type == schema.TypeTime || field.Type == schema.TypeUUID
-		if isRefused && getValue(block, field.Name).exists {
+		amount := getValue(block, field.Name)
+		if !amount.exists {
+			continue
+		}
+		switch field.Type {
+		case schema.TypeTime, schema.TypeUUID:
 			invalid = append(invalid, field.InvalidAmount())
+		case schema.TypeBool:
+			if isPostgres {
+				invalid = append(invalid, field.InvalidAmount())
+			}
+		case schema.TypeFloat32, schema.TypeFloat64:
+			// The rules check the sum, too, with their own error.
+			if utils.IsNumber(amount.value) && !isReadable(m.client.Dialect(), field, amount.value) &&
+				len(field.CheckSum(nil, amount.value)) == 0 {
+				invalid = append(invalid, field.InvalidValue())
+			}
 		}
 	}
 

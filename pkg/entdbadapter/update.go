@@ -179,7 +179,7 @@ func (m *Mutation) processUpdateFields(entAdapter EntAdapter, e *entity.Entity) 
 		}
 	}
 
-	m.addIntegerSums()
+	m.addSums()
 
 	return nil
 }
@@ -248,7 +248,9 @@ func (m *Mutation) ProcessFieldAdd(entAdapter EntAdapter, k string, v any) error
 		spec := &sqlgraph.FieldSpec{Column: c.entColumn.Name, Type: c.entColumn.Type, Value: v}
 		if c.field.Type.IsInteger() {
 			spec.Value = wholeAmount(v)
-			m.integerSums = append(m.integerSums, spec)
+		}
+		if hasSumLimit(c.field.Type) {
+			m.sums = append(m.sums, spec)
 		} else {
 			m.updateSpec.Fields.Add = append(m.updateSpec.Fields.Add, spec)
 		}

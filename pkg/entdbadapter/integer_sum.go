@@ -13,28 +13,57 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// addIntegerSums adds the sums to the statement, after the new values.
-func (m *Mutation) addIntegerSums() {
-	fields, dialectName := &m.updateSpec.Fields, m.client.Dialect()
-	for _, sum := range m.integerSums {
+// addSums adds the sums of integers, floats and booleans to the statement, after the new
+// values. The statement fails if a field cannot have the sum.
+func (m *Mutation) addSums() {
+	fields := &m.updateSpec.Fields
+	for _, sum := range m.sums {
 		column := sql.Table(m.updateSpec.Node.Table).C(sum.Column)
-		switch {
-		case dialectName == dialect.SQLite:
-			fields.Set = append(fields.Set, &sqlgraph.FieldSpec{
-				Column: sum.Column, Type: sum.Type, Value: sqliteSum(column, sum.Value),
-			})
-		case dialectName == dialect.MySQL && m.model.schema.Field(sum.Column).Type == schema.TypeUint:
-			fields.Add = append(fields.Add, &sqlgraph.FieldSpec{
-				Column: sum.Column, Type: sum.Type, Value: mysqlAmount(column, sum.Value),
-			})
-		case dialectName == dialect.Postgres:
-			fields.Add = append(fields.Add, &sqlgraph.FieldSpec{
-				Column: sum.Column, Type: sum.Type, Value: postgresAmount(sum.Value),
-			})
-		default:
-			fields.Add = append(fields.Add, sum)
+		field := &sqlgraph.FieldSpec{Column: sum.Column, Type: sum.Type, Value: sum.Value}
+		fieldType := m.model.schema.Field(sum.Column).Type
+		switch m.client.Dialect() {
+		case dialect.SQLite:
+			field.Value = sqliteSum(column, sum.Value, fieldType)
+			fields.Set = append(fields.Set, field)
+			continue
+		case dialect.MySQL:
+			if limit, ok := mysqlLimits[fieldType]; ok {
+				field.Value = mysqlAmount(column, sum.Value, limit)
+			}
+		case dialect.Postgres:
+			if fieldType.IsInteger() {
+				field.Value = postgresAmount(sum.Value)
+			}
 		}
+		fields.Add = append(fields.Add, field)
 	}
+}
+
+// hasSumLimit reports whether the sum for a field is checked in the statement.
+func hasSumLimit(fieldType schema.FieldType) bool {
+	_, ok := sqliteLimits[fieldType]
+	return ok || fieldType.IsInteger()
+}
+
+const float32Range = " BETWEEN -3.4028235677973362e38 AND 3.4028235677973362e38"
+
+// sqliteLimits has the conditions for a sum by the type of the field. Integers have
+// another one.
+var sqliteLimits = map[schema.FieldType]string{
+	schema.TypeBool:    " IN (0, 1)",
+	schema.TypeFloat32: float32Range,
+	schema.TypeFloat64: " BETWEEN -1.7976931348623157e308 AND 1.7976931348623157e308",
+}
+
+// mysqlLimits has the text before and after a sum. It is zero for a sum that the field can
+// have, and otherwise makes the sum too large for the column, which then refuses it. The
+// column of a boolean rounds the sum, that of a float32 is a double, and that of a uint
+// holds numbers up to 2^64-1, which are read as int64. The other columns have the limits
+// of their fields.
+var mysqlLimits = map[schema.FieldType][2]string{
+	schema.TypeBool:    {"ROUND(", ") IN (0, 1), 0, 1000)"},
+	schema.TypeFloat32: {"", float32Range + ", 0, 1.7e308) * 2"},
+	schema.TypeUint:    {"", " > 9223372036854775807, 9223372036854775808, 0)"},
 }
 
 func writeSum(b *sql.Builder, column string, amount any) {
@@ -42,26 +71,28 @@ func writeSum(b *sql.Builder, column string, amount any) {
 	b.WriteString(" + ").Arg(amount)
 }
 
-// sqliteSum makes the statement fail for a sum beyond 64 bits, for which SQLite would
-// store a float: abs has no result for the smallest integer.
-func sqliteSum(column string, amount any) sql.Querier {
+// sqliteSum makes the statement fail for a sum that the field cannot have: abs has no
+// result for the smallest integer. SQLite stores a float for a sum beyond 64 bits.
+func sqliteSum(column string, amount any, fieldType schema.FieldType) sql.Querier {
+	function, limit := "", sqliteLimits[fieldType]
+	if limit == "" {
+		function, limit = "typeof", " = 'integer'"
+	}
+
 	return sql.ExprFunc(func(b *sql.Builder) {
-		b.WriteString("CASE typeof(")
-		writeSum(b, column, amount)
-		b.WriteString(") WHEN 'integer' THEN ")
+		b.WriteString("CASE WHEN " + function)
+		b.Wrap(func(b *sql.Builder) { writeSum(b, column, amount) })
+		b.WriteString(limit + " THEN ")
 		writeSum(b, column, amount)
 		b.WriteString(" ELSE abs(-9223372036854775807 - 1) END")
 	})
 }
 
-// mysqlAmount is what is added to a uint field. Its column holds sums up to 2^64-1, but
-// they are read as int64, so a larger one than 2^63-1 would break every list. The second
-// part makes such a sum too large for the column, which then refuses it.
-func mysqlAmount(column string, amount any) sql.Querier {
+func mysqlAmount(column string, amount any, limit [2]string) sql.Querier {
 	return sql.ExprFunc(func(b *sql.Builder) {
-		b.Arg(amount).WriteString(" + IF(")
+		b.Arg(amount).WriteString(" + IF(" + limit[0])
 		writeSum(b, column, amount)
-		b.WriteString(" > 9223372036854775807, 9223372036854775808, 0)")
+		b.WriteString(limit[1])
 	})
 }
 
@@ -74,10 +105,14 @@ func postgresAmount(amount any) sql.Querier {
 // sumError returns the error for the client if a sum is too large.
 func (m *Mutation) sumError(err error) error {
 	var invalid []*schema.InvalidField
-	for _, sum := range m.integerSums {
-		if isSumTooLarge(err, sum.Column) {
-			field := m.model.schema.Field(sum.Column)
+	for _, sum := range m.sums {
+		if !isSumTooLarge(err, sum.Column) {
+			continue
+		}
+		if field := m.model.schema.Field(sum.Column); field.Type.IsInteger() {
 			invalid = append(invalid, field.InvalidRange(integerColumn(m.client.Dialect(), field.Type)))
+		} else {
+			invalid = append(invalid, field.InvalidValue())
 		}
 	}
 	if invalid == nil {

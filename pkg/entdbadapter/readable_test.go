@@ -68,5 +68,12 @@ func TestReadableValuesWithRules(t *testing.T) {
 			}
 		}
 	}
+	for amount, status := range map[float64]int{math.NaN(): 422, math.Inf(-1): 422, math.Inf(1): 400} {
+		_, err := model.Mutation().Where(db.EQ("id", id)).Update(ctx, entity.New().Set("$add", entity.New().Set("price", amount)))
+		invalid := schema.AsValidationError(err)
+		if assert.NotNil(t, invalid, "%v: %v", amount, err) {
+			assert.Equal(t, status, invalid.Status, "%v", amount)
+		}
+	}
 	assert.Equal(t, 1, utils.Must(model.Query().Count(ctx)))
 }

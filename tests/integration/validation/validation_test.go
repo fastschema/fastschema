@@ -86,6 +86,7 @@ func runTests(t *testing.T, clients []h.DBClient) {
 		t.Run(client.Name+"/amounts", func(t *testing.T) { testAmounts(t, client.C) })
 		t.Run(client.Name+"/times", func(t *testing.T) { testTimes(t, client.C) })
 		t.Run(client.Name+"/field types", func(t *testing.T) { testFieldTypes(t, client) })
+		t.Run(client.Name+"/limited sums", func(t *testing.T) { testLimitedSums(t, client) })
 	}
 }
 
