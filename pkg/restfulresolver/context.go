@@ -126,7 +126,12 @@ func (c *Context) IP() string {
 	return c.ctx.IP()
 }
 
+// Body returns the body of the request. A compressed body is decompressed.
 func (c *Context) Body() ([]byte, error) {
+	if err := c.decodeBody(); err != nil {
+		return nil, err
+	}
+
 	return c.ctx.Body(), nil
 }
 
@@ -135,7 +140,10 @@ func (c *Context) Payload() (*entity.Entity, error) {
 		return c.entity, nil
 	}
 
-	body := c.ctx.Body()
+	body, err := c.Body()
+	if err != nil {
+		return nil, err
+	}
 	if len(body) == 0 {
 		return nil, nil
 	}
@@ -159,7 +167,12 @@ func (c *Context) Payload() (*entity.Entity, error) {
 }
 
 func (c *Context) BodyParser(out any) error {
-	if err := rejectExprInBody(c.ctx.Body()); err != nil {
+	body, err := c.Body()
+	if err != nil {
+		return err
+	}
+
+	if err := rejectExprInBody(body); err != nil {
 		return err
 	}
 
@@ -167,6 +180,10 @@ func (c *Context) BodyParser(out any) error {
 }
 
 func (c *Context) FormValue(key string, defaultValue ...string) string {
+	if err := c.decodeBody(); err != nil {
+		return c.ctx.Query(key, defaultValue...)
+	}
+
 	return c.ctx.FormValue(key, defaultValue...)
 }
 
@@ -339,6 +356,10 @@ func (c *Context) Bind(v any) error {
 
 // Files opens the uploaded files. Their readers are closed with fs.File.Close.
 func (c *Context) Files() (_ []*fs.File, err error) {
+	if err := c.decodeBody(); err != nil {
+		return nil, err
+	}
+
 	form, err := c.ctx.MultipartForm()
 	if err != nil {
 		return nil, err
