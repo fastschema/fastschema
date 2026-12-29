@@ -90,15 +90,15 @@ func (u *undoPlan) make(planned []*db.RenameItem) error {
 
 	skip := len(utils.Filter(planned, func(item *db.RenameItem) bool { return item.Type == "table" })) - doneTables
 	for _, item := range slices.Backward(planned) {
-		if item.Type != "table" {
-			err = u.column(item)
-		} else if skip > 0 {
+		switch {
+		case item.Type != "table":
+			u.column(item)
+		case skip > 0:
 			skip--
-		} else {
-			err = u.renameTable(item)
-		}
-		if err != nil {
-			return err
+		default:
+			if err := u.renameTable(item); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -136,14 +136,14 @@ func (u *undoPlan) renameTable(item *db.RenameItem) error {
 	return nil
 }
 
-func (u *undoPlan) column(item *db.RenameItem) error {
+func (u *undoPlan) column(item *db.RenameItem) {
 	table := u.table(item.SchemaNamespace)
 	if table == nil {
-		return nil
+		return
 	}
 	column, ok := table.Column(item.To)
 	if !ok {
-		return nil
+		return
 	}
 
 	// The migration can have added a new column with the old name. The app may have written
@@ -164,8 +164,6 @@ func (u *undoPlan) column(item *db.RenameItem) error {
 	}
 	u.renameColumn(table, column, item.From)
 	u.done = append(u.done, item)
-
-	return nil
 }
 
 func (u *undoPlan) renameColumn(table *atlasSchema.Table, column *atlasSchema.Column, name string) {
