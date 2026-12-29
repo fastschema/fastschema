@@ -7,7 +7,7 @@ import (
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
-	"github.com/fastschema/fastschema/pkg/utils"
+	"github.com/fastschema/fastschema/pkg/schemastore"
 	"github.com/fastschema/fastschema/schema"
 )
 
@@ -54,13 +54,15 @@ func (ss *SchemaService) Import(c fs.Context, _ any) (fs.Map, error) {
 	defer ss.mu.Unlock()
 
 	for name := range newSchemas {
-		if utils.IsFileExists(ss.app.SchemaBuilder().SchemaFile(name)) {
+		if exists, err := ss.store().Has(c, name); err != nil {
+			return nil, errors.InternalServerError().Wrap(err)
+		} else if exists {
 			return nil, errors.BadRequest("schema already exists in current system")
 		}
 	}
 
-	if err := ss.change(c, func(dir string) error {
-		if err := saveSchemas(dir, newSchemas); err != nil {
+	if err := ss.change(c, func(draft schemastore.Draft) error {
+		if err := saveSchemas(draft, newSchemas); err != nil {
 			return err
 		}
 
@@ -77,7 +79,7 @@ func (ss *SchemaService) Import(c fs.Context, _ any) (fs.Map, error) {
 			}
 		}
 
-		return saveSchemas(dir, changed)
+		return saveSchemas(draft, changed)
 	}); err != nil {
 		return nil, err
 	}

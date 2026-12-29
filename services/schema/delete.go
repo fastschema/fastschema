@@ -1,12 +1,10 @@
 package schemaservice
 
 import (
-	"os"
-	"path/filepath"
-
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/hiddenschema"
+	"github.com/fastschema/fastschema/pkg/schemastore"
 )
 
 func (ss *SchemaService) Delete(c fs.Context, _ any) (fs.Map, error) {
@@ -27,14 +25,14 @@ func (ss *SchemaService) Delete(c fs.Context, _ any) (fs.Map, error) {
 		return nil, errors.BadRequest("system schema '%s' cannot be deleted", schemaName)
 	}
 
-	if err := ss.change(c, func(dir string) error {
+	if err := ss.change(c, func(draft schemastore.Draft) error {
 		for _, s := range ss.removeRelationsTo(schemaName) {
-			if err := s.SaveToFile(filepath.Join(dir, s.Name+".json")); err != nil {
+			if err := draft.Save(s); err != nil {
 				return errors.InternalServerError().Wrap(err)
 			}
 		}
 
-		if err := os.Remove(filepath.Join(dir, schemaName+".json")); err != nil {
+		if err := draft.Remove(schemaName); err != nil {
 			return errors.InternalServerError().Wrap(err)
 		}
 

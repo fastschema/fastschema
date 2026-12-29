@@ -2,11 +2,10 @@ package schemaservice
 
 import (
 	stderrors "errors"
-	"path/filepath"
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
-	"github.com/fastschema/fastschema/pkg/utils"
+	"github.com/fastschema/fastschema/pkg/schemastore"
 	"github.com/fastschema/fastschema/schema"
 )
 
@@ -18,7 +17,9 @@ func (ss *SchemaService) Create(c fs.Context, newSchemaData *schema.Schema) (*sc
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 
-	if utils.IsFileExists(ss.app.SchemaBuilder().SchemaFile(newSchemaData.Name)) {
+	if exists, err := ss.store().Has(c, newSchemaData.Name); err != nil {
+		return nil, errors.InternalServerError().Wrap(err)
+	} else if exists {
 		return nil, errors.BadRequest("schema already exists")
 	}
 
@@ -34,8 +35,8 @@ func (ss *SchemaService) Create(c fs.Context, newSchemaData *schema.Schema) (*sc
 	}
 
 	updateSchemas[newSchemaData.Name] = newSchemaData
-	if err := ss.change(c, func(dir string) error {
-		return saveSchemas(dir, updateSchemas)
+	if err := ss.change(c, func(draft schemastore.Draft) error {
+		return saveSchemas(draft, updateSchemas)
 	}); err != nil {
 		return nil, err
 	}
@@ -52,9 +53,9 @@ func invalidSchemaError(err error) error {
 	return errors.UnprocessableEntity(err.Error())
 }
 
-func saveSchemas(dir string, schemas map[string]*schema.Schema) error {
+func saveSchemas(draft schemastore.Draft, schemas map[string]*schema.Schema) error {
 	for _, s := range schemas {
-		if err := s.SaveToFile(filepath.Join(dir, s.Name+".json")); err != nil {
+		if err := draft.Save(s); err != nil {
 			return errors.InternalServerError("could not save schema")
 		}
 	}

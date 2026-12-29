@@ -21,6 +21,7 @@ import (
 	"github.com/fastschema/fastschema/pkg/openapi"
 	"github.com/fastschema/fastschema/pkg/outbound"
 	rs "github.com/fastschema/fastschema/pkg/restfulresolver"
+	"github.com/fastschema/fastschema/pkg/schemastore"
 	"github.com/fastschema/fastschema/plugins"
 	"github.com/fastschema/fastschema/schema"
 	"github.com/fastschema/fastschema/services"
@@ -51,6 +52,7 @@ type App struct {
 	schemasDir       string
 	migrationDir     string
 	pluginsDir       string
+	schemaStore      schemastore.Store
 	schemaBuilder    *schema.Builder
 	restResolver     *rs.RestfulResolver
 	resources        *fs.ResourcesManager
@@ -273,6 +275,11 @@ func (a *App) SchemaBuilder() *schema.Builder {
 	return a.schemaBuilder
 }
 
+// SchemaStore returns where the schemas are read from and written to.
+func (a *App) SchemaStore() schemastore.Store {
+	return a.schemaStore
+}
+
 func (a *App) DB() db.Client {
 	a.clientMu.RLock()
 	defer a.clientMu.RUnlock()
@@ -354,7 +361,7 @@ func (a *App) Reload(ctx context.Context, dbChanges *db.Changes) (err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	newSchemaBuilder, err := a.newSchemaBuilder()
+	newSchemaBuilder, err := a.newSchemaBuilder(ctx)
 	if err != nil {
 		return err
 	}

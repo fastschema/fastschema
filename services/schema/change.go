@@ -2,13 +2,12 @@ package schemaservice
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/hiddenschema"
+	"github.com/fastschema/fastschema/pkg/schemastore"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 	"golang.org/x/text/cases"
@@ -33,12 +32,11 @@ func checkSchemaName(name string) error {
 	return nil
 }
 
-// change edits the schema files and reloads the app. The files are restored if
-// the new schemas are invalid or the app can't be reloaded with them.
+// change edits the schemas and reloads the app. They are restored if the new schemas are
+// invalid or the app can't be reloaded with them.
 // The caller must hold ss.mu.
-func (ss *SchemaService) change(c fs.Context, edit func(dir string) error) (err error) {
-	dir := ss.app.SchemaBuilder().Dir()
-	backup, err := readSchemaFiles(dir)
+func (ss *SchemaService) change(c fs.Context, edit func(draft schemastore.Draft) error) (err error) {
+	draft, err := ss.store().NewDraft(c, schemastore.DraftOptions{})
 	if err != nil {
 		return errors.InternalServerError().Wrap(err)
 	}
@@ -48,7 +46,7 @@ func (ss *SchemaService) change(c fs.Context, edit func(dir string) error) (err 
 		if err == nil {
 			return
 		}
-		if e := restoreSchemaFiles(dir, backup); e != nil {
+		if e := draft.Rollback(c); e != nil {
 			c.Logger().Errorf("could not restore the schema files: %s", e.Error())
 			return
 		}
@@ -59,12 +57,12 @@ func (ss *SchemaService) change(c fs.Context, edit func(dir string) error) (err 
 		}
 	}()
 
-	if err = edit(dir); err != nil {
+	if err = edit(draft); err != nil {
 		return err
 	}
 
 	// Find mistakes before the database is changed.
-	builder, err := schema.NewBuilderFromDir(dir, ss.app.SystemSchemas()...)
+	builder, err := draft.Builder(ss.app.SystemSchemas()...)
 	if err != nil {
 		return err
 	}
@@ -72,6 +70,10 @@ func (ss *SchemaService) change(c fs.Context, edit func(dir string) error) (err 
 		return err
 	}
 	if err = checkJunctionTables(ss.app.SchemaBuilder(), builder); err != nil {
+		return err
+	}
+
+	if err = draft.Commit(c, nil); err != nil {
 		return err
 	}
 
@@ -95,45 +97,6 @@ func checkJunctionTables(current, updated *schema.Builder) error {
 	for _, conflict := range updated.JunctionTableConflicts() {
 		if !known[conflict.Message] {
 			return errors.BadRequest(conflict.Message)
-		}
-	}
-
-	return nil
-}
-
-func readSchemaFiles(dir string) (map[string][]byte, error) {
-	names, err := filepath.Glob(filepath.Join(dir, "*.json"))
-	if err != nil {
-		return nil, err
-	}
-
-	files := make(map[string][]byte, len(names))
-	for _, name := range names {
-		if files[name], err = os.ReadFile(name); err != nil {
-			return nil, err
-		}
-	}
-
-	return files, nil
-}
-
-func restoreSchemaFiles(dir string, files map[string][]byte) error {
-	names, err := filepath.Glob(filepath.Join(dir, "*.json"))
-	if err != nil {
-		return err
-	}
-
-	for _, name := range names {
-		if _, ok := files[name]; !ok {
-			if err := os.Remove(name); err != nil {
-				return err
-			}
-		}
-	}
-
-	for name, data := range files {
-		if err := os.WriteFile(name, data, 0600); err != nil {
-			return err
 		}
 	}
 

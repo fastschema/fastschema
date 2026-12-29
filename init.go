@@ -22,6 +22,7 @@ import (
 	"github.com/fastschema/fastschema/pkg/mailer"
 	"github.com/fastschema/fastschema/pkg/rclonefs"
 	"github.com/fastschema/fastschema/pkg/restfulresolver"
+	"github.com/fastschema/fastschema/pkg/schemastore"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/pkg/zaplogger"
 	"github.com/fastschema/fastschema/plugins"
@@ -880,12 +881,13 @@ func (a *App) createAuthProviders() (err error) {
 }
 
 func (a *App) createSchemaBuilder() (err error) {
-	a.schemaBuilder, err = a.newSchemaBuilder()
+	a.schemaStore = schemastore.NewFiles(a.schemasDir)
+	a.schemaBuilder, err = a.newSchemaBuilder(context.Background())
 	return err
 }
 
-func (a *App) newSchemaBuilder() (*schema.Builder, error) {
-	builder, err := schema.NewBuilderFromDir(a.schemasDir, a.SystemSchemas()...)
+func (a *App) newSchemaBuilder(ctx context.Context) (*schema.Builder, error) {
+	builder, err := a.schemaStore.Builder(ctx, a.SystemSchemas()...)
 	if err != nil {
 		return nil, err
 	}

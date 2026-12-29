@@ -5,12 +5,10 @@ import (
 	"bytes"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
-	"github.com/fastschema/fastschema/pkg/utils"
 )
 
 type SchemasExport struct {
@@ -22,10 +20,17 @@ func (ss *SchemaService) Export(c fs.Context, schemasExport *SchemasExport) (any
 		return nil, errors.BadRequest("schemas is required")
 	}
 
+	store := ss.store()
 	schemasIsNotExist := make([]string, 0)
 	for _, sc := range *schemasExport.Schemas {
-		currentSchemaFile := fmt.Sprintf("%s/%s.json", ss.app.SchemaBuilder().Dir(), sc)
-		if checkSchemaName(sc) != nil || !utils.IsFileExists(currentSchemaFile) {
+		exists := false
+		if checkSchemaName(sc) == nil {
+			var err error
+			if exists, err = store.Has(c, sc); err != nil {
+				return nil, errors.InternalServerError().Wrap(err)
+			}
+		}
+		if !exists {
 			schemasIsNotExist = append(schemasIsNotExist, sc)
 		}
 	}
@@ -38,9 +43,7 @@ func (ss *SchemaService) Export(c fs.Context, schemasExport *SchemasExport) (any
 	// Create a new zip archive
 	zipWriter := zip.NewWriter(buffer)
 	for _, schema := range *schemasExport.Schemas {
-		schemaFile := fmt.Sprintf("%s/%s.json", ss.app.SchemaBuilder().Dir(), schema)
-		// Read the file content
-		data, err := os.ReadFile(schemaFile)
+		data, err := store.Read(c, schema)
 		if err != nil {
 			return nil, err
 		}
