@@ -27,6 +27,10 @@ func (m *Mutation) addIntegerSums() {
 			fields.Add = append(fields.Add, &sqlgraph.FieldSpec{
 				Column: sum.Column, Type: sum.Type, Value: mysqlAmount(column, sum.Value),
 			})
+		case dialectName == dialect.Postgres:
+			fields.Add = append(fields.Add, &sqlgraph.FieldSpec{
+				Column: sum.Column, Type: sum.Type, Value: postgresAmount(sum.Value),
+			})
 		default:
 			fields.Add = append(fields.Add, sum)
 		}
@@ -59,6 +63,12 @@ func mysqlAmount(column string, amount any) sql.Querier {
 		writeSum(b, column, amount)
 		b.WriteString(" > 9223372036854775807, 9223372036854775808, 0)")
 	})
+}
+
+// postgresAmount has a type for all amounts. Without it, the driver would refuse an amount
+// that is too large for the column before the database can compute the sum.
+func postgresAmount(amount any) sql.Querier {
+	return sql.ExprFunc(func(b *sql.Builder) { b.Arg(amount).WriteString("::bigint") })
 }
 
 // sumError returns the error for the client if a sum is too large.

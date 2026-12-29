@@ -79,6 +79,25 @@ func testIntegerLimits(t *testing.T, client db.Client) {
 		}
 	}
 
+	// The amount can be larger than the column, the sum decides.
+	if _, limited := largest["medium"]; limited {
+		id := u.Must(model.Create(h.Ctx(), entity.New().Set("title", "Shirt").Set("medium", 1)))
+		change := func(amount any) error {
+			_, err := model.Mutation().Where(db.EQ("id", id)).
+				Update(h.Ctx(), entity.New().Set("$add", entity.New().Set("medium", amount)))
+			return err
+		}
+		stored := func() any { return u.Must(model.Query(db.EQ("id", id)).First(h.Ctx())).Get("medium") }
+		for _, amount := range []any{3000000000, 3e9, -3e9, int64(math.MaxInt64), int64(math.MinInt64)} {
+			assertLimit(change(amount), "medium")
+		}
+		assert.EqualValues(t, 1, stored())
+		require.NoError(t, change(-2147483649))
+		assert.EqualValues(t, math.MinInt32, stored())
+		require.NoError(t, change(int64(math.MaxUint32)))
+		assert.EqualValues(t, math.MaxInt32, stored())
+	}
+
 	// Nothing is stored that can not be read again.
 	tooLarge := uint64(math.MaxInt64 + 1)
 	_, err := model.Create(h.Ctx(), entity.New().Set("title", "Shirt").Set("visits", tooLarge))
