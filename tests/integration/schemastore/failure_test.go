@@ -149,9 +149,9 @@ func TestResultIsStoredLater(t *testing.T) {
 		client := d.connect(t)
 		defer client.Close()
 
-		// The lock of the row starts as soon as the renames are stored.
+		// The lock of the row starts as soon as the renames are done.
 		locked := make(chan *lock, 1)
-		go func() { locked <- lockPending(client, "%planned%") }()
+		go func() { locked <- lockPending(client, "%renamed%") }()
 		done := make(chan error, 1)
 		go func() { done <- a.update("note", variants()[1], "title", "headline") }()
 		held := <-locked
@@ -165,8 +165,13 @@ func TestResultIsStoredLater(t *testing.T) {
 	})
 }
 
-// Without the renames in the database, the next start could not undo them.
-func TestRenamesThatCannotBeStored(t *testing.T) {
+// Without the renames in the database, or not knowing that they are done, the next start could
+// not undo them.
+func TestRenamesThatCannotBeStored(t *testing.T) { testLockedRenames(t, "%") }
+
+func TestDoneRenamesThatCannotBeStored(t *testing.T) { testLockedRenames(t, "%planned%") }
+
+func testLockedRenames(t *testing.T, changes string) {
 	onEachKind(t, func(t *testing.T, d *target) {
 		if d.name == "sqlite" {
 			t.Skip("its only writer would wait for the migration")
@@ -176,7 +181,7 @@ func TestRenamesThatCannotBeStored(t *testing.T) {
 		client := d.connect(t)
 		defer client.Close()
 		locked := make(chan *lock, 1)
-		go func() { locked <- lockPending(client, "%") }()
+		go func() { locked <- lockPending(client, changes) }()
 		done := make(chan error, 1)
 		go func() { done <- a.update("note", variants()[1], "title", "headline") }()
 		held := <-locked
