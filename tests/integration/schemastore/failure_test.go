@@ -45,11 +45,12 @@ func TestFailedChange(t *testing.T) {
 	})
 }
 
-// breakMigrations makes a table that the namespace "memos" collides with.
+// breakMigrations makes a view that the namespace "memos" collides with. The migration does
+// not see it, so only the statement fails.
 func (d *target) breakMigrations(t *testing.T) (repair func()) {
 	t.Helper()
-	d.exec(t, "CREATE TABLE memos (x INT)")
-	return func() { d.exec(t, "DROP TABLE memos") }
+	d.exec(t, "CREATE VIEW memos AS SELECT 1 AS x")
+	return func() { d.exec(t, "DROP VIEW memos") }
 }
 
 // An interrupted change that cannot be completed must not keep the app from starting.
@@ -148,9 +149,9 @@ func TestResultIsStoredLater(t *testing.T) {
 		client := d.connect(t)
 		defer client.Close()
 
-		// The lock of the row starts as soon as the change is stored.
+		// The lock of the row starts as soon as the renames are stored.
 		locked := make(chan *lock, 1)
-		go func() { locked <- lockPending(client) }()
+		go func() { locked <- lockPending(client, "%planned%") }()
 		done := make(chan error, 1)
 		go func() { done <- a.update("note", variants()[1], "title", "headline") }()
 		held := <-locked
@@ -164,17 +165,41 @@ func TestResultIsStoredLater(t *testing.T) {
 	})
 }
 
+// Without the renames in the database, the next start could not undo them.
+func TestRenamesThatCannotBeStored(t *testing.T) {
+	onAllDatabases(t, func(t *testing.T, d *target) {
+		if d.name == "sqlite" {
+			t.Skip("its only writer would wait for the migration")
+		}
+		a := d.start(t, appDir(t, map[string]string{"note": noteJSON}), "database")
+		a.add("note", "title", "first")
+		client := d.connect(t)
+		defer client.Close()
+		locked := make(chan *lock, 1)
+		go func() { locked <- lockPending(client, "%") }()
+		done := make(chan error, 1)
+		go func() { done <- a.update("note", variants()[1], "title", "headline") }()
+		held := <-locked
+		require.NotNil(t, held)
+		time.AfterFunc(17*time.Second, held.release)
+		require.ErrorContains(t, <-done, "storing the renames")
+		assert.Equal(t, []string{"first"}, a.values("note", "title"))
+		assert.NoError(t, a.create(tagJSON))
+		assert.Equal(t, []string{"1 import applied", "2 api failed", "3 api applied"}, a.versions())
+	})
+}
+
 type lock struct{ release func() }
 
-// lockPending waits for the pending version and locks its row.
-func lockPending(client db.Client) *lock {
+// lockPending waits for the pending version with these changes and locks its row.
+func lockPending(client db.Client, changes string) *lock {
 	for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(time.Millisecond) {
 		tx, err := client.DB().BeginTx(context.Background(), nil)
 		if err != nil {
 			return nil
 		}
 		version := 0
-		if tx.QueryRow("SELECT version FROM _schema_versions WHERE state = 'pending' FOR UPDATE").Scan(&version) == nil {
+		if tx.QueryRow("SELECT version FROM _schema_versions WHERE state = 'pending' AND changes LIKE '"+changes+"' FOR UPDATE").Scan(&version) == nil {
 			return &lock{release: func() { _ = tx.Rollback() }}
 		}
 		_ = tx.Rollback()

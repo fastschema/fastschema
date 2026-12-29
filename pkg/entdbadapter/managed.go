@@ -60,6 +60,7 @@ type managedObjects struct {
 	declared map[managedKey]string
 	existing map[managedKey]bool // before the migration
 	changed  map[managedKey]bool // dropped, or the type is changed
+	created  []string            // tables, and columns as "table.column"
 }
 
 // loadManagedObjects does not fail if the table is not available: the app may use
@@ -196,7 +197,11 @@ func (m *managedObjects) diff(ctx context.Context) entSchema.DiffHook {
 				return nil, err
 			}
 
+			m.created = nil
 			for _, change := range changes {
+				if add, ok := change.(*atlasSchema.AddTable); ok {
+					m.created = append(m.created, add.T.Name)
+				}
 				modify, ok := change.(*atlasSchema.ModifyTable)
 				if !ok {
 					continue
@@ -256,6 +261,8 @@ func (m *managedObjects) collect(current, desired *atlasSchema.Schema) {
 func (m *managedObjects) collectChanges(modify *atlasSchema.ModifyTable) {
 	for _, change := range modify.Changes {
 		switch change := change.(type) {
+		case *atlasSchema.AddColumn:
+			m.created = append(m.created, modify.T.Name+"."+change.C.Name)
 		case *atlasSchema.DropIndex:
 			m.changed[managedKey{modify.T.Name, managedIndex, change.I.Name}] = true
 		case *atlasSchema.DropForeignKey:

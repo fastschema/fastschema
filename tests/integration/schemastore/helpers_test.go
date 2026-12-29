@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +24,8 @@ import (
 	"github.com/fastschema/fastschema/schema"
 	schemaservice "github.com/fastschema/fastschema/services/schema"
 	h "github.com/fastschema/fastschema/tests/integration/helpers"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -48,36 +51,53 @@ var slots sync.Map
 // onAllDatabases runs the test with an empty database of every kind.
 func onAllDatabases(t *testing.T, test func(t *testing.T, d *target)) {
 	t.Parallel()
-	run := func(name string, create func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient) {
+	run := func(name string, create func(t *testing.T) db.Config) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			slot, _ := slots.LoadOrStore(name, make(chan struct{}, 3))
 			slot.(chan struct{}) <- struct{}{}
 			t.Cleanup(func() { <-slot.(chan struct{}) })
-			dir := filepath.Join(t.TempDir(), "migrations")
-			require.NoError(t, os.MkdirAll(dir, 0o755))
-			// Only a client creates the database. Its table is of no interest.
-			empty := u.Must(schema.NewBuilderFromSchemas("", nil))
-			client := create(t, empty, dir).C
-			config := *client.Config()
-			require.NoError(t, client.Close())
-			test(t, &target{name: name, config: config})
+			test(t, &target{name: name, config: create(t)})
 		})
 	}
 
-	run("sqlite", func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient {
-		return h.NewSQLiteClient(t, "sqlite", filepath.Join(t.TempDir(), "schemas.db"), migrationDir, sb)
+	run("sqlite", func(t *testing.T) db.Config {
+		return db.Config{Driver: "sqlite", Name: filepath.Join(t.TempDir(), "schemas.db")}
 	})
-	for _, config := range h.MysqlConfigs {
-		run(config.Name, func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient {
-			return h.NewMySQLClient(t, config, sb, migrationDir)
+	for _, server := range h.MysqlConfigs {
+		run(server.Name, func(t *testing.T) db.Config {
+			return newDatabase(t, db.Config{
+				Driver: "mysql", Name: "mysql", User: "root", Pass: "123", Host: "127.0.0.1", Port: strconv.Itoa(server.Port),
+			}, "DROP DATABASE %s", " CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
 		})
 	}
-	for _, config := range h.PostgresConfigs {
-		run(config.Name, func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient {
-			return h.NewPostgresClient(t, config, sb, migrationDir)
+	for _, server := range h.PostgresConfigs {
+		run(server.Name, func(t *testing.T) db.Config {
+			return newDatabase(t, db.Config{
+				Driver: "pgx", Name: "postgres", User: "postgres", Pass: "123", Host: "127.0.0.1", Port: strconv.Itoa(server.Port),
+			}, "DROP DATABASE %s WITH (FORCE)", "")
 		})
 	}
+}
+
+// newDatabase creates a database that no other test has, and removes it after the test. The
+// host is an address: with "localhost", every connection to PostgreSQL is much slower on
+// Windows.
+func newDatabase(t *testing.T, server db.Config, drop, options string) db.Config {
+	t.Helper()
+	config := server
+	config.Name = "fastschema_schemastore_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	exec := func(statements ...string) {
+		admin := (&target{config: server}).connect(t)
+		defer admin.Close()
+		for _, statement := range statements {
+			_, err := admin.DB().Exec(statement)
+			assert.NoError(t, err, statement)
+		}
+	}
+	exec("CREATE DATABASE " + config.Name + options)
+	t.Cleanup(func() { exec(fmt.Sprintf(drop, config.Name)) })
+	return config
 }
 
 // appDir returns a directory for an app with these schema files.

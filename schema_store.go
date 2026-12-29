@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
@@ -68,7 +69,7 @@ func (a *App) openSchemaDatabase(ctx context.Context, options schemastore.Option
 		err = a.schemaImport.open(ctx, a, store, client)
 	} else if err = store.Open(ctx, client); err == nil {
 		a.schemaBuilder, err = a.newSchemaBuilder(ctx)
-		if _, canGiveUp := store.Resume(); err != nil && canGiveUp {
+		if err != nil && store.Interrupted() {
 			if err = store.GiveUp(ctx, err); err == nil {
 				a.schemaBuilder, err = a.newSchemaBuilder(ctx)
 			}
@@ -114,32 +115,42 @@ func (a *App) startSchemaDatabase() error {
 		return errors.New("the schemas are not in the database")
 	}
 
+	err := a.migrateToStored(ctx, store)
+	if files := store.OtherFiles(); err != nil && len(files) > 0 {
+		return fmt.Errorf("%w. The files in %s differ from the schemas in the database: %s. If the files are "+
+			`the right ones, for example after a change with an older version of the app, run "fastschema schema import"`,
+			err, a.schemasDir, strings.Join(files, ", "))
+	}
+
+	return err
+}
+
+func (a *App) migrateToStored(ctx context.Context, store *schemastore.Database) error {
 	if draft := store.ImportDraft(); draft != nil {
 		if err := draft.Commit(ctx, nil); err != nil {
 			return err
 		}
-		if err := a.migrateSchemas(ctx, nil); err != nil {
+		if err := a.migrateSchemas(ctx, store.Changes(nil)); err != nil {
 			return errors.Join(err, a.undoImport(ctx, store, draft, err))
 		}
 		return store.Migrated(ctx, a.DB())
 	}
 
 	manual := a.schemaImport == nil && a.usesManualMigrations()
-	changes, canGiveUp := store.Resume()
+	changes := store.Changes(nil)
 	if changes == nil && manual {
 		return a.startWithoutMigration(ctx, store)
 	}
 
 	err := a.migrateSchemas(ctx, changes)
-	if err != nil && canGiveUp {
+	if err != nil && store.Interrupted() {
 		if e := store.GiveUp(ctx, err); e != nil {
 			return errors.Join(err, e)
 		}
 		if a.schemaBuilder, err = a.newSchemaBuilder(ctx); err != nil {
 			return err
 		}
-		changes, _ = store.Resume()
-		err = a.migrateSchemas(ctx, changes)
+		err = a.migrateSchemas(ctx, store.Changes(nil))
 	}
 	if err != nil {
 		return err
@@ -156,7 +167,7 @@ func (a *App) undoImport(ctx context.Context, store *schemastore.Database, draft
 	if a.schemaBuilder, err = a.newSchemaBuilder(ctx); err != nil {
 		return err
 	}
-	if err := a.migrateSchemas(ctx, nil); err != nil {
+	if err := a.migrateSchemas(ctx, store.Changes(nil)); err != nil {
 		return err
 	}
 
@@ -241,7 +252,7 @@ func (a *App) finishSchemas() error {
 		return nil
 	}
 
-	if !store.IsStored() {
+	if store.Version() == 0 {
 		err := store.Migrated(context.Background(), a.DB())
 		if errors.Is(err, schemastore.ErrNoTable) {
 			return fmt.Errorf(`SCHEMA_STORE=database needs a table: %w. Create it with "fastschema migration generate `+

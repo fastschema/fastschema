@@ -42,11 +42,12 @@ type Database struct {
 	current *state         // what the app uses
 	loaded  *state         // what the last call of Builder returned
 	change  *change        // the version of this process that is not finished
-	undo    *db.Changes    // the renames of an interrupted change that is given up
 	draft   *databaseDraft // see OpenImport
 	source  string         // of the first version
 	base    int64          // the last version, of any state, when loaded was read
 	written Set            // the copy that this process has written
+
+	otherFiles []string // see OtherFiles
 }
 
 var _ Store = (*Database)(nil)
@@ -231,7 +232,8 @@ func (s *Database) Close() {
 	s.change = nil
 }
 
-// Version returns the number of the current version.
+// Version returns the number of the current version. It is 0 until Migrated has stored the
+// schemas of the files.
 func (s *Database) Version() int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()

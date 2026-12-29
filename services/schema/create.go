@@ -16,6 +16,9 @@ func (ss *SchemaService) Create(c fs.Context, newSchemaData *schema.Schema) (*sc
 
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
+	if err := ss.finishRollback(c); err != nil {
+		return nil, err
+	}
 
 	if exists, err := ss.store().Has(c, newSchemaData.Name); err != nil {
 		return nil, errors.InternalServerError().Wrap(err)

@@ -46,6 +46,15 @@ func tableOf(client db.Client) *table {
 	return &table{db: client.DB(), dialect: client.Dialect()}
 }
 
+// createdBy returns what the last migration of the client has added.
+func createdBy(client db.Client) []string {
+	if creator, ok := client.(interface{ Created() []string }); ok {
+		return creator.Created()
+	}
+
+	return nil
+}
+
 // tableExists returns false for a client that cannot tell.
 func tableExists(ctx context.Context, client db.Client) (bool, error) {
 	inspector, ok := client.(interface {
@@ -130,6 +139,16 @@ func (t *table) previous(ctx context.Context, number int64) (*version, error) {
 
 func (t *table) last(ctx context.Context) (*version, error) {
 	return t.find(ctx, sql.GT("version", 0))
+}
+
+// ends returns the last version of any state and the current one. Both can be nil.
+func (t *table) ends(ctx context.Context) (last, current *version, err error) {
+	if last, err = t.last(ctx); err != nil || last == nil || last.State == StateApplied {
+		return last, last, err
+	}
+	current, err = t.current(ctx)
+
+	return last, current, err
 }
 
 func (t *table) get(ctx context.Context, number int64) (*version, error) {

@@ -380,6 +380,9 @@ func (a *App) Reload(ctx context.Context, dbChanges *db.Changes) (err error) {
 		return err
 	}
 
+	if a.schemaStore != nil {
+		dbChanges = a.schemaStore.Changes(dbChanges)
+	}
 	newDB, err := reloadClient(ctx, a.DB(), a.config.DBConfig, newSchemaBuilder, dbChanges)
 	if err != nil {
 		return err

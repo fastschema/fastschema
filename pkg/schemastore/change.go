@@ -18,7 +18,7 @@ import (
 type change struct {
 	version     int64
 	set         Set // nil if the stored one cannot be used
-	changes     *db.Changes
+	changes     storedChanges
 	interrupted bool // by the end of another process
 
 	// state is pending until the migration has a result. After that, the change only waits
@@ -41,6 +41,9 @@ type storedChanges struct {
 	RenameTables     []*db.RenameItem `json:"rename_tables,omitempty"`
 	RenameFields     []*db.RenameItem `json:"rename_fields,omitempty"`
 	RemovedJunctions []string         `json:"removed_junctions,omitempty"`
+	// Planned are the renames that the migration does. They are stored before the first one,
+	// because the others do not tell what was already done or is not possible.
+	Planned []*db.RenameItem `json:"planned,omitempty"`
 }
 
 // databaseDraft is a draft in memory.
@@ -59,6 +62,9 @@ func (s *Database) NewDraft(ctx context.Context, options DraftOptions) (Draft, e
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if err := s.unfinished(); err != nil {
+		return nil, err
+	}
 	if s.change != nil && (s.change.state == StatePending || !s.tryFinish(ctx)) {
 		return nil, fserrors.ServiceUnavailable("The last change of the schemas is not finished yet. Try it again later, or restart the app to finish it")
 	}
@@ -78,11 +84,7 @@ func (s *Database) NewDraft(ctx context.Context, options DraftOptions) (Draft, e
 // checkCurrent returns the number of the last version, or an error if another process has
 // changed the schemas.
 func (s *Database) checkCurrent(ctx context.Context) (int64, error) {
-	last, err := s.table.last(ctx)
-	if err != nil {
-		return 0, err
-	}
-	stored, err := s.table.current(ctx)
+	last, stored, err := s.table.ends(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -150,9 +152,10 @@ func (d *databaseDraft) Commit(ctx context.Context, changes *db.Changes) error {
 	if changes == nil {
 		changes = &db.Changes{}
 	}
-	text, err := json.Marshal(storedChanges{
+	stored := storedChanges{
 		RenameTables: changes.RenameTables, RenameFields: changes.RenameFields, RemovedJunctions: changes.RemovedJunctions,
-	})
+	}
+	text, err := json.Marshal(stored)
 	if err != nil {
 		return err
 	}
@@ -166,7 +169,7 @@ func (d *databaseDraft) Commit(ctx context.Context, changes *db.Changes) error {
 	} else if err != nil {
 		return err
 	}
-	s.begin(&change{version: row.Version, set: d.set, changes: changes})
+	s.begin(&change{version: row.Version, set: d.set, changes: stored})
 	d.committed = true
 	if d == s.draft {
 		s.loaded = &state{version: row.Version, set: d.set}

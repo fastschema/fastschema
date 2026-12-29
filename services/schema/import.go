@@ -52,6 +52,9 @@ func (ss *SchemaService) Import(c fs.Context, _ any) (fs.Map, error) {
 
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
+	if err := ss.finishRollback(c); err != nil {
+		return nil, err
+	}
 
 	for name := range newSchemas {
 		if exists, err := ss.store().Has(c, name); err != nil {

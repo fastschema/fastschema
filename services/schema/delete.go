@@ -10,6 +10,9 @@ import (
 func (ss *SchemaService) Delete(c fs.Context, _ any) (fs.Map, error) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
+	if err := ss.finishRollback(c); err != nil {
+		return nil, err
+	}
 
 	schemaName := c.Arg("name")
 	currentSchema, err := ss.app.SchemaBuilder().Schema(schemaName)

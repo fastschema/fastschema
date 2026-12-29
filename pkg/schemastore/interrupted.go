@@ -60,15 +60,10 @@ func (s *Database) takeOver(ctx context.Context) (*version, error) {
 func (s *Database) resume(ctx context.Context, v *version) error {
 	set, err := s.table.schemas(ctx, v)
 	stored := storedChanges{}
-	// They are also needed to undo the renames.
 	if e := json.Unmarshal([]byte(v.Changes), &stored); e != nil && err == nil {
 		err = &BadVersionError{Version: v.Version, Err: fmt.Errorf("its renames: %w", e)}
 	}
-	changes := &db.Changes{
-		RenameTables: stored.RenameTables, RenameFields: stored.RenameFields, RemovedJunctions: stored.RemovedJunctions,
-		Resumed: true,
-	}
-	s.begin(&change{version: v.Version, set: set, changes: changes, interrupted: true})
+	s.begin(&change{version: v.Version, set: set, changes: stored, interrupted: true})
 	if err == nil {
 		s.loaded = &state{version: v.Version, set: set}
 		s.options.Logger.Warn(fmt.Sprintf(
@@ -85,21 +80,16 @@ func (s *Database) resume(ctx context.Context, v *version) error {
 	return s.giveUp(ctx, err)
 }
 
-// Resume returns the renames that the migration of the start needs because of an
-// interrupted change, or nil. The change can be given up if it cannot be completed.
-func (s *Database) Resume() (changes *db.Changes, canGiveUp bool) {
+// Interrupted reports whether the loaded schemas are the ones of an interrupted change. It
+// can be given up if it cannot be completed.
+func (s *Database) Interrupted() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.change != nil && s.change.interrupted && !s.change.abandoned {
-		return s.change.changes, true
-	}
-
-	return s.undo, false
+	return s.change != nil && s.change.interrupted && !s.change.abandoned
 }
 
 // GiveUp stops the interrupted change and goes back to the schemas from before.
-// Resume then returns the renames that undo those of the change.
 func (s *Database) GiveUp(ctx context.Context, cause error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -109,9 +99,12 @@ func (s *Database) GiveUp(ctx context.Context, cause error) error {
 
 func (s *Database) giveUp(ctx context.Context, cause error) error {
 	c := s.change
-	s.undo = c.changes.Reverse()
+	renames := "It has renamed nothing"
+	if len(c.changes.Planned) > 0 {
+		renames = "These renames are undone if they were done: " + db.DescribeRenames(c.changes.Planned)
+	}
 	s.options.Logger.Errorf("schemas: the interrupted change to version %d cannot be completed: %v. "+
-		"The app uses the version from before", c.version, cause)
+		"The app uses the version from before. %s", c.version, cause, renames)
 	c.abandon(cause)
 
 	stored, err := s.table.current(ctx)

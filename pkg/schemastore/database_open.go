@@ -68,6 +68,7 @@ func (s *Database) Open(ctx context.Context, client db.Client) error {
 		return nil
 	}
 	s.loaded = &state{version: current.Version, set: set}
+	s.compareFiles()
 
 	return nil
 }
@@ -89,15 +90,6 @@ func (s *Database) openFiles() error {
 	s.loaded = &state{set: files}
 
 	return nil
-}
-
-// IsStored reports whether the current schemas are in the database. If not, they are the
-// ones of the files, which Migrated stores.
-func (s *Database) IsStored() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	return s.current != nil
 }
 
 // HasCurrent reports whether the loaded schemas are a version in the database.

@@ -5,7 +5,6 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/hiddenschema"
@@ -54,7 +53,7 @@ func (ss *SchemaService) change(c fs.Context, edit func(draft schemastore.Draft)
 			return
 		}
 		if reloading {
-			_ = ss.reloadRestored(c, nil)
+			_ = ss.reloadRestored(c)
 		}
 	}()
 
@@ -92,19 +91,40 @@ const (
 	reloadPause = time.Second
 )
 
-// reloadRestored goes back to the schemas from before a change. If the change failed
-// because of a lost connection, the next one can work.
-func (ss *SchemaService) reloadRestored(c fs.Context, changes *db.Changes) (err error) {
+// reloadRestored goes back to the schemas from before a change. The migration undoes its
+// renames, but not if it has lost the connection. Then the next one can work.
+func (ss *SchemaService) reloadRestored(c fs.Context) (err error) {
 	for try := 1; ; try++ {
-		if err = ss.app.Reload(c, changes); err == nil {
+		if err = ss.app.Reload(c, nil); err == nil {
 			return nil
 		}
 		if try == reloadTries {
-			c.Logger().Errorf("could not reload the restored schemas, restart the app: %s", err.Error())
-			return err
+			break
 		}
 		time.Sleep(reloadPause)
 	}
+
+	if unfinished := ss.store().Unfinished(); unfinished != nil {
+		c.Logger().Errorf("could not reload the restored schemas: %s. %s", err.Error(), unfinished.Error())
+	} else {
+		c.Logger().Errorf("could not reload the restored schemas, restart the app: %s", err.Error())
+	}
+
+	return err
+}
+
+// finishRollback completes the way back from an earlier change before a new one begins.
+func (ss *SchemaService) finishRollback(c fs.Context) error {
+	unfinished := ss.store().Unfinished()
+	if unfinished == nil {
+		return nil
+	}
+	if err := ss.app.Reload(c, nil); err != nil {
+		c.Logger().Errorf("could not reload the restored schemas: %s", err.Error())
+		return unfinished
+	}
+
+	return nil
 }
 
 func userID(c fs.Context) string {

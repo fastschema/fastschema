@@ -37,6 +37,9 @@ func (ss *SchemaService) Update(
 ) (_ *schema.Schema, err error) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
+	if err := ss.finishRollback(c); err != nil {
+		return nil, err
+	}
 
 	su := &SchemaUpdate{
 		updateData:           updateData,
@@ -53,10 +56,8 @@ func (ss *SchemaService) Update(
 		return nil, errors.NotFound("schema %s not found", su.currentSchema.Name)
 	}
 
-	for _, rename := range su.updateData.RenameTables {
-		if rename != nil && (hiddenschema.IsTable(rename.From) || hiddenschema.IsTable(rename.To)) {
-			return nil, errors.BadRequest("The table '%s' cannot be renamed to '%s'", rename.From, rename.To)
-		}
+	if err := checkRenames(c, ss.app.DB(), su.updateData); err != nil {
+		return nil, err
 	}
 
 	if su.updateData.Data == nil {
@@ -103,8 +104,7 @@ func (ss *SchemaService) Update(
 			return nil, errors.InternalServerError().Wrap(e)
 		}
 
-		// The migration undoes its renames, but not if it has lost the connection.
-		if e := ss.reloadRestored(c, changes.Reverse()); e != nil {
+		if e := ss.reloadRestored(c); e != nil {
 			return nil, errors.InternalServerError().Wrap(e)
 		}
 

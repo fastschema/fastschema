@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fastschema/fastschema/db"
@@ -18,6 +19,11 @@ import (
 type Files struct {
 	dir    string
 	copies *copies // nil if there are none
+
+	mu      sync.Mutex
+	change  bool             // a draft is committed, but the database is not migrated yet
+	planned []*db.RenameItem // by the migration for this change
+	undo    []*db.RenameItem // of a change that was rolled back
 }
 
 var _ Store = (*Files)(nil)
@@ -42,8 +48,15 @@ func (f *Files) Read(_ context.Context, name string) ([]byte, error) {
 // NewDraft returns a draft that edits the files in place, or a copy of them if they are
 // needed as a backup.
 func (f *Files) NewDraft(_ context.Context, options DraftOptions) (Draft, error) {
+	if err := f.Unfinished(); err != nil {
+		return nil, err
+	}
 	if options.Backup {
-		return newCopiedFiles(f.dir)
+		draft, err := newCopiedFiles(f.dir)
+		if err != nil {
+			return nil, err
+		}
+		return &filesDraft{Draft: draft, files: f}, nil
 	}
 
 	backup, err := readFiles(f.dir)
@@ -51,7 +64,7 @@ func (f *Files) NewDraft(_ context.Context, options DraftOptions) (Draft, error)
 		return nil, err
 	}
 
-	return &editedFiles{dir: f.dir, backup: backup}, nil
+	return &filesDraft{Draft: &editedFiles{dir: f.dir, backup: backup}, files: f}, nil
 }
 
 func schemaFile(dir, name string) string {

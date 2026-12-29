@@ -1,29 +1,21 @@
 package db
 
-// Reverse returns the renames that go back to the names from before the changes, also if
-// only some of them were done. The content of a table that keeps its new name would look
-// lost.
-func (c *Changes) Reverse() *Changes {
-	if c == nil {
-		return nil
-	}
+import (
+	"fmt"
+	"strings"
+)
 
-	back := &Changes{Undo: true}
-	names := map[string]string{}
-	for _, rename := range c.RenameTables {
-		names[rename.From] = rename.To
-		item := *rename
-		item.From, item.To = rename.To, rename.From
-		back.RenameTables = append(back.RenameTables, &item)
-	}
-	for _, rename := range c.RenameFields {
-		item := *rename
-		item.From, item.To = rename.To, rename.From
-		if table, ok := names[rename.SchemaNamespace]; ok {
-			item.SchemaNamespace = table
+// DescribeRenames lists the renames by the new names, for a message about tables that may
+// still have them.
+func DescribeRenames(renames []*RenameItem) string {
+	parts := []string{}
+	for _, rename := range renames {
+		if rename.Type == "table" {
+			parts = append(parts, fmt.Sprintf("table %s (before: %s)", rename.To, rename.From))
+		} else {
+			parts = append(parts, fmt.Sprintf("column %s of %s (before: %s)", rename.To, rename.SchemaNamespace, rename.From))
 		}
-		back.RenameFields = append(back.RenameFields, &item)
 	}
 
-	return back
+	return strings.Join(parts, ", ")
 }

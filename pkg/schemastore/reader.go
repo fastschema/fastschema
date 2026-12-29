@@ -69,11 +69,7 @@ func ReadStatus(ctx context.Context, client db.Client, dir string) (*Status, err
 	}
 	if exists {
 		table := tableOf(client)
-		last, err := table.last(ctx)
-		if err != nil {
-			return nil, err
-		}
-		current, err := table.current(ctx)
+		last, current, err := table.ends(ctx)
 		if err != nil {
 			return nil, err
 		}

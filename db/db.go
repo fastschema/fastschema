@@ -143,9 +143,12 @@ type Changes struct {
 	// Resumed is set if an earlier migration with these changes was interrupted, so some
 	// of them can already be done.
 	Resumed bool
-	// Undo is set if the changes are the way back from a migration that did not end, see
-	// Reverse. Then a table or column that still has its old name was not renamed.
-	Undo bool
+	// Planned is called with all renames of the migration before its first statement. An
+	// error stops it.
+	Planned func(renames []*RenameItem) error
+	// Undo has the planned renames of an earlier migration that did not end. The migration
+	// first undoes the ones that were done.
+	Undo []*RenameItem
 }
 
 type Config struct {

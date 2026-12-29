@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/fastschema/fastschema/schema"
 )
 
 // MaxSize is the limit for the JSON of all schemas of a version, in bytes.
@@ -119,6 +121,13 @@ func (s Set) same(other Set, name string) bool {
 	return s.has(name) && other.has(name) && bytes.Equal(compacted(s[name]), compacted(other[name]))
 }
 
+// notIn returns the names of the schemas that are not the same in one of the other sets.
+func (s Set) notIn(others ...Set) []string {
+	return slices.DeleteFunc(s.names(), func(name string) bool {
+		return slices.ContainsFunc(others, func(other Set) bool { return s.same(other, name) })
+	})
+}
+
 func compacted(content []byte) []byte {
 	text := &bytes.Buffer{}
 	if err := json.Compact(text, content); err != nil {
@@ -126,6 +135,27 @@ func compacted(content []byte) []byte {
 	}
 
 	return text.Bytes()
+}
+
+// usedNames returns the tables and columns that belong to a schema of both sets. A column is
+// written as "table.column".
+func (s Set) usedNames(other Set, names []string) []string {
+	used := map[string]bool{}
+	for _, name := range s.names() {
+		before, after := &schema.Schema{}, &schema.Schema{}
+		if !other.has(name) || json.Unmarshal(s[name], before) != nil || json.Unmarshal(other[name], after) != nil ||
+			before.Namespace != after.Namespace {
+			continue
+		}
+		used[before.Namespace] = true
+		for _, field := range before.Fields {
+			if after.HasField(field.Name) {
+				used[before.Namespace+"."+field.Name] = true
+			}
+		}
+	}
+
+	return slices.DeleteFunc(slices.Clone(names), func(name string) bool { return !used[name] })
 }
 
 // Difference has the names of the schemas that differ.
@@ -181,11 +211,7 @@ func (s Set) WriteDir(dir string, previous Set) (backup string, replaced []strin
 		return "", nil, err
 	}
 
-	for _, name := range files.names() {
-		if !files.same(s, name) && !files.same(previous, name) {
-			replaced = append(replaced, name)
-		}
-	}
+	replaced = files.notIn(s, previous)
 	if len(replaced) > 0 {
 		backup = newBackupDir(dir)
 		if err := os.MkdirAll(backup, 0755); err != nil {

@@ -22,39 +22,48 @@ func planRenames(
 	changes *db.Changes,
 	first ...atlasSchema.Change,
 ) (*atlasMigrate.Plan, error) {
+	plan, err := renameChanges(ctx, migrateDriver, changes, first...)
+	if err != nil || len(plan) == 0 {
+		return nil, err
+	}
+
+	return planChanges(ctx, migrateDriver, plan)
+}
+
+// renameChanges refuses what the database would refuse, because MySQL cannot undo the
+// statements before that at once, and undoRenames relies on it.
+func renameChanges(
+	ctx context.Context,
+	migrateDriver atlasMigrate.Driver,
+	changes *db.Changes,
+	first ...atlasSchema.Change,
+) ([]atlasSchema.Change, error) {
 	names := []string{}
 	for _, c := range changes.RenameFields {
 		names = append(names, c.SchemaNamespace)
 	}
 	for _, c := range changes.RenameTables {
-		names = append(names, c.From)
-		if changes.Resumed || changes.Undo {
-			names = append(names, c.To)
-		}
+		names = append(names, c.From, c.To)
 	}
-	if len(names) == 0 && len(first) == 0 {
-		return nil, nil
+	if len(names) == 0 {
+		return first, nil
 	}
 
-	current := &atlasSchema.Schema{}
-	if len(names) > 0 {
-		var err error
-		current, err = migrateDriver.InspectSchema(ctx, "", &atlasSchema.InspectOptions{Tables: utils.Unique(names)})
-		if err != nil {
-			return nil, err
-		}
+	current, err := migrateDriver.InspectSchema(ctx, "", &atlasSchema.InspectOptions{Tables: utils.Unique(names)})
+	if err != nil {
+		return nil, err
 	}
 
-	plan := first
+	plan := slices.Clone(first)
+	used, unused := map[string]bool{}, map[string]bool{} // by the renames of the plan
+	for _, item := range renamesOf(first) {
+		used[item.To], unused[item.From] = true, true
+	}
+
 	for _, c := range changes.RenameFields {
 		table, ok := current.Table(c.SchemaNamespace)
-		if changes.Undo || !ok && changes.Resumed {
-			if renamed, found := renamedTable(current, changes, c.SchemaNamespace); found {
-				table, ok = renamed, true
-			}
-		}
-		if !ok && changes.Undo {
-			continue
+		if !ok && changes.Resumed {
+			table, ok = renamedTable(current, changes, c.SchemaNamespace)
 		}
 		if !ok {
 			return nil, fmt.Errorf("rename_column: table %s not found", c.SchemaNamespace)
@@ -65,12 +74,13 @@ func planRenames(
 		}
 
 		from, ok := table.Column(c.From)
-		if !ok && changes.Undo {
-			continue
-		}
-		if !ok {
+		if !ok || unused[table.Name+"."+c.From] {
 			return nil, fmt.Errorf("rename_column: column %s.%s not found", c.SchemaNamespace, c.From)
 		}
+		if used[table.Name+"."+c.To] {
+			return nil, fmt.Errorf("rename_column: two columns of %s are renamed to %s", c.SchemaNamespace, c.To)
+		}
+		used[table.Name+"."+c.To], unused[table.Name+"."+c.From] = true, true
 
 		to := *from
 		to.Name = c.To
@@ -82,17 +92,20 @@ func planRenames(
 
 	for _, c := range changes.RenameTables {
 		table, ok := current.Table(c.From)
-		if changes.Undo || !ok && changes.Resumed {
-			if _, ok := current.Table(c.To); ok {
-				continue
-			}
-		}
-		if !ok && changes.Undo {
+		_, exists := current.Table(c.To)
+		if !ok && exists && changes.Resumed {
 			continue
 		}
-		if !ok {
+		if !ok || unused[c.From] {
 			return nil, fmt.Errorf("table %s not found", c.From)
 		}
+		if c.From == c.To {
+			continue
+		}
+		if exists && !unused[c.To] || used[c.To] {
+			return nil, fmt.Errorf("table %s cannot be renamed to %s, which exists", c.From, c.To)
+		}
+		used[c.To], unused[c.From] = true, true
 
 		plan = append(plan, &atlasSchema.RenameTable{
 			From: table,
@@ -100,15 +113,28 @@ func planRenames(
 		})
 	}
 
-	if len(plan) == 0 {
-		return nil, nil
+	return plan, nil
+}
+
+// renamesOf returns the renames of a plan in their order.
+func renamesOf(plan []atlasSchema.Change) []*db.RenameItem {
+	items := []*db.RenameItem{}
+	for _, change := range plan {
+		switch change := change.(type) {
+		case *atlasSchema.RenameTable:
+			items = append(items, &db.RenameItem{Type: "table", From: change.From.Name, To: change.To.Name})
+		case *atlasSchema.ModifyTable:
+			for _, c := range change.Changes {
+				if rename, ok := c.(*atlasSchema.RenameColumn); ok {
+					items = append(items, &db.RenameItem{
+						Type: "column", From: rename.From.Name, To: rename.To.Name, SchemaNamespace: change.T.Name,
+					})
+				}
+			}
+		}
 	}
 
-	// The schema has the name of the database, which must not be part of the
-	// migration files.
-	return migrateDriver.PlanChanges(ctx, "renames", plan, func(options *atlasMigrate.PlanOptions) {
-		options.SchemaQualifier = new(string)
-	})
+	return items
 }
 
 // renamedTable finds a table that an interrupted migration has renamed.

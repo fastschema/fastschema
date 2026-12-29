@@ -40,13 +40,27 @@ func (d *Adapter) Migrate(
 	}
 
 	managed := loadManagedObjects(ctx, d.config, driver, atlasDriver, disableForeignKeys)
+	if err := undoRenames(ctx, driver, managed, changes.Undo); err != nil {
+		return err
+	}
 	oldJunctions, oldJunctionNames, err := d.planJunctions(ctx, managed, changes)
 	if err != nil {
 		return err
 	}
-	renames, err := planRenames(ctx, atlasDriver, changes, oldJunctions...)
+	planned, err := renameChanges(ctx, atlasDriver, changes, oldJunctions...)
 	if err != nil {
 		return err
+	}
+	var renames *atlasMigrate.Plan
+	if len(planned) > 0 {
+		if renames, err = planChanges(ctx, atlasDriver, planned); err != nil {
+			return err
+		}
+		if changes.Planned != nil {
+			if err := changes.Planned(renamesOf(planned)); err != nil {
+				return err
+			}
+		}
 	}
 
 	applied := &atlasMigrate.Plan{Name: AutoMigrationName}
@@ -87,6 +101,7 @@ func (d *Adapter) Migrate(
 		return err
 	}
 	managed.save(ctx, true)
+	d.created = managed.created
 
 	if len(applied.Changes) == 0 {
 		return nil

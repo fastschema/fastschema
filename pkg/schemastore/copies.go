@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
@@ -24,6 +25,7 @@ type copies struct {
 
 // Migrated stores the copy if the schemas have changed.
 func (f *Files) Migrated(ctx context.Context, client db.Client) error {
+	f.migrated()
 	if f.copies == nil {
 		return nil
 	}
@@ -48,12 +50,16 @@ func (c *copies) store(ctx context.Context, client db.Client) error {
 	}
 
 	table := tableOf(client)
-	current, err := table.current(ctx)
+	last, current, err := table.ends(ctx)
 	if err != nil {
 		return err
 	}
 	if !c.started {
-		if err := c.compare(ctx, table, current, files); err != nil {
+		if last != nil && last.State == StatePending {
+			c.options.Logger.Warn(fmt.Sprintf("schemas: the change to version %d in the database was not finished. "+
+				"It is ignored, because SCHEMA_STORE is files", last.Version))
+		}
+		if err := c.compare(ctx, table, current, files, createdBy(client)); err != nil {
 			return err
 		}
 	}
@@ -85,15 +91,7 @@ func (c *copies) store(ctx context.Context, client db.Client) error {
 }
 
 // compare tells at the start how the files and the last version differ.
-func (c *copies) compare(ctx context.Context, table *table, current *version, files Set) error {
-	last, err := table.last(ctx)
-	if err != nil {
-		return err
-	}
-	if last != nil && last.State == StatePending {
-		c.options.Logger.Warn(fmt.Sprintf("schemas: the change to version %d in the database was not finished. "+
-			"It is ignored, because SCHEMA_STORE is files", last.Version))
-	}
+func (c *copies) compare(ctx context.Context, table *table, current *version, files Set, created []string) error {
 	if current == nil {
 		return nil
 	}
@@ -106,6 +104,11 @@ func (c *copies) compare(ctx context.Context, table *table, current *version, fi
 			return nil
 		}
 		return err
+	}
+	if missing := stored.usedNames(files, created); len(missing) > 0 {
+		c.options.Logger.Warn(fmt.Sprintf("schemas: these tables and columns were missing in the database and are created "+
+			"empty now, although the last schemas had them: %s. If the app was stopped after a failed rename, their "+
+			"content is under the new names: stop the app, and rename them in the database", strings.Join(missing, ", ")))
 	}
 	if len(files) == 0 && len(stored) > 0 {
 		c.empty = true

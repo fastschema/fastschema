@@ -23,7 +23,7 @@ func (s *Database) OpenImport(ctx context.Context, client db.Client, set Set, re
 
 	var current *version
 	if s.hasRows {
-		last, err := s.table.last(ctx)
+		last, stored, err := s.table.ends(ctx)
 		if err != nil {
 			return Difference{}, err
 		}
@@ -34,9 +34,7 @@ func (s *Database) OpenImport(ctx context.Context, client db.Client, set Set, re
 		if last != nil {
 			s.base = last.Version
 		}
-		if current, err = s.table.current(ctx); err != nil {
-			return Difference{}, err
-		}
+		current = stored
 	}
 	if current == nil {
 		s.loaded, s.source = &state{set: set}, SourceCLI
