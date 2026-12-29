@@ -64,7 +64,11 @@ func checkDefault(dialectName string, field *schema.Field) *schema.InvalidField 
 // expressions, keywords and what the database refuses.
 func sqlLiteral(dialectName, text string) (string, bool) {
 	text = strings.TrimSpace(text)
-	if strings.Contains(text, "(") {
+	isExpression := strings.Contains(text, "(")
+	if dialectName == dialect.MySQL {
+		isExpression = strings.HasPrefix(text, "(") // the migrations quote the others
+	}
+	if isExpression {
 		return "", false
 	}
 	if len(text) > 1 && text[0] == '\'' && text[len(text)-1] == '\'' {
@@ -73,7 +77,7 @@ func sqlLiteral(dialectName, text string) (string, bool) {
 
 	switch {
 	case dialectName == dialect.MySQL:
-		return text, true // the migrations add the quotes
+		return text, true
 	case dialectName == dialect.SQLite && sqlDate.MatchString(text):
 		return "0", true // a small number, which is no time and no UUID
 	}

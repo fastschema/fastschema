@@ -49,7 +49,7 @@ func typeDefaults(dialectName string) (refused, accepted []typeDefault) {
 			{"uuid", `"'` + sampleUUID + `'"`, uuid.MustParse(sampleUUID)},
 		}...)
 	case dialect.MySQL:
-		refused = []typeDefault{{"bool", `5`, nil}, {"bool", `-1`, nil}, {"float32", `1e300`, nil}, {"uuid", `"abc"`, nil}, {"uuid", `5`, nil}}
+		refused = []typeDefault{{"bool", `5`, nil}, {"bool", `-1`, nil}, {"float32", `1e300`, nil}, {"uuid", `"abc"`, nil}, {"uuid", `5`, nil}, {"uuid", `"uuid()"`, nil}}
 		accepted = append(accepted, []typeDefault{
 			{"bool", `1`, true}, {"int", `1.5`, 2}, {"int", `"1.5"`, 2}, {"uuid", `"` + sampleUUID + `"`, uuid.MustParse(sampleUUID)},
 			{"time", `"2026-01-02 03:04:05"`, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)},
@@ -80,6 +80,8 @@ func typeDefaultsBuilder(t *testing.T, dialectName string) *schema.Builder {
 func TestInvalidDefaults(t *testing.T) {
 	for _, dialectName := range []string{dialect.SQLite, dialect.MySQL, dialect.Postgres} {
 		refused, _ := typeDefaults(dialectName)
+		expression := &schema.Schema{Fields: []*schema.Field{{Name: "f", Type: schema.TypeUUID, Default: "(uuid())"}}}
+		assert.Empty(t, entdbadapter.InvalidDefaults(dialectName, expression))
 		for _, value := range refused {
 			s := &schema.Schema{Name: "item", Fields: []*schema.Field{{Name: "f", Type: schema.FieldTypeFromString(value.fieldType)}}}
 			require.NoError(t, json.Unmarshal([]byte(value.value), &s.Fields[0].Default))
