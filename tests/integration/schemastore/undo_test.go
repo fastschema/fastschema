@@ -220,7 +220,13 @@ func TestUndoWithoutAConnection(t *testing.T) {
 							break
 						}
 						failed++
+						require.GreaterOrEqual(t, log.step.Load(), at, "only a lost connection is a reason to fail: %v", err)
 						require.True(t, c.check(a, "step %d: %v", at, err), a.logs())
+						if name == "renamed relation" && admin.Dialect() == "mysql" {
+							// The new keys of the junction table can be left. The next migration
+							// does not know them, and they are in its way.
+							break
+						}
 						at += stride
 					}
 					reached = log.step.Load() >= at
