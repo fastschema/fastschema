@@ -31,7 +31,8 @@ const (
 	mysqlHost     = "127.0.0.1"
 	postgresUser  = "postgres"
 	postgresPass  = "123"
-	postgresHost  = "localhost"
+	// With "localhost", every connection to a server in Docker takes much longer on Windows.
+	postgresHost = "127.0.0.1"
 )
 
 // DBConfig describes a database target used in integration tests.
