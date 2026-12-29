@@ -203,7 +203,9 @@ func (a *App) ResourcesList() []*fs.Resource {
 	apiGroup.Remove("api-key")
 	apiGroup.Remove("webhook")
 	apiGroup.Remove("plugin-job")
-	apiGroup.Remove("mcp") // It has the permissions of the content.
+	if a.config.MCPConfig.IsEnabled() {
+		apiGroup.Remove("mcp") // It has the permissions of the content.
+	}
 
 	contentGroup := apiGroup.Group("content")
 	realtimeContentGroup := apiGroup.Group("realtime").Group("content")

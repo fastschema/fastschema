@@ -123,3 +123,42 @@ func TestForwardTimeout(t *testing.T) {
 		}
 	})
 }
+
+// TestForwardShutdown checks that a shutdown does not wait for the forwarded request longer
+// than for the request that it belongs to.
+func TestForwardShutdown(t *testing.T) {
+	started, ended := make(chan struct{}), make(chan error, 1)
+	resources := fs.NewResourcesManager()
+	resources.Add(
+		fs.Post("outer", func(c fs.Context, _ any) (any, error) {
+			c.(*restfulresolver.Context).Forwarder().Do(context.Background(), restfulresolver.ForwardRequest{
+				ResourceID: "inner", Method: "PUT", Path: "/inner",
+			})
+			return nil, nil
+		}),
+		fs.Put("inner", func(c fs.Context, _ any) (any, error) {
+			close(started)
+			select {
+			case <-c.Done():
+				ended <- c.Err()
+			case <-time.After(5 * time.Second):
+				ended <- nil
+			}
+			return nil, nil
+		}),
+	)
+	require.NoError(t, resources.Init())
+	server := restfulresolver.NewRestfulResolver(&restfulresolver.ResolverConfig{
+		ResourceManager: resources, Logger: logger.CreateMockLogger(true),
+	}).Server()
+	go func() {
+		if resp, err := server.Test(httptest.NewRequest("POST", "/outer", nil)); err == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+	receive(t, started)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_ = server.ShutdownWithContext(ctx)
+	assert.ErrorIs(t, receive(t, ended), context.Canceled)
+}

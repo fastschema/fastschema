@@ -52,23 +52,6 @@ func (s *MCPService) Serve(ctx fs.Context, _ any) (*fs.HTTPResponse, error) {
 		return nil, errors.Unauthorized("An API key is required")
 	}
 
-	// A small compressed body can have any size, and reading it would unpack it.
-	if c.Header("Content-Encoding") != "" {
-		return refuse(http.StatusUnsupportedMediaType, "Compressed requests are not supported"), nil
-	}
-	body, err := c.Body()
-	if err != nil {
-		return nil, errors.BadRequest(err.Error())
-	}
-	switch text := bytes.TrimLeft(body, " \t\r\n"); {
-	case len(body) > maxRequestSize:
-		return refuse(http.StatusRequestEntityTooLarge, fmt.Sprintf("The request is larger than %d bytes", maxRequestSize)), nil
-	case bytes.HasPrefix(text, []byte("[")):
-		return refuse(http.StatusBadRequest, "Batches are not supported"), nil
-	case restfulresolver.JSONDepthExceeds(body, maxDepth):
-		return refuse(http.StatusBadRequest, fmt.Sprintf("The request has more than %d levels", maxDepth)), nil
-	}
-
 	user := c.User()
 	key := user.ID.String()
 	if !s.running.start(key) {
@@ -77,6 +60,11 @@ func (s *MCPService) Serve(ctx fs.Context, _ any) (*fs.HTTPResponse, error) {
 		return response, nil
 	}
 	defer s.running.end(key)
+
+	body, refused := readMessage(c)
+	if refused != nil {
+		return refused, nil
+	}
 
 	call := &call{user: user, forwarder: c.Forwarder(), logger: c.Logger()}
 	request, err := http.NewRequestWithContext(
@@ -97,17 +85,6 @@ func (s *MCPService) Serve(ctx fs.Context, _ any) (*fs.HTTPResponse, error) {
 	response.header.Set("Cache-Control", "no-store")
 
 	return &fs.HTTPResponse{StatusCode: response.status, Header: response.header, Body: response.body.Bytes()}, nil
-}
-
-// refuse is the answer to a message that the server does not read.
-func refuse(status int, message string) *fs.HTTPResponse {
-	body := encode(map[string]any{
-		"jsonrpc": "2.0", "id": nil, "error": map[string]any{"code": jsonrpc.CodeInvalidRequest, "message": message},
-	})
-
-	return &fs.HTTPResponse{
-		StatusCode: status, Body: body, Header: http.Header{"Content-Type": []string{"application/json"}},
-	}
 }
 
 // recorder keeps the answer of the SDK, which is a single JSON object.

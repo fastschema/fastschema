@@ -193,6 +193,27 @@ func TestMCPListsOnlyUsableTools(t *testing.T) {
 	}
 }
 
+func TestMCPIsNotInTheOpenAPIDocument(t *testing.T) {
+	a := newMCPApp(t)
+	document := string(utils.Must(a.CreateOpenAPISpec()))
+	assert.Contains(t, document, `"/api/content/post/"`)
+	assert.NotContains(t, document, `"/api/mcp"`)
+	key, _ := a.createKey(a.editor)
+	assert.Len(t, a.toolNames(key), 7, "the route itself must stay")
+}
+
+// An app can have a resource with this name if the server is off.
+func TestMCPNameIsFree(t *testing.T) {
+	a := newAPIKeyApp(t, func(app *fastschema.App, _ *fs.Config) {
+		if app != nil {
+			app.API().Add(fs.Get("mcp", func(fs.Context, any) (string, error) { return "of the app", nil }))
+		}
+	})
+	assert.Equal(t, "of the app", a.send("GET", "/api/mcp", a.root, nil).data)
+	assert.Contains(t, string(utils.Must(json.Marshal(a.ResourcesList()))), `"api.mcp"`)
+	assert.Contains(t, string(utils.Must(a.CreateOpenAPISpec())), `"/api/mcp"`)
+}
+
 func TestMCPTwoApps(t *testing.T) {
 	first := newMCPApp(t)
 	second := newMCPApp(t)

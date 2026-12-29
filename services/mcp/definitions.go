@@ -61,8 +61,10 @@ func list(items object, description string) object {
 
 var (
 	schemaProperty = text("The name of the schema, from list_schemas")
-	idProperty     = object{
-		"type": []string{"string", "integer"}, "description": "The value of the primary field of the record",
+	// Many clients only understand a single type in "type".
+	idProperty = object{
+		"anyOf":       []object{{"type": "string"}, {"type": "integer"}},
+		"description": "The value of the primary field of the record",
 	}
 	selectProperty = list(object{"type": "string"},
 		"The fields to return, by default all except relations. Name a relation such as author, or one of its "+
@@ -92,7 +94,7 @@ func (s *MCPService) tools() []*tool {
 		{
 			Tool: &mcp.Tool{
 				Name: toolDescribe, Title: "Describe a schema",
-				Description:  "Returns the fields of a schema with their types, rules and relations.",
+				Description:  "Returns the fields of a schema with their types, and the rules and relations that the API key can use.",
 				Annotations:  annotations(true, false, true, false),
 				OutputSchema: describeOutput,
 			},

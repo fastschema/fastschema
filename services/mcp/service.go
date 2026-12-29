@@ -23,6 +23,10 @@ const (
 
 	// maxDepth is a bit more than what the content API accepts for a record.
 	maxDepth = 220
+
+	// maxQuerySize is for a filter and for an order. The REST API gets them in the URL, whose
+	// size the server limits.
+	maxQuerySize = 8 << 10 // bytes
 )
 
 type AppLike interface {

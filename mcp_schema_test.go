@@ -88,6 +88,16 @@ func TestMCPToolDefinitions(t *testing.T) {
 		assert.NotEmpty(t, tool.Title)
 		assert.Equal(t, false, tool.InputSchema["additionalProperties"])
 		assert.Equal(t, "object", tool.OutputSchema["type"])
+		for name, property := range tool.InputSchema["properties"].(map[string]any) {
+			property := property.(map[string]any)
+			assert.NotEmpty(t, property["description"], name)
+			if name == "id" { // Many clients only understand a single type.
+				assert.Equal(t, []any{map[string]any{"type": "string"}, map[string]any{"type": "integer"}}, property["anyOf"])
+				assert.NotContains(t, property, "type")
+				continue
+			}
+			assert.IsType(t, "", property["type"], name)
+		}
 	}
 	other := newMCPApp(t, func(app *fastschema.App, config *fs.Config) {
 		if app == nil {

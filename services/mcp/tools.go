@@ -108,6 +108,10 @@ func invalid(message string, args ...any) *mcp.CallToolResult {
 	return failure(http.StatusBadRequest, "Invalid arguments: "+fmt.Sprintf(message, args...))
 }
 
+func tooLarge(name string) *mcp.CallToolResult {
+	return invalid("%q must not be larger than %d bytes", name, maxQuerySize)
+}
+
 func runListSchemas(s *MCPService, ctx context.Context, args *arguments) *mcp.CallToolResult {
 	return s.listSchemas(callOf(ctx).user, args.Search)
 }
@@ -133,6 +137,13 @@ func runList(s *MCPService, ctx context.Context, args *arguments) *mcp.CallToolR
 	}
 	if limit < 1 || limit > maxLimit {
 		return invalid(`"limit" must be between 1 and %d`, maxLimit)
+	}
+
+	if len(args.Filter) > maxQuerySize {
+		return tooLarge("filter")
+	}
+	if len(args.Sort) > maxQuerySize {
+		return tooLarge("sort")
 	}
 
 	query, result := s.selectQuery(args)
@@ -283,13 +294,14 @@ func (s *MCPService) selectQuery(args *arguments) (url.Values, *mcp.CallToolResu
 	if len(args.Select) == 0 {
 		return query, nil
 	}
-	if len(args.Select) > maxSelect {
+	selected := strings.Join(args.Select, ",")
+	if strings.Count(selected, ",") >= maxSelect {
 		return nil, invalid(`"select" must not have more than %d fields`, maxSelect)
 	}
 
 	options := map[string]map[string]int{}
 	builder := s.app.SchemaBuilder()
-	for field := range strings.SplitSeq(strings.Join(args.Select, ","), ",") {
+	for field := range strings.SplitSeq(selected, ",") {
 		if field == "" {
 			return nil, invalid(`"select" must not have an empty field`)
 		}
@@ -300,7 +312,7 @@ func (s *MCPService) selectQuery(args *arguments) (url.Values, *mcp.CallToolResu
 			options[path] = map[string]int{"limit": maxRelatedRecords}
 		}
 	}
-	query.Set("select", strings.Join(args.Select, ","))
+	query.Set("select", selected)
 	if len(options) > 0 {
 		query.Set("select_options", string(encode(options)))
 	}

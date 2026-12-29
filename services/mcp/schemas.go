@@ -1,7 +1,6 @@
 package mcpservice
 
 import (
-	"net/http"
 	"slices"
 	"strings"
 
@@ -46,7 +45,7 @@ func (s *MCPService) mayUse(user *fs.User, schemaName, action string) (allowed, 
 }
 
 func (s *MCPService) schemaInfo(user *fs.User, sc *schema.Schema) *schemaInfo {
-	info := &schemaInfo{Name: sc.Name, LabelField: sc.LabelFieldName, Tools: []string{}}
+	info := &schemaInfo{Name: sc.Name, Tools: []string{}}
 	for _, t := range recordTools {
 		allowed, conditional := s.mayUse(user, sc.Name, t.action)
 		if allowed {
@@ -55,6 +54,9 @@ func (s *MCPService) schemaInfo(user *fs.User, sc *schema.Schema) *schemaInfo {
 		if conditional {
 			info.Conditional = append(info.Conditional, t.tool)
 		}
+	}
+	if f := sc.Field(sc.LabelFieldName); f != nil && info.knows(f) {
+		info.LabelField = f.Name
 	}
 
 	return info
@@ -110,87 +112,4 @@ func (s *MCPService) listSchemas(user *fs.User, search string) *mcp.CallToolResu
 	}
 
 	return success(answer)
-}
-
-type fieldInfo struct {
-	Name       string                  `json:"name"`
-	Label      string                  `json:"label,omitempty"`
-	Type       string                  `json:"type"`
-	Multiple   bool                    `json:"multiple,omitempty"`
-	Required   bool                    `json:"required,omitempty"`
-	Unique     bool                    `json:"unique,omitempty"`
-	Immutable  bool                    `json:"immutable,omitempty"`
-	Size       int64                   `json:"size,omitempty"`
-	Default    any                     `json:"default,omitempty"`
-	Enums      []*schema.FieldEnum     `json:"enums,omitempty"`
-	Validation *schema.FieldValidation `json:"validation,omitempty"`
-	Relation   *relationInfo           `json:"relation,omitempty"`
-}
-
-type relationInfo struct {
-	Type string `json:"type"`
-	// Schema is empty if the key cannot read the related records.
-	Schema string `json:"schema,omitempty"`
-	Many   bool   `json:"many"`
-}
-
-func (s *MCPService) describeSchema(user *fs.User, name string) *mcp.CallToolResult {
-	schemas := s.schemas()
-	i := slices.IndexFunc(schemas, func(sc *schema.Schema) bool { return sc.Name == name })
-	// The answer does not tell if a schema exists that the key cannot use.
-	if i < 0 {
-		return failure(http.StatusNotFound, "The schema does not exist, or the API key cannot use it")
-	}
-	info := s.schemaInfo(user, schemas[i])
-	if len(info.Tools) == 0 {
-		return failure(http.StatusNotFound, "The schema does not exist, or the API key cannot use it")
-	}
-
-	writes := slices.Contains(info.Tools, toolCreate) || slices.Contains(info.Tools, toolUpdate)
-	answer := struct {
-		*schemaInfo
-
-		PrimaryField string       `json:"primary_field"`
-		Fields       []*fieldInfo `json:"fields"`
-	}{info, schemas[i].PrimaryKeyName(), []*fieldInfo{}}
-	for _, f := range schemas[i].Fields {
-		if isSecret(name, f.Name) {
-			continue
-		}
-		field := &fieldInfo{
-			Name: f.Name, Label: f.Label, Type: f.Type.String(), Multiple: f.IsMultiple, Unique: f.Unique,
-			Immutable: f.Immutable, Size: f.Size, Enums: f.Enums, Validation: f.Validation,
-		}
-		if !f.IsSystemField {
-			field.Required, field.Default = !f.Optional && f.Default == nil, f.Default
-		}
-		if f.Type.IsRelationType() && f.Relation != nil {
-			readable := s.mayRead(user, f.Relation.TargetSchemaName)
-			if !readable && !writes {
-				continue
-			}
-			field.Relation = &relationInfo{
-				Type: f.Relation.Type.String(),
-				Many: f.Relation.Type.IsM2M() || (f.Relation.Type.IsO2M() && f.Relation.Owner),
-			}
-			if readable {
-				field.Relation.Schema = f.Relation.TargetSchemaName
-			}
-		}
-		answer.Fields = append(answer.Fields, field)
-	}
-
-	return success(answer)
-}
-
-func (s *MCPService) mayRead(user *fs.User, schemaName string) bool {
-	list, _ := s.mayUse(user, schemaName, "list")
-	detail, _ := s.mayUse(user, schemaName, "detail")
-
-	return (list || detail) && schemaName != "session"
-}
-
-// isSecret reports whether a field is never available, although its schema is.
-func isSecret(schemaName, field string) bool {
-	return schemaName == "user" && field == "password"
 }
