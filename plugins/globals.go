@@ -16,8 +16,9 @@ import (
 type pluginRuntime struct {
 	*qjs.Runtime
 
-	plugin *Plugin
-	call   atomic.Pointer[call] // nil if no function runs that can wait for requests
+	plugin  *Plugin
+	context context.Context      // of $context, or nil for one without an end
+	call    atomic.Pointer[call] // nil if no function runs that can wait for requests
 
 	// refused is the last error for broken rules of fields, see refusedError.
 	refused atomic.Pointer[errors.Error]
@@ -38,7 +39,10 @@ func (r *pluginRuntime) setGlobals() error {
 	ctx, app := r.Context(), r.plugin.app
 
 	ctx.SetFunc("$context", func(*qjs.This) (*qjs.Value, error) {
-		return ctx.NewProxyValue(context.Background()), nil
+		if r.context == nil {
+			return ctx.NewProxyValue(context.Background()), nil
+		}
+		return ctx.NewProxyValue(r.context), nil
 	})
 
 	ctx.SetFunc("$db", func(*qjs.This) (*qjs.Value, error) {

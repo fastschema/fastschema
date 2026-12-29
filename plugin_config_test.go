@@ -75,3 +75,37 @@ func TestPluginConfigOfRealApp(t *testing.T) {
 		assert.ErrorContains(t, err, expected)
 	}
 }
+
+func TestPluginJobConfig(t *testing.T) {
+	app, err := newEnvApp(t, nil)
+	require.NoError(t, err)
+	assert.True(t, app.Config().PluginConfig.JobsEnabled())
+
+	app, err = newEnvApp(t, map[string]string{"APP_PLUGIN_JOBS": "FALSE", "APP_PLUGIN_MAX_JOBS": "2"})
+	require.NoError(t, err)
+	assert.False(t, app.Config().PluginConfig.JobsEnabled())
+	assert.Equal(t, 2, app.Config().PluginConfig.MaxJobs)
+
+	// The variables are for one instance, so they also count if the code of the app
+	// permits something. A value in the code wins.
+	on := true
+	for _, test := range []struct {
+		config  *fs.PluginConfig
+		enabled bool
+	}{{&fs.PluginConfig{Mail: true}, false}, {&fs.PluginConfig{Jobs: &on}, true}} {
+		app, err := fastschema.New(&fs.Config{HideResourcesInfo: true, Dir: t.TempDir(), PluginConfig: test.config})
+		require.NoError(t, err)
+		shutdownAfter(t, app)
+		assert.Equal(t, test.enabled, app.Config().PluginConfig.JobsEnabled())
+		assert.Equal(t, 2, app.Config().PluginConfig.MaxJobs)
+	}
+
+	clone := (&fs.PluginConfig{Jobs: &on, MaxJobs: 3}).Clone()
+	assert.Equal(t, 3, clone.MaxJobs)
+	*clone.Jobs = false
+	assert.True(t, on)
+
+	t.Setenv("APP_PLUGIN_JOBS", "flase")
+	_, err = fastschema.New(&fs.Config{HideResourcesInfo: true, Dir: t.TempDir()})
+	require.ErrorContains(t, err, "APP_PLUGIN_JOBS")
+}
