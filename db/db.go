@@ -143,12 +143,26 @@ type Changes struct {
 	// Resumed is set if an earlier migration with these changes was interrupted, so some
 	// of them can already be done.
 	Resumed bool
-	// Planned is called with all renames of the migration before its first statement. An
-	// error stops it.
-	Planned func(renames []*RenameItem) error
+	// Renames is told what happens to the renames of the migration. Without it, a migration
+	// that cannot undo its renames writes them to the log.
+	Renames RenameLog
 	// Undo has the planned renames of an earlier migration that did not end. The migration
 	// first undoes the ones that were done.
 	Undo []*RenameItem
+	// UndoAll is set if all of them were done, so that the earlier migration can have created
+	// tables and columns with the old names after that.
+	UndoAll bool
+}
+
+// RenameLog keeps the renames of a migration until it has ended. An error stops the
+// migration.
+type RenameLog interface {
+	// Planned is called before the first statement.
+	Planned(renames []*RenameItem) error
+	// Done is called when all planned renames are in the database.
+	Done() error
+	// Undone is called when these renames are not in the database, or not anymore.
+	Undone(renames []*RenameItem) error
 }
 
 type Config struct {

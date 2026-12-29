@@ -91,26 +91,24 @@ const (
 	reloadPause = time.Second
 )
 
-// reloadRestored goes back to the schemas from before a change. The migration undoes its
-// renames, but not if it has lost the connection. Then the next one can work.
+// reloadRestored goes back to the schemas from before a change. If the store has to undo the
+// renames, a lost connection can be a reason to fail that ends soon.
 func (ss *SchemaService) reloadRestored(c fs.Context) (err error) {
 	for try := 1; ; try++ {
 		if err = ss.app.Reload(c, nil); err == nil {
 			return nil
 		}
+		unfinished := ss.store().Unfinished()
+		if unfinished == nil {
+			c.Logger().Errorf("could not reload the restored schemas: %s", err.Error())
+			return err
+		}
 		if try == reloadTries {
-			break
+			c.Logger().Errorf("could not reload the restored schemas: %s. %s", err.Error(), unfinished.Error())
+			return err
 		}
 		time.Sleep(reloadPause)
 	}
-
-	if unfinished := ss.store().Unfinished(); unfinished != nil {
-		c.Logger().Errorf("could not reload the restored schemas: %s. %s", err.Error(), unfinished.Error())
-	} else {
-		c.Logger().Errorf("could not reload the restored schemas, restart the app: %s", err.Error())
-	}
-
-	return err
 }
 
 // finishRollback completes the way back from an earlier change before a new one begins.

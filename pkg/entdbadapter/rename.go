@@ -148,6 +148,23 @@ func renamedTable(current *atlasSchema.Schema, changes *db.Changes, name string)
 	return nil, false
 }
 
+// errRenamesLeft is part of the error if it is not known whether renames are in the database.
+var errRenamesLeft = errors.New("the renames of the change can still be in the database")
+
+// failed tells what became of the renames of a migration that has failed with the error.
+func (m *managedObjects) failed(changes *db.Changes, renames []*db.RenameItem, err error) error {
+	switch {
+	case changes.Renames == nil && errors.Is(err, errRenamesLeft):
+		m.warnf("a change has failed, and it is not known whether its renames were undone: %s. The content can be "+
+			"under the new names, next to empty tables and columns with the old ones. Compare them in the database, and "+
+			"rename the ones with the content back before you restart the app", db.DescribeRenames(renames))
+	case changes.Renames != nil && !errors.Is(err, errRenamesLeft):
+		return errors.Join(err, changes.Renames.Undone(renames))
+	}
+
+	return err
+}
+
 // applyPlan executes the plan in a transaction.
 func applyPlan(ctx context.Context, driver dialect.Driver, plan *atlasMigrate.Plan) error {
 	statements := []string{}
@@ -156,7 +173,7 @@ func applyPlan(ctx context.Context, driver dialect.Driver, plan *atlasMigrate.Pl
 	}
 
 	done, err := execInTx(ctx, driver, statements)
-	if err != nil && done > 0 && driver.Dialect() == dialect.MySQL {
+	if err != nil && done > 0 && driver.Dialect() == dialect.MySQL && !errors.Is(err, errRenamesLeft) {
 		// MySQL commits every change of a table at once.
 		return errors.Join(err, revertPlan(ctx, driver, &atlasMigrate.Plan{Changes: plan.Changes[:done]}))
 	}
@@ -175,8 +192,11 @@ func revertPlan(ctx context.Context, driver dialect.Driver, plan *atlasMigrate.P
 		statements = append(statements, reverse...)
 	}
 
-	_, err := execInTx(context.WithoutCancel(ctx), driver, statements)
-	return err
+	if _, err := execInTx(context.WithoutCancel(ctx), driver, statements); err != nil {
+		return errors.Join(err, errRenamesLeft)
+	}
+
+	return nil
 }
 
 // execInTx also returns how many statements succeeded.
@@ -188,9 +208,18 @@ func execInTx(ctx context.Context, driver dialect.Driver, statements []string) (
 
 	for i, statement := range statements {
 		if err := tx.Exec(ctx, statement, []any{}, nil); err != nil {
-			return i, errors.Join(fmt.Errorf("%s: %w", statement, err), tx.Rollback())
+			err = fmt.Errorf("%s: %w", statement, err)
+			undone := tx.Rollback()
+			if undone != nil && driver.Dialect() == dialect.MySQL {
+				// Without a connection, the statement can have been executed.
+				undone = errors.Join(undone, errRenamesLeft)
+			}
+			return i, errors.Join(err, undone)
 		}
 	}
+	if err := tx.Commit(); err != nil {
+		return len(statements), errors.Join(err, errRenamesLeft)
+	}
 
-	return len(statements), tx.Commit()
+	return len(statements), nil
 }

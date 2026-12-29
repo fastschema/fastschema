@@ -22,6 +22,7 @@ import (
 	"github.com/fastschema/fastschema/pkg/mailer"
 	"github.com/fastschema/fastschema/pkg/rclonefs"
 	"github.com/fastschema/fastschema/pkg/restfulresolver"
+	"github.com/fastschema/fastschema/pkg/schemastore"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/pkg/zaplogger"
 	"github.com/fastschema/fastschema/plugins"
@@ -968,7 +969,7 @@ func (a *App) createDBClient() (err error) {
 		}
 
 		if a.config.DB, err = entdbadapter.NewClient(a.config.DBConfig, a.schemaBuilder); err != nil {
-			return err
+			return a.explainStart(err)
 		}
 
 		if err := a.schemaStore.Migrated(context.Background(), a.config.DB); err != nil {
@@ -986,6 +987,22 @@ func (a *App) createDBClient() (err error) {
 	}
 
 	return nil
+}
+
+// explainStart names tables that are missing because of an earlier rename.
+func (a *App) explainStart(err error) error {
+	var failed *entdbadapter.CreateError
+	store, ok := a.schemaStore.(*schemastore.Files)
+	if !ok || !errors.As(err, &failed) {
+		return err
+	}
+	client, e := connectForSchemas(a.config.DBConfig)
+	if e != nil {
+		return err
+	}
+	defer client.Close()
+
+	return store.ExplainStart(context.Background(), client, failed.Names, err)
 }
 
 // checkClientFiles returns an error if the SQL of a plugin could use other files with a

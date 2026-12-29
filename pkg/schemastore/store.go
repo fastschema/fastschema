@@ -22,11 +22,11 @@ type Store interface {
 	// NewDraft returns a copy of the current schemas that can be edited.
 	NewDraft(ctx context.Context, options DraftOptions) (Draft, error)
 	// Changes returns the changes for the migration to the schemas of the last call of
-	// Builder. They can be nil. The store adds what it needs to undo the renames of a change
-	// that is rolled back, and these renames if that was not possible yet.
+	// Builder. They can be nil. A store that completes or undoes interrupted changes adds
+	// what it needs for that.
 	Changes(changes *db.Changes) *db.Changes
-	// Unfinished returns an error if a change was rolled back, but the tables may still have
-	// its names. A migration finishes it.
+	// Unfinished returns an error if a change was rolled back, but the store has to undo its
+	// renames first. A migration does that.
 	Unfinished() error
 	// Migrated tells the store that the tables of the client match the schemas of the
 	// last call of Builder.
