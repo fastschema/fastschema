@@ -18,6 +18,8 @@ func TestWithoutScriptPlaces(t *testing.T) {
 		"Error: a\n    at f (x/plugin.js:1:2)\n\n    at call (native)\n":                          "Error: a",
 		"hook: Error: a\n    at get value (C:/a (b)/plugin.js:1:2)\n: more":                       "hook: Error: a\n: more",
 		"SyntaxError: a\n    at <input>:1:8\n    at x/my file.js:3:5":                             "SyntaxError: a",
+		"Error: a\n    at <eval> (<input>:1:8)\n    at f (x/plugin.js)\n":                         "Error: a\n    at <eval> (<input>:1:8)\n    at f (x/plugin.js)\n",
+		"Error: a\n    at f (<evalScript>:1:8)\n    at <anonymous> (x/plugin.js:1:2)\n":           "Error: a",
 		"ReferenceError: could not load module filename '/x/y.js'\n":                              "",
 		"hook: SyntaxError: circular reference when looking for export 'a' in module 'x/y.js'":    "",
 		"Error: functionProxy [3]: broken\ngoroutine 7 [running]:\nruntime/debug.Stack()\n\tx.go": "",
@@ -37,6 +39,7 @@ func TestWithoutScriptPlaces(t *testing.T) {
 		"Error: SyntaxError: in module 'orders'", "SyntaxError: in module 'orders'", "ReferenceError: x could not load module 'a'",
 		"File C:\\data\\a.txt:3:5 is missing", "see /srv/app/plugin.js:10:2", "Meet\n    at office (room:1:2)\nbye",
 		"goroutine 5 [running]", "goroutine count is 5", "ends with newline\n", "two\nlines: a:b\n  indented", "10:30\n    at 5:6:7\n",
+		"Doors open:\n    at Berlin (10:30:00)", "Tour starts    at Berlin (10:30:00)", "Slots:\n    at room (A:1:2)",
 	} {
 		assert.Equal(t, message, withoutScriptPlaces(message))
 		assert.Equal(t, message, withoutScriptPlaces(message+"\n    at f (x/plugin.js:1:2)\n    at call (native)\n"), message)
