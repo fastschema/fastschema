@@ -11,7 +11,6 @@ import (
 	"entgo.io/ent/dialect"
 	entSchema "entgo.io/ent/dialect/sql/schema"
 	"github.com/fastschema/fastschema/db"
-	"github.com/fastschema/fastschema/pkg/utils"
 )
 
 // maxNameLength is the limit of PostgreSQL, which cuts longer names.
@@ -49,7 +48,7 @@ func (d *Adapter) planJunctions(
 		return nil, nil, nil
 	}
 
-	current, err := managed.atlas.InspectSchema(ctx, "", &atlasSchema.InspectOptions{Tables: utils.Unique(names)})
+	current, err := inspectTables(ctx, managed.atlas, names)
 	if err != nil {
 		return nil, nil, err
 	}

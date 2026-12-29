@@ -41,11 +41,9 @@ type storedChanges struct {
 	RenameTables     []*db.RenameItem `json:"rename_tables,omitempty"`
 	RenameFields     []*db.RenameItem `json:"rename_fields,omitempty"`
 	RemovedJunctions []string         `json:"removed_junctions,omitempty"`
-	// Planned are the renames that the migration does. They are stored before the first one,
-	// because the others do not tell what was already done or is not possible.
-	Planned []*db.RenameItem `json:"planned,omitempty"`
-	// Renamed is set when all of them are done.
-	Renamed bool `json:"renamed,omitempty"`
+	// RenameState has the renames that the migration really does, because the others do not
+	// tell what was already done or is not possible.
+	db.RenameState
 }
 
 // databaseDraft is a draft in memory.

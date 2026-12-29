@@ -71,7 +71,7 @@ const betweenSuffix = "__renaming"
 func isBetween(name string) bool { return strings.HasSuffix(name, betweenSuffix) }
 
 // renameChanges refuses what the database would refuse, because MySQL cannot undo the
-// statements before that at once, and undoRenames relies on it.
+// statements before that at once, and renameGroup relies on it.
 func renameChanges(
 	ctx context.Context,
 	managed *managedObjects,
@@ -89,7 +89,7 @@ func renameChanges(
 		return first, nil
 	}
 
-	current, err := managed.atlas.InspectSchema(ctx, "", &atlasSchema.InspectOptions{Tables: utils.Unique(names)})
+	current, err := inspectTables(ctx, managed.atlas, names)
 	if err != nil {
 		return nil, err
 	}
@@ -102,26 +102,16 @@ func renameChanges(
 
 	for _, c := range changes.RenameFields {
 		table, ok := current.Table(c.SchemaNamespace)
-		if !ok && changes.Resumed {
-			table, ok = renamedTable(current, changes, c.SchemaNamespace)
-		}
 		if !ok {
 			return nil, fmt.Errorf("rename_column: table %s not found", c.SchemaNamespace)
 		}
 
 		if _, ok := table.Column(c.To); ok && !unused[table.Name+"."+c.To] {
-			if isBetween(c.To) && !changes.Resumed {
+			if isBetween(c.To) {
 				return nil, fmt.Errorf("rename_column: column %s.%s is left over from another change", c.SchemaNamespace, c.To)
 			}
 			continue
 		}
-		if isBetween(c.To) && changes.Resumed {
-			if !changes.AllRenamed {
-				managed.unclearCircle(c)
-			}
-			continue
-		}
-
 		from, ok := table.Column(c.From)
 		if !ok || unused[table.Name+"."+c.From] {
 			return nil, fmt.Errorf("rename_column: column %s.%s not found", c.SchemaNamespace, c.From)
@@ -145,9 +135,6 @@ func renameChanges(
 	for _, c := range changes.RenameTables {
 		table, ok := current.Table(c.From)
 		_, exists := current.Table(c.To)
-		if !ok && exists && changes.Resumed {
-			continue
-		}
 		if !ok || unused[c.From] {
 			return nil, fmt.Errorf("table %s not found", c.From)
 		}
@@ -189,54 +176,30 @@ func renamesOf(plan []atlasSchema.Change) []*db.RenameItem {
 	return items
 }
 
-func (m *managedObjects) unclearCircle(item *db.RenameItem) {
-	m.warnf("a change that did not end has planned to exchange the names of columns of table %s, and it is not clear whether "+
-		"it has: %s. Nothing is renamed. If the content is under the wrong names, stop the app and exchange them in the database",
-		item.SchemaNamespace, db.DescribeRenames([]*db.RenameItem{item}))
+// warnLeft is for a store that does not keep the renames.
+func (m *managedObjects) warnLeft(renames []*db.RenameItem) {
+	m.warnf("a change has failed, and it is not known whether its renames were undone: %s. The content can be "+
+		"under the new names, next to empty tables and columns with the old ones. Compare them in the database, and "+
+		"rename the ones with the content back before you restart the app", db.DescribeRenames(renames))
 }
 
-// renamedTable finds a table that an interrupted migration has renamed.
-func renamedTable(current *atlasSchema.Schema, changes *db.Changes, name string) (*atlasSchema.Table, bool) {
-	for _, c := range changes.RenameTables {
-		if c.From == name {
-			return current.Table(c.To)
-		}
+// applyPlan executes the plan in a transaction. After an error, it reports whether a part of
+// the plan can still be in the database.
+func applyPlan(ctx context.Context, driver dialect.Driver, plan *atlasMigrate.Plan) (left bool, err error) {
+	done, err := execInTx(ctx, driver, utils.Map(plan.Changes, func(c *atlasMigrate.Change) string { return c.Cmd }))
+	if err == nil {
+		return false, nil
+	}
+	if driver.Dialect() != dialect.MySQL {
+		return done == len(plan.Changes) && !isAlive(ctx, driver), err
 	}
 
-	return nil, false
-}
-
-// errRenamesLeft is part of the error if it is not known whether renames are in the database.
-var errRenamesLeft = errors.New("the renames of the change can still be in the database")
-
-// failed tells what became of the renames of a migration that has failed with the error.
-func (m *managedObjects) failed(changes *db.Changes, renames []*db.RenameItem, err error) error {
-	switch {
-	case changes.Renames == nil && errors.Is(err, errRenamesLeft):
-		m.warnf("a change has failed, and it is not known whether its renames were undone: %s. The content can be "+
-			"under the new names, next to empty tables and columns with the old ones. Compare them in the database, and "+
-			"rename the ones with the content back before you restart the app", db.DescribeRenames(renames))
-	case changes.Renames != nil && !errors.Is(err, errRenamesLeft):
-		return errors.Join(err, changes.Renames.Undone(renames))
+	// MySQL commits every change of a table at once. If the connection still works, see isAlive.
+	if e := revertPlan(ctx, driver, &atlasMigrate.Plan{Changes: plan.Changes[:done]}); e != nil {
+		return true, errors.Join(err, e)
 	}
 
-	return err
-}
-
-// applyPlan executes the plan in a transaction.
-func applyPlan(ctx context.Context, driver dialect.Driver, plan *atlasMigrate.Plan) error {
-	statements := []string{}
-	for _, c := range plan.Changes {
-		statements = append(statements, c.Cmd)
-	}
-
-	done, err := execInTx(ctx, driver, statements)
-	if err != nil && done > 0 && driver.Dialect() == dialect.MySQL && !errors.Is(err, errRenamesLeft) {
-		// MySQL commits every change of a table at once.
-		return errors.Join(err, revertPlan(ctx, driver, &atlasMigrate.Plan{Changes: plan.Changes[:done]}))
-	}
-
-	return err
+	return false, err
 }
 
 // revertPlan undoes a plan that was applied.
@@ -249,15 +212,20 @@ func revertPlan(ctx context.Context, driver dialect.Driver, plan *atlasMigrate.P
 		}
 		statements = append(statements, reverse...)
 	}
+	_, err := execInTx(context.WithoutCancel(ctx), driver, statements)
 
-	if _, err := execInTx(context.WithoutCancel(ctx), driver, statements); err != nil {
-		return errors.Join(err, errRenamesLeft)
-	}
-
-	return nil
+	return err
 }
 
-// execInTx also returns how many statements succeeded.
+// isAlive reports whether the connection still works after a statement or a commit has failed.
+// Then it was not executed. Only if the connection is lost, the answer can be lost too.
+func isAlive(ctx context.Context, driver dialect.Driver) bool {
+	_, err := execInTx(context.WithoutCancel(ctx), driver, nil)
+	return err == nil
+}
+
+// execInTx also returns how many statements succeeded. If these are all, the error is the one
+// of the commit.
 func execInTx(ctx context.Context, driver dialect.Driver, statements []string) (int, error) {
 	tx, err := driver.Tx(ctx)
 	if err != nil {
@@ -266,18 +234,9 @@ func execInTx(ctx context.Context, driver dialect.Driver, statements []string) (
 
 	for i, statement := range statements {
 		if err := tx.Exec(ctx, statement, []any{}, nil); err != nil {
-			err = fmt.Errorf("%s: %w", statement, err)
-			undone := tx.Rollback()
-			if undone != nil && driver.Dialect() == dialect.MySQL {
-				// Without a connection, the statement can have been executed.
-				undone = errors.Join(undone, errRenamesLeft)
-			}
-			return i, errors.Join(err, undone)
+			return i, errors.Join(fmt.Errorf("%s: %w", statement, err), tx.Rollback())
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return len(statements), errors.Join(err, errRenamesLeft)
-	}
 
-	return len(statements), nil
+	return len(statements), tx.Commit()
 }

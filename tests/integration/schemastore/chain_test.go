@@ -122,9 +122,10 @@ func TestRenamesOfTablesToUsedNames(t *testing.T) {
 	})
 }
 
-// Such a change of relations is refused before it can lose the links.
+// Such a change of relations is refused before it can lose the links. The database has no part
+// in that, so one is enough.
 func TestRenamesOfRelationsToUsedNames(t *testing.T) {
-	onEachKind(t, func(t *testing.T, d *target) {
+	onDatabases(t, nil, nil, func(t *testing.T, d *target) {
 		a := d.start(t, appDir(t, map[string]string{"tag": tagJSON, "mark": strings.ReplaceAll(tagJSON, "tag", "mark")}), "files")
 		for _, kind := range []string{"o2m", "m2m"} {
 			for name, tt := range map[string]struct {

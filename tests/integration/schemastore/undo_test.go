@@ -198,6 +198,23 @@ func TestUndoOfAFailedChange(t *testing.T) {
 	}
 }
 
+// The database fills a new required column of old records. That is not content.
+func TestUndoOfARequiredFieldWithAnOldName(t *testing.T) {
+	for name, more := range map[string]string{"empty": "", "default": `, "default": "none"`} {
+		t.Run(name, func(t *testing.T) {
+			onEachKind(t, func(t *testing.T, d *target) {
+				a := d.start(t, appDir(t, map[string]string{"note": noteJSON, "tag": tagJSON}), "database")
+				a.add("note", "title", "first")
+				d.exec(t, "CREATE VIEW links AS SELECT 1 AS x")
+				again := withField(withField(headline, `{"type": "string", "name": "title", "label": "New"`+more+`}`), marksField)
+				require.Error(t, a.update("note", again, "title", "headline"))
+				assert.Equal(t, []string{"first"}, a.values("note", "title"), a.logs())
+				require.NoError(t, a.create(strings.ReplaceAll(tagJSON, "tag", "other")))
+			})
+		})
+	}
+}
+
 // The connections end before a statement of the change. A server needs a second or more for
 // each step, so the cases share the steps: every step is tested with one of them or more.
 func TestUndoWithoutAConnection(t *testing.T) {

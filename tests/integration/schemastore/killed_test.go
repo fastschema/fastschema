@@ -224,7 +224,7 @@ func TestKilledDuringAChain(t *testing.T) {
 					if s.Field(next[0]) != nil && s.Field(next[0]).Label == "First" {
 						names, way = next, 1-way
 					}
-					if strings.Contains(a.logs(), "it is not clear whether it has") {
+					if strings.Contains(a.logs(), "it is not clear whether they were done") {
 						unclear++
 						if a.values("note", names[0])[0] == "second" {
 							slices.Reverse(names)
@@ -233,7 +233,8 @@ func TestKilledDuringAChain(t *testing.T) {
 					assert.Equal(t, []string{"first"}, a.values("note", names[0]), "step %d: %s", step, a.logs())
 					assert.Equal(t, []string{"second"}, a.values("note", names[1]), "step %d", step)
 					assert.ElementsMatch(t, append([]string{"id", "created_at", "updated_at", "deleted_at"}, names...), a.columns("notes"))
-					assert.NotContains(t, strings.Join(a.versions(), " "), "failed", "step %d: %s", step, a.logs())
+					// What is not clear is given up.
+					assert.Equal(t, unclear > 0, strings.Contains(strings.Join(a.versions(), " "), "failed"), "step %d: %s", step, a.logs())
 					a.stop()
 					if !killed || t.Failed() {
 						t.Logf("%d steps, %d interrupted, %d not clear", step-1, interrupted, unclear)

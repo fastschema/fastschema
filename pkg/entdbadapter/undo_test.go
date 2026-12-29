@@ -53,19 +53,19 @@ func TestUndoRenames(t *testing.T) {
 		{
 			name: "the old names are used again", exists: []string{"memos (headline, title)", "notes (x)"}, planned: noteToMemo,
 			expected: []string{
+				"ALTER TABLE `memos` RENAME COLUMN `title` TO `title_old_1`",
 				"ALTER TABLE `notes` RENAME TO `notes_old_1`",
 				"ALTER TABLE `memos` RENAME TO `notes`",
-				"ALTER TABLE `notes` RENAME COLUMN `title` TO `title_old_1`",
 				"ALTER TABLE `notes` RENAME COLUMN `headline` TO `title`",
 			},
 		},
 		{
 			name: "the old names were used before", exists: []string{"memos (headline, title)", "notes (title)"},
-			planned: noteToMemo, part: true, unclear: "table memos (before: notes)",
+			planned: noteToMemo, part: true, unclear: db.DescribeRenames(noteToMemo),
 		},
 		{
 			name: "the old table has records", exists: []string{"memos (headline)", "notes (title)"}, records: []string{"notes"},
-			planned: noteToMemo, unclear: "table memos (before: notes)",
+			planned: noteToMemo, unclear: db.DescribeRenames(noteToMemo),
 		},
 		{
 			name: "the old column has values", exists: []string{"notes (title, headline)"}, records: []string{"notes"},
@@ -135,12 +135,12 @@ func TestUndoRenames(t *testing.T) {
 		},
 		{
 			name: "a circle was done or not, another column was", exists: []string{"n (a, b, y)"}, part: true,
-			planned: append([]*db.RenameItem{column("n", "x", "y")}, circle...), unclear: "column b of n (before: a__renaming)",
+			planned: append([]*db.RenameItem{column("n", "x", "y")}, circle...), unclear: db.DescribeRenames(circle),
 			expected: []string{"ALTER TABLE `n` RENAME COLUMN `y` TO `x`"},
 		},
 		{
 			name: "a column of a circle is gone", exists: []string{"n (b)"}, planned: circle,
-			unclear: "column b of n (before: a__renaming), column a__renaming of n (before: a)",
+			err: "neither the old name nor the new one: " + db.DescribeRenames(circle),
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -159,19 +159,29 @@ func TestUndoRenames(t *testing.T) {
 			managed := &managedObjects{
 				config: &db.Config{Logger: log}, atlas: utils.Must(getAtlasMigrateDriver(client.Dialect(), client.DB())),
 			}
-			plan := &undoPlan{
-				ctx: t.Context(), managed: managed, driver: client.(*Adapter).driver, all: !tt.part, anyCase: tt.anyCase,
+			driver := client.(*Adapter).driver
+			managed.driver = driver
+			reader := &renameReader{ctx: t.Context(), managed: managed, anyCase: tt.anyCase}
+			groups, err := reader.read(db.RenameState{Planned: tt.planned, Renamed: !tt.part})
+			require.NoError(t, err)
+			plan := &undoPlan{renameReader: reader, groups: groups}
+			unclear := []*db.RenameItem{}
+			for _, g := range groups {
+				if g.missing {
+					err = missing(dialect.SQLite, g.items)
+				}
+				if g.unclear {
+					unclear = append(unclear, g.items...)
+				}
 			}
-			err = plan.make(tt.planned)
 			if tt.err != "" {
 				assert.ErrorContains(t, err, tt.err)
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, tt.unclear, db.DescribeRenames(plan.unclear))
-			if tt.unclear != "" {
-				assert.Contains(t, log.Last().String(), db.DescribeRenames(plan.unclear[len(plan.unclear)-1:]))
-			}
+			assert.Equal(t, tt.unclear, db.DescribeRenames(unclear))
+			require.NoError(t, plan.setAsideCreated())
+			plan.rename(tt.planned)
 			if tt.expected == nil {
 				assert.Empty(t, plan.changes)
 				return
@@ -192,37 +202,33 @@ func TestUndoRenames(t *testing.T) {
 func TestTableInAnyCase(t *testing.T) {
 	for value, stored := range map[int]string{0: "Memos", 1: "memos", 2: "MEMOS"} {
 		table := &atlasSchema.Table{Name: stored}
-		plan := &undoPlan{anyCase: value != 0, tables: map[string]*atlasSchema.Table{stored: table}}
-		assert.Same(t, table, plan.table(stored), value)
-		assert.Equal(t, value != 0, plan.table("mEmos") == table, value)
+		reader := &renameReader{anyCase: value != 0}
+		reader.tables = map[string]*atlasSchema.Table{reader.key(stored): table}
+		assert.Same(t, table, reader.table(stored), value)
+		assert.Equal(t, value != 0, reader.table("mEmos") == table, value)
 	}
 }
 
 func TestMissingNameThatWasCut(t *testing.T) {
 	long := strings.Repeat("abcdefghij", 7)
 	item := &db.RenameItem{Type: "table", From: "notes", To: long}
-	assert.ErrorContains(t, missing(dialect.Postgres, item), `cuts the new name to "`+long[:63]+`"`)
-	assert.NotContains(t, missing(dialect.MySQL, item).Error(), "cuts")
+	assert.ErrorContains(t, missing(dialect.Postgres, []*db.RenameItem{item}), `cuts the new name to "`+long[:63]+`"`)
+	assert.NotContains(t, missing(dialect.MySQL, []*db.RenameItem{item}).Error(), "cuts")
 }
 
 // renameLog collects what a migration tells about its renames.
 type renameLog struct {
 	calls []string
-	stop  error // of Planned
+	stop  error // of Before
 }
 
-func (l *renameLog) Planned(renames []*db.RenameItem) error {
-	l.calls = append(l.calls, "planned "+db.DescribeRenames(renames))
+func (l *renameLog) Before(state db.RenameState) error {
+	l.calls = append(l.calls, "before "+db.DescribeRenames(state.Planned))
 	return l.stop
 }
 
-func (l *renameLog) Done() error {
-	l.calls = append(l.calls, "done")
-	return nil
-}
-
-func (l *renameLog) Undone(renames []*db.RenameItem) error {
-	l.calls = append(l.calls, "undone "+db.DescribeRenames(renames))
+func (l *renameLog) After(state db.RenameState) error {
+	l.calls = append(l.calls, utils.If(state.Renamed, "renamed ", "after ")+db.DescribeRenames(state.Planned))
 	return nil
 }
 
@@ -234,8 +240,14 @@ func TestUndoThatIsNotClear(t *testing.T) {
 	require.NoError(t, err)
 	log := &renameLog{}
 	undo := []*db.RenameItem{{Type: "table", From: "notes", To: "memos"}, {Type: "table", From: "tags", To: "marks"}}
-	require.NoError(t, client.(*Adapter).Migrate(t.Context(), &db.Changes{Renames: log, Undo: undo}, false))
-	assert.Equal(t, []string{"undone table marks (before: tags)"}, log.calls)
+	require.NoError(t, client.(*Adapter).Migrate(t.Context(), &db.Changes{
+		Renames: log, Undo: true, Earlier: db.RenameState{Planned: undo},
+		RenameTables: []*db.RenameItem{{From: "tags", To: "labels"}},
+	}, false))
+	assert.Equal(t, []string{
+		"before table memos (before: notes), table marks (before: tags)", "after table memos (before: notes)",
+		"before table memos (before: notes), table labels (before: tags)",
+	}, log.calls)
 }
 
 // Renames that the database would refuse stop the migration before its first statement.
@@ -281,17 +293,24 @@ func TestImpossibleRenames(t *testing.T) {
 	changes.Renames = log
 	require.ErrorIs(t, client.(*Adapter).Migrate(t.Context(), changes, false), log.stop)
 	names := "column headline of notes (before: title), table memos (before: notes)"
-	assert.Equal(t, []string{"planned " + names}, log.calls)
+	assert.Equal(t, []string{"before " + names}, log.calls)
 	_, err = client.DB().Exec("SELECT title FROM notes")
 	assert.NoError(t, err, "nothing was done")
 
-	// The migration fails after its renames and undoes them itself.
+	// The migration fails after its renames and the next one undoes them.
 	_, err = client.DB().Exec("DROP TABLE friends_user; CREATE VIEW friends_user AS SELECT 1 AS x")
 	require.NoError(t, err)
 	log = &renameLog{}
 	changes.Renames = log
+	planned := []*db.RenameItem{
+		{Type: "column", SchemaNamespace: "notes", From: "title", To: "headline"}, {Type: "table", From: "notes", To: "memos"},
+	}
 	require.Error(t, client.(*Adapter).Migrate(t.Context(), changes, false))
-	assert.Equal(t, []string{"planned " + names, "done", "undone " + names}, log.calls)
+	assert.Equal(t, []string{"before " + names, "renamed " + names}, log.calls)
+	log.calls = nil
+	undo := &db.Changes{Renames: log, Undo: true, Earlier: db.RenameState{Planned: planned, Renamed: true}}
+	require.Error(t, client.(*Adapter).Migrate(t.Context(), undo, false), "the view is still there")
+	assert.Equal(t, []string{"before " + names, "after "}, log.calls)
 	_, err = client.DB().Exec("SELECT title FROM notes")
 	assert.NoError(t, err)
 }

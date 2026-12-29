@@ -1,6 +1,7 @@
 package schemaservice
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"time"
@@ -92,10 +93,11 @@ const (
 )
 
 // reloadRestored goes back to the schemas from before a change. If the store has to undo the
-// renames, a lost connection can be a reason to fail that ends soon.
+// renames, a lost connection can be a reason to fail that ends soon. The app needs its tables
+// also if nobody waits for the answer anymore.
 func (ss *SchemaService) reloadRestored(c fs.Context) (err error) {
 	for try := 1; ; try++ {
-		if err = ss.app.Reload(c, nil); err == nil {
+		if err = ss.app.Reload(context.WithoutCancel(c), nil); err == nil {
 			return nil
 		}
 		unfinished := ss.store().Unfinished()
