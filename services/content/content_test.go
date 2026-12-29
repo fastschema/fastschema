@@ -48,6 +48,7 @@ func createContentService(t testing.TB) (*cs.ContentService, *rr.Server) {
 				"label": "Name",
 				"sortable": true
 			},
+			{"type": "int", "name": "views", "label": "Views", "optional": true},
 			{
 				"type": "relation",
 				"name": "tags",

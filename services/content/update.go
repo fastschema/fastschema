@@ -83,6 +83,9 @@ func (cs *ContentService) Update(c fs.Context, _ any) (*entity.Entity, error) {
 	if err := checkEmptyRelations(c, model.Schema()); err != nil {
 		return nil, err
 	}
+	if err := checkIntegers(c, model.Schema()); err != nil {
+		return nil, err
+	}
 
 	if err := cs.checkUpdate(c, model, entity, db.EQ(pkName, idValue)); err != nil {
 		return nil, err
@@ -156,6 +159,9 @@ func (cs *ContentService) BulkUpdate(c fs.Context, _ any) (int, error) {
 		return 0, errors.BadRequest("The request has no body")
 	}
 	if err := checkEmptyRelations(c, model.Schema()); err != nil {
+		return 0, err
+	}
+	if err := checkIntegers(c, model.Schema()); err != nil {
 		return 0, err
 	}
 	if entity.Empty() {

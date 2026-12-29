@@ -19,6 +19,7 @@ type Mutation struct {
 	predicates             *[]*db.Predicate
 	shouldUpdateTimestamps bool
 	softDelete             bool // the update is a soft delete
+	integerSums            []*sqlgraph.FieldSpec
 }
 
 // Where adds a predicate to the mutation

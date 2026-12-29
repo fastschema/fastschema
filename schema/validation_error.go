@@ -35,15 +35,23 @@ func (e *ValidationError) Error() string {
 
 // NewValidationError returns the error for the broken rules, or nil if there are none.
 func NewValidationError(fields []*InvalidField) error {
+	return newValidationError(fserrors.UnprocessableEntity(), fields)
+}
+
+// NewInputError is NewValidationError for values that the type of a field does not have.
+func NewInputError(fields []*InvalidField) error {
+	return newValidationError(fserrors.BadRequest(), fields)
+}
+
+func newValidationError(err *fserrors.Error, fields []*InvalidField) error {
 	if len(fields) == 0 {
 		return nil
 	}
 
 	invalid := &ValidationError{Fields: fields}
-	err := fserrors.UnprocessableEntity().WithData(invalid)
 	err.Code = CodeValidationFailed
 
-	return err.Wrap(invalid)
+	return err.WithData(invalid).Wrap(invalid)
 }
 
 // AsValidationError returns the error for the client if the rules of fields are the

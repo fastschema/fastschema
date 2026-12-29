@@ -27,6 +27,9 @@ const itemSchema = `{"name": "item", "namespace": "items", "label_field": "title
 	{"type": "int64", "name": "points", "label": "Points", "optional": true, "validation": {"min": 0, "max": 100}},
 	{"type": "int64", "name": "big", "label": "Big", "optional": true, "validation": {"max": 9007199254740992}},
 	{"type": "string", "name": "code", "label": "Code", "optional": true, "size": 5},
+	{"type": "int64", "name": "count", "label": "Count", "optional": true},
+	{"type": "uint64", "name": "total", "label": "Total", "optional": true},
+	{"type": "int8", "name": "small", "label": "Small", "optional": true},
 	{"type": "string", "name": "secret", "label": "Secret", "optional": true,
 		"setter": "$args.Exist && $args.Value != '' ? 'hash of ' + $args.Value : $undefined"}
 ]}`
@@ -69,6 +72,7 @@ func runTests(t *testing.T, clients []h.DBClient) {
 		t.Run(client.Name+"/float32 values", func(t *testing.T) { testFloat32Values(t, client.C) })
 		t.Run(client.Name+"/size", func(t *testing.T) { testSize(t, client.C) })
 		t.Run(client.Name+"/setters", func(t *testing.T) { testSetters(t, client.C) })
+		t.Run(client.Name+"/integers", func(t *testing.T) { testIntegers(t, client.C) })
 	}
 }
 
