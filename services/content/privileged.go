@@ -83,6 +83,11 @@ func checkRelations(
 	return access.Predicates(s, predicates...)
 }
 
+// IsRootOnly reports whether only root users may change the content of a schema.
+func IsRootOnly(schemaName string) bool {
+	return schemaName == "role" || schemaName == "permission" || schemaName == "session"
+}
+
 // checkWrite checks if the user of the request may create, update or delete the
 // content of a schema. The data is nil for a delete.
 func (cs *ContentService) checkWrite(c fs.Context, s *schema.Schema, data *entity.Entity) error {
@@ -90,9 +95,11 @@ func (cs *ContentService) checkWrite(c fs.Context, s *schema.Schema, data *entit
 		return nil
 	}
 
-	switch s.Name {
-	case "role", "permission", "session":
+	if IsRootOnly(s.Name) {
 		return errors.Forbidden("Only root users can change the content of %s", s.Name)
+	}
+
+	switch s.Name {
 	case "user":
 		if changesField(data, "roles") {
 			return errors.Forbidden("Only root users can change role assignments")
