@@ -2,7 +2,6 @@ package entdbadapter
 
 import (
 	"encoding/json"
-	"fmt"
 	"reflect"
 	"regexp"
 	"strings"
@@ -34,7 +33,6 @@ func checkDefault(dialectName string, field *schema.Field) *schema.InvalidField 
 		if !number.CanInt() && !number.CanUint() && !number.CanFloat() {
 			return nil // no default, or an SQL expression of Go code
 		}
-		value = fmt.Sprint(value) // the migrations write this text
 	}
 
 	switch {
@@ -80,5 +78,7 @@ func sqlLiteral(dialectName, text string) (string, bool) {
 		return "0", true // a small number, which is no time and no UUID
 	}
 
-	return text, dialectName == dialect.SQLite && decimalNumber.MatchString(text)
+	_, isNumber := schema.DecimalNumber(text)
+
+	return text, dialectName == dialect.SQLite && isNumber
 }

@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // maxExactFloat is the limit up to which a float64 holds every integer.
@@ -44,12 +45,16 @@ func (f *Field) CheckInteger(column IntegerColumn, value any) *InvalidField {
 		return f.checkIntegerRange(column, whole)
 	}
 
-	text, isText := toText(plainValue(value))
+	plain := plainValue(value)
+	if column.AnyType && !isStoredInteger(plain) {
+		return f.invalidInteger("must be a whole number")
+	}
+	text, isText := toText(plain)
 	if !isText {
 		return nil
 	}
 
-	text = strings.TrimSpace(text)
+	text, _ = DecimalNumber(text)
 	whole, isNumber := parseWhole(text)
 	switch {
 	case !isNumber && !column.AnyType:
@@ -59,6 +64,20 @@ func (f *Field) CheckInteger(column IntegerColumn, value any) *InvalidField {
 	}
 
 	return f.checkIntegerRange(column, whole)
+}
+
+// isStoredInteger is false for the values that SQLite does not convert to an integer.
+func isStoredInteger(value any) bool {
+	if _, isTime := value.(time.Time); isTime {
+		return false
+	}
+	v := reflect.ValueOf(value)
+	if v.Kind() != reflect.Slice || v.Type().Elem().Kind() != reflect.Uint8 {
+		return true
+	}
+	_, err := strconv.ParseInt(string(v.Bytes()), 10, 64)
+
+	return err == nil
 }
 
 // CheckIntegerJSON returns an error if the number of a JSON document changes when it is
@@ -86,7 +105,8 @@ func ExactInteger(value any) any {
 	if !isText || !strings.ContainsAny(text, ".eE") {
 		return value
 	}
-	if whole, _ := parseWhole(strings.TrimSpace(text)); whole != nil && whole.IsInt64() {
+	text, _ = DecimalNumber(text)
+	if whole, _ := parseWhole(text); whole != nil && whole.IsInt64() {
 		return whole.Int64()
 	}
 

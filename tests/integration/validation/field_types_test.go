@@ -1,6 +1,7 @@
 package validation
 
 import (
+	"database/sql/driver"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -22,7 +23,14 @@ import (
 const (
 	infinity   = "Infinity"
 	digitsUUID = "12345678901234567890123456789012"
+	otherSpace = "\u00a0" // the databases do not ignore it
 )
+
+type textUUID string
+
+type valuerUUID struct{ text any }
+
+func (v valuerUUID) Value() (driver.Value, error) { return v.text, nil }
 
 // typeValues has the values that a database would store for a field, but not return as its
 // type, and the ones that it stores and returns.
@@ -57,10 +65,13 @@ func fieldTypeValues(client h.DBClient) map[string]typeValues {
 	}
 	switch client.C.Dialect() {
 	case dialect.SQLite:
-		bools.refused = []any{5, 5.0, -1, 0.5, "abc", "", "yes", "2", "0.5", " true", []byte("2"), time.Unix(0, 0), []any{1}}
+		bools.refused = []any{math.Copysign(0, -1), "-0.0", "-0e1", otherSpace + "1", 5, 5.0, -1, 0.5, "abc", "", "yes", "2", "0.5", " true", []byte("2"), time.Unix(0, 0), []any{1}}
 		accept(bools, true, 1, 1.0, "true", "T", "1.0", " 1 ", []byte("true"))
-		accept(bools, false, 0, "false")
-		floats.refused = append(floats.refused, "abc", "", "0x10", "1.5abc", " inf ", []byte(" 1.5"), time.Unix(0, 0), []any{1}, entity.New().Set("a", 1))
+		accept(bools, false, 0, "false", "-0")
+		accept(bools, nil, []byte(nil))
+		accept(floats, nil, []byte(nil))
+		parts.refused = append(parts.refused, otherSpace+"1")
+		floats.refused = append(floats.refused, otherSpace+"1", "+nan", "abc", "", "0x10", "1.5abc", " inf ", []byte(" 1.5"), time.Unix(0, 0), []any{1}, entity.New().Set("a", 1))
 		accept(floats, 1.0, true)
 		accept(floats, 16.0, "0x1p4")
 		tokens.refused = []any{"abc", " " + sampleUUID, 5, 5.0, true, []byte("abc"), "0x550e8400e29b41d4a716446655440001", []any{1}}
@@ -73,19 +84,26 @@ func fieldTypeValues(client h.DBClient) map[string]typeValues {
 		accept(bools, false, 0, 0.5, "0.4", -0.4)
 		accept(floats, 1.0, true)
 		accept(floats, 1.8446744073709552e19, uint64(math.MaxUint64))
-		tokens.refused = []any{"abc", 5, 5.0, true, []byte("abc"), "0x550e8400e29b41d4a716446655440001"}
+		tokens.refused = []any{uint64(math.MaxUint64), uint64(1 << 63), "abc", 5, 5.0, true, []byte("abc"), "0x550e8400e29b41d4a716446655440001"}
 		accept(tokens, id, []byte(sampleUUID))
 		if strings.HasPrefix(client.Name, "mysql") {
 			accept(tokens, uuid.Nil, "")
-			accept(tokens, id, sampleUUID+" ")
+			accept(tokens, id, sampleUUID+" ", sampleUUID+"\n", sampleUUID+" \r\n")
+			tokens.refused = append(tokens.refused, "550e8400e29b41d4a716446655440001\n", "\n")
 		}
 	case dialect.Postgres:
+		floats.refused = append(floats.refused, "+nan", " -NaN ")
+		parts.refused = append(parts.refused, "-nan")
 		accept(bools, true, "yes", "on", " true ")
 		accept(bools, false, "off")
 		accept(floats, 16.0, "0x10", "0x1p4")
 		accept(tokens, id, "{"+sampleUUID+"}", id[:], [16]byte(id))
 	}
-	accept(tokens, id, "550e8400e29b-41d4a716-446655440001")
+	loose := "550e8400e29b-41d4a716-446655440001"
+	accept(tokens, id, loose, textUUID(loose), valuerUUID{loose})
+	if client.C.Dialect() != dialect.Postgres { // bytes are not a text there
+		accept(tokens, id, []byte(loose), valuerUUID{[]byte(loose)})
+	}
 
 	return map[string]typeValues{"done": bools, "ratio": floats, "part": parts, "token": tokens}
 }

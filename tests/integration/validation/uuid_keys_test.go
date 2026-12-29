@@ -1,6 +1,7 @@
 package validation
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -61,6 +62,13 @@ func testUUIDKeys(t *testing.T, client db.Client) {
 	_, err := create(teams, "members", []*entity.Entity{record(member)})
 	require.NoError(t, err)
 
+	_, err = create(teams, "meta", json.Number("1e400")) // JSON has no such limit, but its readers do
+	assertRefused(t, err, "meta")
+	for _, number := range []json.Number{"1.5", ""} { // the empty one is 0
+		_, err = create(members, "meta", number)
+		require.NoError(t, err)
+	}
+
 	// PostgreSQL and MariaDB check the text of a key on their own.
 	if client.Dialect() == dialect.SQLite {
 		for _, id := range []any{"abc", 5, true} {
@@ -82,7 +90,7 @@ func testUUIDKeys(t *testing.T, client db.Client) {
 		}
 	}
 	assert.Equal(t, 2, u.Must(teams.Query().Count(h.Ctx())))
-	assert.Equal(t, 2, u.Must(members.Query().Count(h.Ctx())))
+	assert.Equal(t, 4, u.Must(members.Query().Count(h.Ctx())))
 }
 
 // A create with the zero value of a type gets a new UUID. Keys of other types are stored,

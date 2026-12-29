@@ -1,8 +1,10 @@
 package validation
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
+	"time"
 
 	"entgo.io/ent/dialect"
 	"github.com/fastschema/fastschema/db"
@@ -40,7 +42,7 @@ func testIntegers(t *testing.T, client db.Client) {
 		refused := []any{1.5, -0.5, "1.5", 1e20, 1e300, math.Inf(1), uint64(math.MaxUint64)}
 		if isSQLite && field != "points" {
 			// The rules of "points", and the other databases, have their own answer.
-			refused = append(refused, "abc", "", "0x10")
+			refused = append(refused, "abc", "", "0x10", otherSpace+"1", time.Unix(0, 0), []byte("1.0"), json.RawMessage("{}"))
 		}
 		for _, value := range refused {
 			if field == "total" && value == uint64(math.MaxUint64) && client.Dialect() == dialect.MySQL {
@@ -66,7 +68,7 @@ func testIntegers(t *testing.T, client db.Client) {
 		}
 	}
 
-	for _, value := range []any{2.0, 2, uint8(2), "2"} {
+	for _, value := range []any{2.0, 2, uint8(2), "2", []byte("2"), json.RawMessage("2")} {
 		assert.EqualValues(t, 2, stored(create(value)))
 	}
 	assert.Nil(t, stored(create(nil)))

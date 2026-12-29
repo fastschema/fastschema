@@ -1,6 +1,7 @@
 package entdbadapter
 
 import (
+	"database/sql/driver"
 	"strings"
 
 	"entgo.io/ent/dialect"
@@ -89,7 +90,10 @@ func (m *Mutation) checkReadable(e *entity.Entity) (invalid []*schema.InvalidFie
 // looseUUID returns the UUID of a text with other hyphens than usual, or none. MariaDB can
 // store it, but MySQL and SQLite would not return a UUID.
 func looseUUID(field *schema.Field, value any) (id uuid.UUID, ok bool) {
-	text, isText := value.(string)
+	if stored, err := driver.DefaultParameterConverter.ConvertValue(value); err == nil {
+		value = stored
+	}
+	text, isText := toText(value)
 	digits := strings.ReplaceAll(text, "-", "")
 	if field.Type != schema.TypeUUID || !isText || len(digits) != 32 {
 		return id, false

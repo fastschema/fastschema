@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -22,17 +23,17 @@ func TestIsReadableTimeOfPostgres(t *testing.T) {
 	local := time.Local
 	defer func() { time.Local = local }()
 	field := &schema.Field{Name: "at", Type: schema.TypeTime}
-	last, first := "9999-12-31T23:59:59Z", "0000-01-01T00:00:00Z"
+	last, first, lastWithZone := "9999-12-31T23:59:59Z", "0000-01-01T00:00:00Z", "9999-12-31 23:59:59 UTC"
 
-	for offset, refused := range map[int][]string{0: {}, 7: {last}, -7: {first}} {
+	for offset, refused := range map[int][]string{0: {}, 7: {last, lastWithZone}, -7: {first}} {
 		time.Local = time.FixedZone("", offset*3600)
 		for _, value := range []string{
-			first, last, "0001-01-01 BC", "2026-01-02 03:04:05+07", "now", "epoch", "20260102", "January 2, 2026", "soon", "", "2026-1-2",
+			first, last, lastWithZone, "9999-12-31 23:59:59", "0000-01-01 00:00:00", "9999-12-31 23:59:59.5", "2026-01-02 03:04:05 UTC", "0001-01-01 BC", "2026-01-02 03:04:05+07", "now", "epoch", "20260102", "January 2, 2026", "soon", "", "2026-1-2",
 		} {
-			assert.Equal(t, !assert.ObjectsAreEqual(refused, []string{value}), isReadable(dialect.Postgres, field, value), "%d: %s", offset, value)
+			assert.Equal(t, !slices.Contains(refused, value), isReadable(dialect.Postgres, field, value), "%d: %s", offset, value)
 		}
 		for _, value := range []string{
-			"infinity", "-Infinity", " +infinity ", "0002-01-01 BC", "0044-03-15 12:00:00 bc", "10000-01-01", "10000-01-01T00:00:00Z", "99999999999999999999-01-01",
+			"infinity", "-Infinity", " +infinity ", "0002-01-01 BC", "0044-03-15 12:00:00 bc", "10000-01-01", "10000-01-01T00:00:00Z", "10000-01-01 00:00:00 UTC", "99999999999999999999-01-01",
 		} {
 			assert.False(t, isReadable(dialect.Postgres, field, value), "%d: %s", offset, value)
 		}

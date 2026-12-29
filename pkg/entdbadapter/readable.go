@@ -2,6 +2,7 @@ package entdbadapter
 
 import (
 	"database/sql/driver"
+	"encoding/json"
 	"math"
 	"regexp"
 	"strconv"
@@ -14,9 +15,6 @@ import (
 	"github.com/ncruces/go-sqlite3"
 )
 
-// decimalNumber matches the texts that SQLite and MySQL store as a number.
-var decimalNumber = regexp.MustCompile(`^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$`)
-
 // readable has the types whose columns can store other values than the ones of the type.
 // SQLite stores any value in any column, the others convert some values. The functions
 // report whether the app can read a value again and write it as JSON. They are also true
@@ -27,6 +25,7 @@ var readable = map[schema.FieldType]func(dialectName string, value any) bool{
 	schema.TypeFloat64: func(name string, value any) bool { return isReadableFloat(name, value, 64) },
 	schema.TypeUUID:    isReadableUUID,
 	schema.TypeTime:    isReadableTime,
+	schema.TypeJSON:    func(_ string, value any) bool { return isReadableJSON(value) },
 }
 
 // isReadable reports whether the app can read a value for a field again. Integers have
@@ -36,31 +35,47 @@ func isReadable(dialectName string, field *schema.Field, value any) bool {
 	if !ok {
 		return true
 	}
-	value, err := driver.DefaultParameterConverter.ConvertValue(value)
-	if err != nil {
-		return dialectName != dialect.SQLite // the drivers of the others know more types
+	if field.Type != schema.TypeJSON {
+		stored, err := driver.DefaultParameterConverter.ConvertValue(value)
+		if err != nil {
+			// The drivers of the other databases know more types. MySQL stores a number that is
+			// too large for the converter as the text of a UUID.
+			_, isLarge := value.(uint64)
+			return dialectName != dialect.SQLite && (!isLarge || field.Type != schema.TypeUUID)
+		}
+		value = stored
+	}
+	if data, isBytes := value.([]byte); value == nil || isBytes && data == nil {
+		return true // null
 	}
 
-	return value == nil || check(dialectName, value)
+	return check(dialectName, value)
+}
+
+// isReadableJSON checks only a number in a text, which can be too large for a float. The
+// other values of Go have no such numbers.
+func isReadableJSON(value any) bool {
+	number, isNumber := value.(json.Number)
+	_, err := number.Float64()
+
+	return !isNumber || number == "" || err == nil // the empty one is written as 0
 }
 
 func isReadableBool(dialectName string, value any) bool {
 	number, isNumber := storedNumber(dialectName, value)
 	switch dialectName {
 	case dialect.SQLite:
-		if text, isText := toText(value); isText {
+		text, isText := toText(value)
+		if isText {
 			if _, err := strconv.ParseBool(text); err == nil {
 				return true
 			}
 		}
-		return isNumber && (number == 0 || number == 1)
+		// A negative zero stays a float, but not the text "-0".
+		isInteger := isText && !strings.ContainsAny(text, ".eE")
+		return isNumber && (number == 0 && (isInteger || !math.Signbit(number)) || number == 1)
 	case dialect.MySQL:
-		// The column is an integer. Floats and texts are not rounded in the same way.
-		if _, isFloat := value.(float64); isFloat {
-			number = math.RoundToEven(number)
-		} else {
-			number = math.Round(number)
-		}
+		number = math.Round(number) // the column is an integer
 		return !isNumber || number == 0 || number == 1
 	}
 
@@ -73,6 +88,9 @@ func isReadableFloat(dialectName string, value any, bits int) bool {
 	if text, isText := toText(value); isText && !isNumber {
 		if !isSQLite {
 			text = strings.TrimSpace(text)
+		}
+		if strings.EqualFold(strings.TrimLeft(text, "+-"), "nan") {
+			return false
 		}
 		// This also reads other texts for numbers, such as "Infinity". Numbers that are too
 		// large are infinite.
@@ -90,6 +108,8 @@ func isReadableFloat(dialectName string, value any, bits int) bool {
 	return !math.IsInf(number, 0) && !math.IsNaN(number)
 }
 
+const sizeUUID = 36 // of the text and of its column in MySQL
+
 func isReadableUUID(dialectName string, value any) bool {
 	if dialectName == dialect.Postgres {
 		return true
@@ -99,7 +119,12 @@ func isReadableUUID(dialectName string, value any) bool {
 		return true
 	}
 	if dialectName != dialect.SQLite {
-		text = strings.TrimRight(text, " ") // MySQL does not return them
+		// MySQL cuts spaces of any kind after the size of the column, and does not return
+		// spaces at the end.
+		if len(text) > sizeUUID && strings.Trim(text[sizeUUID:], " \t\n\v\f\r") == "" {
+			text = text[:sizeUUID]
+		}
+		text = strings.TrimRight(text, " ")
 	} else if _, isNumber := storedNumber(dialectName, value); isNumber {
 		return false // also the digits of some UUIDs without hyphens
 	}
@@ -127,7 +152,7 @@ func storedNumber(dialectName string, value any) (float64, bool) {
 	}
 
 	text, _ := toText(value)
-	if text = strings.TrimSpace(text); decimalNumber.MatchString(text) {
+	if text, isNumber := schema.DecimalNumber(text); isNumber {
 		number, _ := strconv.ParseFloat(text, 64)
 		return number, true
 	}
@@ -158,9 +183,6 @@ func isReadableTime(dialectName string, value any) bool {
 // isSQLiteTime reports whether SQLite reads a value as a time again. Numbers are seconds,
 // parts of seconds or days.
 func isSQLiteTime(value any) bool {
-	if _, isBool := value.(bool); isBool {
-		return false // it would be stored as the first or second day
-	}
 	if text, isText := value.(string); isText {
 		if t, ok := parseTime(text); ok {
 			return hasJSONYear(t)
@@ -180,8 +202,11 @@ func isPostgresTime(value any) bool {
 	text, _ := toText(value)
 	text = strings.TrimSpace(text)
 	t, isTime := value.(time.Time)
-	if !isTime {
-		t, isTime = parseTime(text)
+	// A text without a zone is in the zone of the session, which is not known here.
+	for _, layout := range []string{time.RFC3339, time.DateTime + " UTC"} {
+		if parsed, err := time.Parse(layout, text); err == nil {
+			t, isTime = parsed, true
+		}
 	}
 	if isTime {
 		return hasJSONYear(t.Local()) //nolint:gosmopolitan // the driver returns times in this zone
