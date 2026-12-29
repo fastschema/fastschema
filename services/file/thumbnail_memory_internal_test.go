@@ -58,7 +58,7 @@ func TestThumbnailWaitForMemoryIsLimited(t *testing.T) {
 	require.True(t, test.memory.free.TryAcquire(1))
 	test.queue = 50 * time.Millisecond
 	require.ErrorIs(t, test.get("a", "small"), errThumbnailBusy)
-	test.running.Wait()
+	test.waitUntil(0, 0)
 	test.memory.free.Release(1)
 	require.NoError(t, test.get("a", "small"), "being busy is not remembered")
 }
