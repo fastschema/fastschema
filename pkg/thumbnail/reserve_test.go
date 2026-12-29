@@ -30,6 +30,17 @@ func TestEstimateOfWebPTables(t *testing.T) {
 	}
 }
 
+// growthOfBuffer returns how much more than its size a buffer allocates when it grows, for a
+// file of this size. With the race detector, the compiler makes a second slice each time.
+func growthOfBuffer(size int) uint64 {
+	const step = 1 << 20
+	if allocated(func() { new(bytes.Buffer).Grow(step) }) < step*3/2 {
+		return 0
+	}
+
+	return uint64(size) * 4 // The sizes of a buffer that doubles until the file fits.
+}
+
 // The app needs to know the memory for the thumbnail too, before it is made.
 func TestReserve(t *testing.T) {
 	noise := image.NewNRGBA(image.Rect(0, 0, 900, 900))
@@ -46,12 +57,13 @@ func TestReserve(t *testing.T) {
 				reserved = bytes
 				return func() { released++ }, nil
 			}
+			var made *Thumbnail
 			var err error
-			used := allocated(func() { _, err = Make(t.Context(), sourceOf(content), Size{Width: width}, limits) })
+			used := allocated(func() { made, err = Make(t.Context(), sourceOf(content), Size{Width: width}, limits) })
 			require.NoError(t, err)
 			t.Logf("%s %d: reserved %d, used %d", name, width, reserved, used)
 			// An encoder writes to a buffer that grows, so not all of this is used at the same time.
-			assert.LessOrEqual(t, used, uint64(reserved)*3/2+1_500_000, "%s %d", name, width)
+			assert.LessOrEqual(t, used, uint64(reserved)*3/2+1_500_000+growthOfBuffer(len(made.Content)), "%s %d", name, width)
 			assert.LessOrEqual(t, reserved, limits.MaxMemory()+OutputMemory(Size{Width: width, Height: width}), name)
 			assert.Equal(t, 1, released)
 		}
