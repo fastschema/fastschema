@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/fastschema/fastschema/db"
@@ -34,9 +35,18 @@ func NewAppConfig(plugin *Plugin, app AppLike, set map[string]any) *AppConfig {
 // protectedConfigs limit what plugins can do, so plugins can not change them.
 var protectedConfigs = []string{"plugin_config", "outbound_config"}
 
+// fileConfigs name the directories and files that the app uses. Plugins with restricted
+// files can not change them.
+var fileConfigs = []string{"dir", "storage_config", "db_config", "logger_config"}
+
 func (ac *AppConfig) Set(config map[string]any) error {
+	protectedKeys := protectedConfigs
+	if ac.plugin.access.restrictFiles {
+		protectedKeys = slices.Concat(protectedConfigs, fileConfigs)
+	}
+
 	for key := range config {
-		for _, protected := range protectedConfigs {
+		for _, protected := range protectedKeys {
 			// The decoder ignores the case.
 			if strings.EqualFold(key, protected) {
 				return fmt.Errorf("%s can not be changed by a plugin", protected)

@@ -38,6 +38,7 @@ type Plugin struct {
 	file             string
 	dir              string
 	bytecode         []byte
+	wasmBytes        []byte // of QuickJS, or nil for the default
 	runtime          *pluginRuntime
 	limitInit        *qjs.Value // see limitScript
 	access           *access
@@ -161,6 +162,7 @@ func NewPlugin(
 		file:             pluginFile,
 		dir:              pluginDir,
 		hooks:            fs.Hooks{},
+		wasmBytes:        qjsWasmBytes,
 		runtimeSetupFunc: runtimeSetupFunc,
 	}
 
@@ -177,10 +179,7 @@ func NewPlugin(
 		p.outbound = outbound.New(outbound.Config{})
 	}
 
-	rt, err := qjs.New(qjs.Option{
-		CWD:              app.Dir(),
-		QuickJSWasmBytes: qjsWasmBytes,
-	})
+	rt, err := qjs.New(p.runtimeOption(0))
 	if err != nil {
 		return nil, err
 	}
@@ -193,11 +192,7 @@ func NewPlugin(
 
 	// Create pool
 	p.newRuntime = func(limit time.Duration, ctx context.Context) (*pluginRuntime, error) {
-		rt, err := qjs.New(qjs.Option{
-			CWD:              app.Dir(),
-			QuickJSWasmBytes: qjsWasmBytes,
-			MaxExecutionTime: int(limit.Milliseconds()),
-		})
+		rt, err := qjs.New(p.runtimeOption(limit))
 		if err != nil {
 			return nil, err
 		}
