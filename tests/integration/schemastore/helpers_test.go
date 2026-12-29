@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -41,11 +42,18 @@ type target struct {
 	config db.Config
 }
 
+// slots limits the tests that use a server at the same time, by the name of the server.
+var slots sync.Map
+
 // onAllDatabases runs the test with an empty database of every kind.
 func onAllDatabases(t *testing.T, test func(t *testing.T, d *target)) {
+	t.Parallel()
 	run := func(name string, create func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			slot, _ := slots.LoadOrStore(name, make(chan struct{}, 3))
+			slot.(chan struct{}) <- struct{}{}
+			t.Cleanup(func() { <-slot.(chan struct{}) })
 			dir := filepath.Join(t.TempDir(), "migrations")
 			require.NoError(t, os.MkdirAll(dir, 0o755))
 			// Only a client creates the database. Its table is of no interest.

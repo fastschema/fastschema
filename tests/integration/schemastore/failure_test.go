@@ -268,6 +268,19 @@ func TestStartDuringAChange(t *testing.T) {
 	})
 }
 
+// Both would have the same file on Windows and macOS. An import of several schemas does not
+// ask the store for each name.
+func TestNamesThatDifferInCase(t *testing.T) {
+	onAllDatabases(t, func(t *testing.T, d *target) {
+		a := d.start(t, appDir(t, map[string]string{"note": noteJSON}), "database")
+		draft, err := a.SchemaStore().NewDraft(t.Context(), schemastore.DraftOptions{})
+		require.NoError(t, err)
+		require.NoError(t, draft.Save(parse(t, strings.NewReplacer(`"note"`, `"Note"`, `"notes"`, `"others"`).Replace(noteJSON))))
+		assert.Equal(t, http.StatusBadRequest, statusOf(draft.Commit(t.Context(), nil)))
+		assert.Len(t, a.versions(), 1)
+	})
+}
+
 // A migration can take longer than the lease, and a process that stops releases it.
 func TestLeaseOfAChange(t *testing.T) {
 	onAllDatabases(t, func(t *testing.T, d *target) {

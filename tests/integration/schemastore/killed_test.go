@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
@@ -289,10 +288,9 @@ func TestKilledBeforeTheResult(t *testing.T) {
 		a.stop()
 		write(t, dir, "note", noteJSON)
 
-		begin := time.Now()
 		d.expireLease(t)
 		a = d.start(t, dir, "database")
-		assert.Less(t, time.Since(begin), 14*time.Second)
+		assert.NotContains(t, a.logs(), "waiting")
 		assert.Equal(t, []string{"first"}, a.values("note", "headline"))
 		assert.Equal(t, []string{"1 import applied", "2 api applied"}, a.versions())
 		assert.JSONEq(t, variants()[1], string(read(t, dir, "note")))
