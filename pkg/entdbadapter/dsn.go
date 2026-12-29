@@ -11,6 +11,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/go-sql-driver/mysql"
+	"github.com/ncruces/go-sqlite3/driver"
 )
 
 // mysqlTLS maps the SSL modes of PostgreSQL to the tls parameter of the MySQL
@@ -95,6 +96,10 @@ func openSQLite(config *db.Config) (*sql.DB, error) {
 	}
 	if config.SQLiteCacheSize < 0 {
 		return nil, fmt.Errorf("the SQLite cache size %d is negative", config.SQLiteCacheSize)
+	}
+
+	if config.SQLiteOnlyMainFile {
+		return driver.Open(CreateDBDSN(config), onlyMainFile)
 	}
 
 	return sql.Open("sqlite3", CreateDBDSN(config))

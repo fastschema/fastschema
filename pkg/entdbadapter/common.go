@@ -305,7 +305,7 @@ func driverExec(
 ) (sql.Result, error) {
 	var result = new(sql.Result)
 	if err := driver.Exec(ctx, query, args, result); err != nil {
-		return nil, err
+		return nil, statementError(err)
 	}
 
 	return *result, nil
@@ -319,21 +319,21 @@ func driverQuery(
 ) ([]*entity.Entity, error) {
 	var rows = &dialectsql.Rows{}
 	if err := driver.Query(ctx, query, args, rows); err != nil {
-		return nil, err
+		return nil, statementError(err)
 	}
 	// Rows that are not read to the end keep their connection.
 	defer rows.Close()
 
 	columns, err := getRowsColumns(rows)
 	if err != nil {
-		return nil, err
+		return nil, statementError(err)
 	}
 
 	entities := []*entity.Entity{}
 	for rows.Next() {
 		values := rawRowsScanValues(columns)
 		if err := rows.Scan(values...); err != nil {
-			return nil, err
+			return nil, statementError(err)
 		}
 
 		e := entity.New()
@@ -355,7 +355,7 @@ func driverQuery(
 
 	// The connection may be lost between two rows.
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, statementError(err)
 	}
 
 	return entities, nil

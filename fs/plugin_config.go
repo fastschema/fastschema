@@ -18,7 +18,8 @@ const (
 type PluginConfig struct {
 	// RestrictFiles limits the files of the server that a plugin can use. It can read its
 	// own directory and write nothing, instead of using all files in the directory of the
-	// app.
+	// app. The objects of the app that it gets then only have the documented functions,
+	// and SQLite refuses ATTACH and VACUUM for the whole app.
 	RestrictFiles bool `json:"restrict_files"`
 	// FetchHosts are the hosts that fetch can call: api.example.com, *.example.com for
 	// all subdomains, or * for all hosts. A host without a port allows the default
