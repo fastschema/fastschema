@@ -31,28 +31,32 @@ func CreateErrorFn(status int) func(msgs ...any) *Error {
 }
 
 var (
-	InternalServerError = CreateErrorFn(http.StatusInternalServerError)
-	Unauthorized        = CreateErrorFn(http.StatusUnauthorized)
-	Unauthenticated     = CreateErrorFn(http.StatusUnauthorized)
-	BadRequest          = CreateErrorFn(http.StatusBadRequest)
-	Forbidden           = CreateErrorFn(http.StatusForbidden)
-	NotFound            = CreateErrorFn(http.StatusNotFound)
-	BadGateway          = CreateErrorFn(http.StatusBadGateway)
-	UnprocessableEntity = CreateErrorFn(http.StatusUnprocessableEntity)
-	TooManyRequests     = CreateErrorFn(http.StatusTooManyRequests)
-	ServiceUnavailable  = CreateErrorFn(http.StatusServiceUnavailable)
+	InternalServerError   = CreateErrorFn(http.StatusInternalServerError)
+	Unauthorized          = CreateErrorFn(http.StatusUnauthorized)
+	Unauthenticated       = CreateErrorFn(http.StatusUnauthorized)
+	BadRequest            = CreateErrorFn(http.StatusBadRequest)
+	Forbidden             = CreateErrorFn(http.StatusForbidden)
+	NotFound              = CreateErrorFn(http.StatusNotFound)
+	BadGateway            = CreateErrorFn(http.StatusBadGateway)
+	UnprocessableEntity   = CreateErrorFn(http.StatusUnprocessableEntity)
+	TooManyRequests       = CreateErrorFn(http.StatusTooManyRequests)
+	ServiceUnavailable    = CreateErrorFn(http.StatusServiceUnavailable)
+	RequestEntityTooLarge = CreateErrorFn(http.StatusRequestEntityTooLarge)
+	UnsupportedMediaType  = CreateErrorFn(http.StatusUnsupportedMediaType)
 )
 
 var errStatusMap = map[int]func(msgs ...any) *Error{
-	http.StatusInternalServerError: InternalServerError,
-	http.StatusUnauthorized:        Unauthorized,
-	http.StatusBadRequest:          BadRequest,
-	http.StatusForbidden:           Forbidden,
-	http.StatusNotFound:            NotFound,
-	http.StatusBadGateway:          BadGateway,
-	http.StatusUnprocessableEntity: UnprocessableEntity,
-	http.StatusTooManyRequests:     TooManyRequests,
-	http.StatusServiceUnavailable:  ServiceUnavailable,
+	http.StatusInternalServerError:   InternalServerError,
+	http.StatusUnauthorized:          Unauthorized,
+	http.StatusBadRequest:            BadRequest,
+	http.StatusForbidden:             Forbidden,
+	http.StatusNotFound:              NotFound,
+	http.StatusBadGateway:            BadGateway,
+	http.StatusUnprocessableEntity:   UnprocessableEntity,
+	http.StatusTooManyRequests:       TooManyRequests,
+	http.StatusServiceUnavailable:    ServiceUnavailable,
+	http.StatusRequestEntityTooLarge: RequestEntityTooLarge,
+	http.StatusUnsupportedMediaType:  UnsupportedMediaType,
 }
 
 func GetErrorByStatus(status int, err error) *Error {
@@ -105,6 +109,18 @@ func New(message string, extras ...string) *Error {
 	}
 
 	return e
+}
+
+// InvalidBody returns the error for a request body that can not be read. It is a bad
+// request, unless the size or the encoding of the body is the reason.
+func InvalidBody(err error) *Error {
+	var e *Error
+	if errors.As(err, &e) &&
+		(e.Status == http.StatusRequestEntityTooLarge || e.Status == http.StatusUnsupportedMediaType) {
+		return e
+	}
+
+	return BadRequest(err.Error())
 }
 
 // Is reports whether any error in err's chain matches target.

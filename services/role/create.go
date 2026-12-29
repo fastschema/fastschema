@@ -14,7 +14,7 @@ import (
 func (rs *RoleService) Create(c fs.Context, _ any) (_ *fs.Role, err error) {
 	payload, err := c.Payload()
 	if err != nil {
-		return nil, errors.BadRequest(err.Error())
+		return nil, errors.InvalidBody(err)
 	}
 	if payload == nil {
 		return nil, errors.BadRequest("The request has no body")
