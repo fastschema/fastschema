@@ -26,6 +26,7 @@ type Schema struct {
 	IsJunctionSchema bool            `json:"is_junction_schema,omitempty"`
 	DB               *SchemaDB       `json:"db,omitempty"`
 	Settings         *SchemaSettings `json:"settings,omitempty"`
+	Versions         *SchemaVersions `json:"versions,omitempty"`
 	primaryField     string          `json:"-"`
 }
 
@@ -211,6 +212,7 @@ func (s *Schema) Clone() *Schema {
 		IsJunctionSchema: s.IsJunctionSchema,
 		DB:               s.DB.Clone(),
 		Settings:         s.Settings.Clone(),
+		Versions:         s.Versions.Clone(),
 		primaryField:     s.primaryField,
 	}
 
@@ -252,6 +254,9 @@ func MergeSchemas(target, source *Schema) {
 	}
 	if source.Settings != nil {
 		target.Settings = source.Settings
+	}
+	if source.Versions != nil {
+		target.Versions = source.Versions
 	}
 
 	// Merge fields
@@ -426,6 +431,8 @@ func (s *Schema) Validate() error {
 			fieldErrors = append(fieldErrors, FieldTypeMissing(field.Name))
 		}
 	}
+
+	fieldErrors = append(fieldErrors, s.validateVersions()...)
 
 	// If schema is system schema, skip checking label field
 	// "id" is always present (auto-created by ensurePrimaryField) but isn't in Fields yet when Validate() runs
