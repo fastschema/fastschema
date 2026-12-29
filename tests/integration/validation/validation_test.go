@@ -77,6 +77,7 @@ func runTests(t *testing.T, clients []h.DBClient) {
 		t.Run(client.Name+"/integers", func(t *testing.T) { testIntegers(t, client.C) })
 		t.Run(client.Name+"/exact sums", func(t *testing.T) { testExactSums(t, client.C) })
 		t.Run(client.Name+"/integer limits", func(t *testing.T) { testIntegerLimits(t, client.C) })
+		t.Run(client.Name+"/unsigned sums", func(t *testing.T) { testUnsignedSums(t, client.C) })
 	}
 }
 

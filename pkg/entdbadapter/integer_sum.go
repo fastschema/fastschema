@@ -13,53 +13,52 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// addIntegerSums adds the sums to the statement. They come last, and replace a new value
-// of the same field.
+// addIntegerSums adds the sums to the statement, after the new values.
 func (m *Mutation) addIntegerSums() {
-	dialectName := m.client.Dialect()
+	fields, dialectName := &m.updateSpec.Fields, m.client.Dialect()
 	for _, sum := range m.integerSums {
-		checked := sqliteSum
+		column := sql.Table(m.updateSpec.Node.Table).C(sum.Column)
 		switch {
 		case dialectName == dialect.SQLite:
+			fields.Set = append(fields.Set, &sqlgraph.FieldSpec{
+				Column: sum.Column, Type: sum.Type, Value: sqliteSum(column, sum.Value),
+			})
 		case dialectName == dialect.MySQL && m.model.schema.Field(sum.Column).Type == schema.TypeUint:
-			checked = mysqlSum
+			fields.Add = append(fields.Add, &sqlgraph.FieldSpec{
+				Column: sum.Column, Type: sum.Type, Value: mysqlAmount(column, sum.Value),
+			})
 		default:
-			m.updateSpec.Fields.Add = append(m.updateSpec.Fields.Add, sum)
-			continue
+			fields.Add = append(fields.Add, sum)
 		}
-
-		m.updateSpec.Fields.Set = append(m.updateSpec.Fields.Set, &sqlgraph.FieldSpec{
-			Column: sum.Column,
-			Type:   sum.Type,
-			Value: sql.ExprFunc(func(b *sql.Builder) {
-				checked(b, func() {
-					b.WriteString("COALESCE").Wrap(func(b *sql.Builder) {
-						b.Ident(sql.Table(m.updateSpec.Node.Table).C(sum.Column)).Comma().WriteByte('0')
-					})
-					b.WriteString(" + ").Arg(sum.Value)
-				})
-			}),
-		})
 	}
+}
+
+func writeSum(b *sql.Builder, column string, amount any) {
+	b.WriteString("COALESCE").Wrap(func(b *sql.Builder) { b.Ident(column).Comma().WriteByte('0') })
+	b.WriteString(" + ").Arg(amount)
 }
 
 // sqliteSum makes the statement fail for a sum beyond 64 bits, for which SQLite would
 // store a float: abs has no result for the smallest integer.
-func sqliteSum(b *sql.Builder, sum func()) {
-	b.WriteString("CASE typeof(")
-	sum()
-	b.WriteString(") WHEN 'integer' THEN ")
-	sum()
-	b.WriteString(" ELSE abs(-9223372036854775807 - 1) END")
+func sqliteSum(column string, amount any) sql.Querier {
+	return sql.ExprFunc(func(b *sql.Builder) {
+		b.WriteString("CASE typeof(")
+		writeSum(b, column, amount)
+		b.WriteString(") WHEN 'integer' THEN ")
+		writeSum(b, column, amount)
+		b.WriteString(" ELSE abs(-9223372036854775807 - 1) END")
+	})
 }
 
-// mysqlSum makes the statement fail for a sum that the column can hold, but that is too
-// large for the type which reads it. It is made too large for the column too.
-func mysqlSum(b *sql.Builder, sum func()) {
-	sum()
-	b.WriteString(" + IF(")
-	sum()
-	b.WriteString(" > 9223372036854775807, 9223372036854775808, 0)")
+// mysqlAmount is what is added to a uint field. Its column holds sums up to 2^64-1, but
+// they are read as int64, so a larger one than 2^63-1 would break every list. The second
+// part makes such a sum too large for the column, which then refuses it.
+func mysqlAmount(column string, amount any) sql.Querier {
+	return sql.ExprFunc(func(b *sql.Builder) {
+		b.Arg(amount).WriteString(" + IF(")
+		writeSum(b, column, amount)
+		b.WriteString(" > 9223372036854775807, 9223372036854775808, 0)")
+	})
 }
 
 // sumError returns the error for the client if a sum is too large.
