@@ -213,13 +213,7 @@ func (as *AuthService) AuthUserCan(c fs.Context, user *fs.User, resourceID strin
 
 	// Check for all user roles for this action.
 	// If any role has permission value allow, then allow.
-	for _, role := range user.Roles {
-		// The permission comes first, because a rule of a role can use the database.
-		permission := as.GetPermission(role.ID, resourceID)
-		if permission == nil || permission.IsDenied() {
-			continue
-		}
-
+	for role, permission := range as.permissions(user, resourceID) {
 		if err := role.Check(c, exprConfig); err != nil {
 			c.Logger().Error(err)
 			continue

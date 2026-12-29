@@ -140,7 +140,7 @@ func (c *Context) Payload() (*entity.Entity, error) {
 		return nil, nil
 	}
 
-	if jsonDepthExceeds(body, maxPayloadDepth) {
+	if JSONDepthExceeds(body, maxPayloadDepth) {
 		return nil, errPayloadTooDeep
 	}
 

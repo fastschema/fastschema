@@ -318,6 +318,10 @@ func RegisterResourceRoutes(
 
 func httpResourceHandler(r *fs.Resource, hooks *fs.Hooks, methodHandler MethodData) {
 	methodHandler.Handler(methodHandler.Path, func(c *Context) error {
+		if err := checkForwarded(c, r); err != nil {
+			return c.JSON(c.setErrorResult(fs.NewResult(nil, err)))
+		}
+
 		for _, hook := range hooks.PreResolve {
 			if err := hook(c); err != nil {
 				return c.JSON(c.setErrorResult(fs.NewResult(nil, err)))
