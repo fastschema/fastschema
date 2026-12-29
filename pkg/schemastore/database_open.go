@@ -54,6 +54,12 @@ func (s *Database) Open(ctx context.Context, client db.Client) error {
 
 	set, err := s.table.schemas(ctx, current)
 	if err != nil {
+		var bad *BadVersionError
+		if errors.As(err, &bad) {
+			if previous, e := s.table.previous(ctx, current.Version); e == nil && previous != nil {
+				bad.Previous = previous.Version
+			}
+		}
 		return err
 	}
 	if current.Source == SourceFiles {

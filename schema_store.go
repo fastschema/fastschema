@@ -88,8 +88,12 @@ func howToRepair(err error) string {
 		return ""
 	}
 
-	return fmt.Sprintf(`. "fastschema schema export --version %d --dir <directory>" writes the version before to files, `+
-		`"fastschema schema import --dir <directory>" makes files the current version`, bad.Version-1)
+	text := `. "fastschema schema import --dir <directory>" makes schema files the current version`
+	if bad.Previous > 0 {
+		text += fmt.Sprintf(`, "fastschema schema export --version %d --dir <directory>" writes the version before to files`, bad.Previous)
+	}
+
+	return text
 }
 
 // connectForSchemas returns a client that only knows the table of the schemas.

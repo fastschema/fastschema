@@ -28,6 +28,13 @@ type change struct {
 	stop  func() // of the lease
 }
 
+// storedChanges is the JSON of the changes of a version.
+type storedChanges struct {
+	RenameTables     []*db.RenameItem `json:"rename_tables,omitempty"`
+	RenameFields     []*db.RenameItem `json:"rename_fields,omitempty"`
+	RemovedJunctions []string         `json:"removed_junctions,omitempty"`
+}
+
 // databaseDraft is a draft in memory.
 type databaseDraft struct {
 	store     *Database
@@ -135,7 +142,9 @@ func (d *databaseDraft) Commit(ctx context.Context, changes *db.Changes) error {
 	if changes == nil {
 		changes = &db.Changes{}
 	}
-	text, err := json.Marshal(changes)
+	text, err := json.Marshal(storedChanges{
+		RenameTables: changes.RenameTables, RenameFields: changes.RenameFields, RemovedJunctions: changes.RemovedJunctions,
+	})
 	if err != nil {
 		return err
 	}

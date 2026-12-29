@@ -150,7 +150,9 @@ func TestKilledDuringAChange(t *testing.T) {
 			if killed && status.Last != nil && status.Last.State == "pending" {
 				interrupted++
 				assert.False(t, status.IsOK())
-				d.expireLease(t)
+				if step > 1 || d.name != "sqlite" {
+					d.expireLease(t) // Once, the start has to wait for it.
+				}
 			}
 
 			a := d.start(t, dir, "database")

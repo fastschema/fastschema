@@ -44,7 +44,8 @@ var (
 	// The variables of FastSchema, which have the keys and passwords of the app. Those of
 	// the PostgreSQL client begin with PG.
 	reservedVariables = []string{
-		"AUDIT", "AUTH", "MAIL", "MAX_REQUEST_BODY_SIZE", "ROLE_PERMISSION_SETTINGS", "STORAGE",
+		"AUDIT", "AUTH", "MAIL", "MAX_REQUEST_BODY_SIZE", "ROLE_PERMISSION_SETTINGS", "SCHEMA_KEEP_VERSIONS",
+		"SCHEMA_STORE", "STORAGE",
 	}
 	reservedPrefixes = []string{
 		"APP_", "AUDIT_", "AUTH_", "CORS_", "DB_", "FASTSCHEMA_", "LOG_", "MAIL_", "OUTBOUND_", "PG",

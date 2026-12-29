@@ -83,6 +83,18 @@ func TestInterruptedChangeThatFails(t *testing.T) {
 	})
 }
 
+// The error must not name a version that does not exist.
+func TestBadFirstVersion(t *testing.T) {
+	onAllDatabases(t, func(t *testing.T, d *target) {
+		dir := appDir(t, map[string]string{"note": noteJSON})
+		d.start(t, dir, "database").stop()
+		d.set(t, "checksum", "x")
+		_, err := d.open(t, dir, "database")
+		require.ErrorContains(t, err, "schema import --dir")
+		assert.NotContains(t, err.Error(), "schema export")
+	})
+}
+
 func TestBadCurrentVersion(t *testing.T) {
 	onAllDatabases(t, func(t *testing.T, d *target) {
 		dir := appDir(t, map[string]string{"note": noteJSON})

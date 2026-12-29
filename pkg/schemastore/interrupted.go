@@ -59,12 +59,15 @@ func (s *Database) takeOver(ctx context.Context) (*version, error) {
 // resume makes an interrupted change the one of this process.
 func (s *Database) resume(ctx context.Context, v *version) error {
 	set, err := s.table.schemas(ctx, v)
-	changes := &db.Changes{}
+	stored := storedChanges{}
 	// They are also needed to undo the renames.
-	if e := json.Unmarshal([]byte(v.Changes), changes); e != nil && err == nil {
-		err = &BadVersionError{v.Version, fmt.Errorf("its renames: %w", e)}
+	if e := json.Unmarshal([]byte(v.Changes), &stored); e != nil && err == nil {
+		err = &BadVersionError{Version: v.Version, Err: fmt.Errorf("its renames: %w", e)}
 	}
-	changes.Resumed = true
+	changes := &db.Changes{
+		RenameTables: stored.RenameTables, RenameFields: stored.RenameFields, RemovedJunctions: stored.RemovedJunctions,
+		Resumed: true,
+	}
 	s.begin(&change{version: v.Version, set: set, changes: changes, interrupted: true})
 	if err == nil {
 		s.loaded = &state{version: v.Version, set: set}

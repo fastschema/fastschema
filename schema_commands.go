@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/fastschema/fastschema/db"
@@ -67,7 +68,7 @@ func ExportSchemas(ctx context.Context, config *fs.Config, dir string, version i
 		return nil, err
 	}
 	difference := files.Difference(set)
-	if others := append(difference.Changed, difference.Removed...); len(others) > 0 && !replace {
+	if others := slices.Concat(difference.Changed, difference.Removed); len(others) > 0 && !replace {
 		return nil, fmt.Errorf("%s has other schema files: %s. Use another directory, or --force to replace them",
 			dir, strings.Join(others, ", "))
 	}

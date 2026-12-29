@@ -142,10 +142,10 @@ type Changes struct {
 	RemovedJunctions []string
 	// Resumed is set if an earlier migration with these changes was interrupted, so some
 	// of them can already be done.
-	Resumed bool `json:"-"`
+	Resumed bool
 	// Undo is set if the changes are the way back from an interrupted migration. Then a
 	// table or column that still has its old name was not renamed.
-	Undo bool `json:"-"`
+	Undo bool
 }
 
 type Config struct {

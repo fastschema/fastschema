@@ -138,8 +138,9 @@ func (t *table) get(ctx context.Context, number int64) (*version, error) {
 
 // BadVersionError is the error for a stored version that cannot be used.
 type BadVersionError struct {
-	Version int64
-	Err     error
+	Version  int64
+	Previous int64 // the version before, 0 if there is none
+	Err      error
 }
 
 func (e *BadVersionError) Error() string {
@@ -151,7 +152,7 @@ func (e *BadVersionError) Unwrap() error { return e.Err }
 // schemas returns the schemas of a version.
 func (t *table) schemas(ctx context.Context, v *version) (Set, error) {
 	if v.size > MaxSize {
-		return nil, &BadVersionError{v.Version, fmt.Errorf("it has %d bytes, the limit is %d", v.size, MaxSize)}
+		return nil, &BadVersionError{Version: v.Version, Err: fmt.Errorf("it has %d bytes, the limit is %d", v.size, MaxSize)}
 	}
 
 	text := ""
@@ -160,12 +161,12 @@ func (t *table) schemas(ctx context.Context, v *version) (Set, error) {
 		return nil, fmt.Errorf("reading the table %s: %w", fs.SchemaVersionTable, err)
 	}
 	if checksum(text) != v.Checksum {
-		return nil, &BadVersionError{v.Version, errors.New("its checksum is wrong, so it is damaged or was changed by hand")}
+		return nil, &BadVersionError{Version: v.Version, Err: errors.New("its checksum is wrong, so it is damaged or was changed by hand")}
 	}
 
 	set, err := decode(text)
 	if err != nil {
-		return nil, &BadVersionError{v.Version, err}
+		return nil, &BadVersionError{Version: v.Version, Err: err}
 	}
 
 	return set, nil
