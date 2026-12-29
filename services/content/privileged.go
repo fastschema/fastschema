@@ -10,6 +10,7 @@ import (
 	"github.com/fastschema/fastschema/pkg/relationaccess"
 	"github.com/fastschema/fastschema/schema"
 	fileservice "github.com/fastschema/fastschema/services/file"
+	roleservice "github.com/fastschema/fastschema/services/role"
 	"github.com/google/uuid"
 )
 
@@ -164,8 +165,17 @@ func (cs *ContentService) checkCreate(c fs.Context, s *schema.Schema, data *enti
 }
 
 // checkDelete checks if the user of the request may delete the records, which has
-// the same limits as the file service.
+// the same limits as the file service and the role service.
 func (cs *ContentService) checkDelete(c fs.Context, s *schema.Schema, records ...*entity.Entity) error {
+	if s.Name == "role" {
+		for _, record := range records {
+			system, _ := record.Get("system").(bool)
+			if err := roleservice.CheckDelete(system); err != nil {
+				return err
+			}
+		}
+	}
+
 	user := c.User()
 	if s.Name != "file" || user.IsRoot() {
 		return nil
