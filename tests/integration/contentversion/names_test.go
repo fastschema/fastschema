@@ -481,6 +481,13 @@ func TestRepeatedRenameOfARelation(t *testing.T) {
 
 					request["schema"], request["rename_fields"] = a.ok("GET", path, nil), []any{map[string]any{"from": "never", "to": c.to}}
 					refused("the relation never of the schema " + c.schema + " does not exist")
+
+					if kind == "o2m" {
+						field := fieldOf(request["schema"].(map[string]any), c.to)
+						field["name"], field["relation"].(map[string]any)["type"] = "last", "m2m"
+						request["rename_fields"] = []any{map[string]any{"from": c.to, "to": "last"}}
+						refused("cannot be renamed and become many-to-many at once")
+					}
 				}
 			}
 		})

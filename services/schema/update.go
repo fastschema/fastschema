@@ -434,6 +434,11 @@ func (su *SchemaUpdate) applyRenameRelationField(newField *schema.Field) (err er
 	// process the m2m relation
 	if newFieldRelation.Type == schema.M2M {
 		originalJunctionSchema := originalFieldRelation.JunctionSchema
+		if originalJunctionSchema == nil {
+			return errors.BadRequest(
+				"the relation %s cannot be renamed and become many-to-many at once, send two requests", rename.From,
+			)
+		}
 		newJunctionSchema, _, err := su.newSchemaBuilder.CreateM2mJunctionSchema(su.currentSchema, newFieldRelation)
 		if err != nil {
 			return err
