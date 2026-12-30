@@ -7,6 +7,7 @@ import (
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
+	u "github.com/fastschema/fastschema/pkg/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -146,5 +147,42 @@ func TestRelationWithBothColumns(t *testing.T) {
 		require.NoError(t, a.create(textFields("other")))
 		require.NoError(t, a.update("tag", withField(textFields("tag", "a"), r.relation("docs", "doc", "label", true))))
 		assert.Equal(t, before, a.content("docs"))
+	})
+}
+
+// A request that is sent again after a success gets the same answer, and changes nothing.
+// It does not reach the database, so one is enough.
+func TestRepeatedRenameOfARelation(t *testing.T) {
+	onDatabases(t, nil, nil, func(t *testing.T, d *target) {
+		a := d.start(t, appDir(t, nil), "files")
+		forRelations(t, a, func(r *relationNames) {
+			r.create()
+			stale := []string{}
+			if r.from == r.to {
+				stale = []string{r.relation("label", r.to, "docs", false)}
+			}
+			twice := func(name, when string, change func() error) {
+				t.Helper()
+				for _, time := range []string{" once", " again"} {
+					require.NoError(t, change(), when+time)
+					r.check(name, when+time)
+				}
+			}
+			twice("label", "one side", func() error { return r.rename("docs", "papers", "label", stale...) })
+			if r.from == r.to {
+				stale[0] = strings.Replace(stale[0], `"docs`, `"papers`, 1)
+			}
+			twice("mark", "both sides", func() error { return r.rename("papers", "pages", "mark", stale...) })
+			twice("topic", "without the other side", func() error { return r.rename("pages", "books", "topic") })
+
+			content := withField(textFields(r.from), r.relation("label", r.to, "docs", false))
+			twice("label", "side with the column", func() error { return r.update(r.from, content, "topic"+r.end, "label"+r.end) })
+
+			// Another name that never existed is not such a request.
+			names := func() string { return encoded(t, u.Must(r.SchemaBuilder().Schema(r.from))) }
+			before := names()
+			require.Error(t, r.update(r.from, strings.Replace(content, `"label`+r.end+`", "label"`, `"last", "label"`, 1), "label"+r.end, "other", "other", "last"))
+			assert.Equal(t, before, names())
+		})
 	})
 }

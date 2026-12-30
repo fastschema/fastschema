@@ -459,7 +459,7 @@ func TestExcludeWithTheFieldsOfTheAPI(t *testing.T) {
 			field := fieldOf(data, change.from)
 			field["name"], field["relation"].(map[string]any)["field"] = change.to, change.other
 			request := map[string]any{"schema": data, "rename_fields": []any{map[string]any{"from": change.from, "to": change.to}}}
-			for _, when := range []string{"once"} {
+			for _, when := range []string{"once", "again"} {
 				status, answer := a.send("PUT", "/api/schema/"+change.schema, request)
 				require.Equal(t, 200, status, "%s %s: %v", change.schema, when, answer)
 				exclude := a.ok("GET", "/api/schema/"+change.schema, nil)["versions"].(map[string]any)["exclude"]

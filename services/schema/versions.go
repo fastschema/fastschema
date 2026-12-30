@@ -92,6 +92,7 @@ func (su *SchemaUpdate) renamedNames() *renamedNames {
 		}
 	}
 
+	names.fields[name] = append(names.fields[name], su.repeatedRenames...)
 
 	return names
 }
