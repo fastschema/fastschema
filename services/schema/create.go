@@ -14,6 +14,9 @@ func (ss *SchemaService) Create(c fs.Context, newSchemaData *schema.Schema) (*sc
 	if err := checkSchemaName(newSchemaData.Name); err != nil {
 		return nil, err
 	}
+	if err := checkExpressionAccess(c, nil, newSchemaData); err != nil {
+		return nil, err
+	}
 
 	ss.mu.Lock()
 	defer ss.mu.Unlock()

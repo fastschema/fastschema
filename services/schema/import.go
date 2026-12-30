@@ -41,6 +41,9 @@ func (ss *SchemaService) Import(c fs.Context, _ any) (fs.Map, error) {
 		if err := checkSchemaName(s.Name); err != nil {
 			return nil, err
 		}
+		if err := checkExpressionAccess(c, nil, s); err != nil {
+			return nil, err
+		}
 		if _, ok := newSchemas[s.Name]; ok {
 			return nil, errors.BadRequest("schema '%s' is defined in two files", s.Name)
 		}
