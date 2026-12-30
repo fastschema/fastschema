@@ -58,15 +58,6 @@ func (ss *SchemaService) Update(
 		return nil, errors.NotFound("schema %s not found", su.currentSchema.Name)
 	}
 
-	if err := ss.checkWriteAccess(
-		c, su.currentSchema, updateData.Data, updateData.RenameFields, updateData.RenameTables,
-	); err != nil {
-		return nil, err
-	}
-	if err := checkRenames(c, ss.app.DB(), su.updateData); err != nil {
-		return nil, err
-	}
-
 	if su.updateData.Data == nil {
 		return nil, errors.BadRequest("schema update data is required")
 	}
@@ -89,11 +80,20 @@ func (ss *SchemaService) Update(
 		}
 	}
 
+	if err := ss.checkWriteAccess(
+		c, su.currentSchema, updateData.Data, updateData.RenameFields, updateData.RenameTables,
+	); err != nil {
+		return nil, err
+	}
+	if err := checkRenames(c, ss.app.DB(), su.updateData); err != nil {
+		return nil, err
+	}
+
 	if su.draft, err = ss.store().NewDraft(c, schemastore.DraftOptions{Backup: true, CreatedBy: userID(c)}); err != nil {
 		return nil, errors.From(err)
 	}
 
-	if err = su.update(); err != nil {
+	if err = su.update(c); err != nil {
 		su.discard(c, err)
 		return nil, err
 	}
@@ -158,7 +158,7 @@ func (su *SchemaUpdate) checkDefaults(client db.Client) error {
 	return invalidDefaults(updated, errs)
 }
 
-func (su *SchemaUpdate) update() (err error) {
+func (su *SchemaUpdate) update(c fs.Context) (err error) {
 	// add the type and schema information to the rename fields
 	su.updateData.RenameFields = utils.Map(su.updateData.RenameFields, func(rf *db.RenameItem) *db.RenameItem {
 		rf.Type = "column"
@@ -186,11 +186,7 @@ func (su *SchemaUpdate) update() (err error) {
 		return err
 	}
 
-	if err := hiddenschema.CheckSchemas(su.newSchemaBuilder); err != nil {
-		return err
-	}
-
-	if err := CheckJunctionTables(su.currentSchemaBuilder, su.newSchemaBuilder); err != nil {
+	if err := checkSchemas(c, su.currentSchemaBuilder, su.newSchemaBuilder); err != nil {
 		return err
 	}
 

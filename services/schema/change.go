@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/fastschema/fastschema/db"
@@ -68,10 +69,7 @@ func (ss *SchemaService) change(c fs.Context, edit func(draft schemastore.Draft)
 	if err != nil {
 		return err
 	}
-	if err = hiddenschema.CheckSchemas(builder); err != nil {
-		return err
-	}
-	if err = CheckJunctionTables(ss.app.SchemaBuilder(), builder); err != nil {
+	if err = checkSchemas(c, ss.app.SchemaBuilder(), builder); err != nil {
 		return err
 	}
 
@@ -138,8 +136,20 @@ func userID(c fs.Context) string {
 	return ""
 }
 
+// checkSchemas checks what is only known when the relations have their columns and tables.
+func checkSchemas(c fs.Context, current, updated *schema.Builder) error {
+	if err := hiddenschema.CheckSchemas(updated); err != nil {
+		return err
+	}
+	if err := CheckJunctionTables(current, updated); err != nil {
+		return err
+	}
+
+	return checkGeneratedColumns(c, current, updated)
+}
+
 // CheckJunctionTables refuses new relations that would share the junction table of
-// another one. Relations that already do stay usable.
+// another one, or use the table of the migrations. Relations that already do stay usable.
 func CheckJunctionTables(current, updated *schema.Builder) error {
 	known := map[string]bool{}
 	for _, conflict := range current.JunctionTableConflicts() {
@@ -149,6 +159,14 @@ func CheckJunctionTables(current, updated *schema.Builder) error {
 	for _, conflict := range updated.JunctionTableConflicts() {
 		if !known[conflict.Message] {
 			return errors.BadRequest(conflict.Message)
+		}
+	}
+
+	for _, relation := range updated.Relations() {
+		if strings.EqualFold(relation.JunctionTable, db.ManagedObjectsTable) && current.Relation(relation.Name) == nil {
+			return errors.BadRequest(
+				"Relation '%s.%s' cannot use the table '%s'", relation.SourceSchemaName, relation.SourceFieldName, relation.JunctionTable,
+			)
 		}
 	}
 

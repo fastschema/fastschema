@@ -1,6 +1,7 @@
 package schemaservice
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/fastschema/fastschema/db"
@@ -36,8 +37,14 @@ func (ss *SchemaService) checkWriteAccess(
 		return err
 	}
 	for _, rename := range renameFields {
-		if rename != nil && hasExpression(current.Field(rename.From)) {
+		if rename == nil {
+			continue
+		}
+		if columnHasExpression(current, rename.From) {
 			return errors.Forbidden("Only root users can rename the field %s, because it has a setter or a getter", rename.From)
+		}
+		if columnHasExpression(current, rename.To) {
+			return errors.Forbidden("Only root users can rename a field to %s, because that field has a setter or a getter", rename.To)
 		}
 	}
 	if err := ss.checkRelationColumns(current, updated); err != nil {
@@ -68,6 +75,14 @@ func checkDeleteAccess(c fs.Context, current *schema.Schema) error {
 
 func hasExpression(field *schema.Field) bool {
 	return field != nil && (field.Setter != "" || field.Getter != "")
+}
+
+// columnHasExpression reports whether a column belongs to a field with a setter or a getter.
+// Not every database distinguishes upper and lower case in the names of columns.
+func columnHasExpression(s *schema.Schema, column string) bool {
+	return slices.ContainsFunc(s.Fields, func(field *schema.Field) bool {
+		return hasExpression(field) && strings.EqualFold(field.Name, column)
+	})
 }
 
 // checkExpressions refuses to add, change or remove a setter or a getter, also with its
@@ -121,11 +136,40 @@ func (ss *SchemaService) checkRelationColumns(current, updated *schema.Schema) e
 		}
 
 		for _, s := range schemas {
-			for _, column := range s.Fields {
-				if hasExpression(column) && (strings.EqualFold(column.Name, field.Relation.SourceColumn) ||
-					strings.EqualFold(column.Name, field.Relation.TargetColumn)) {
-					return errors.Forbidden("Only root users can use the column %s for a relation", column.Name)
+			for _, column := range []string{field.Relation.SourceColumn, field.Relation.TargetColumn} {
+				if columnHasExpression(s, column) {
+					return errors.Forbidden("Only root users can use the column %s for a relation", column)
 				}
+			}
+		}
+	}
+
+	return nil
+}
+
+// checkGeneratedColumns does the same as checkRelationColumns for the columns that get their
+// names from the relations. Relations that already have such a column stay usable.
+func checkGeneratedColumns(c fs.Context, current, updated *schema.Builder) error {
+	if c.User().IsRoot() {
+		return nil
+	}
+
+	for _, s := range updated.Schemas() {
+		before, err := current.Schema(s.Name)
+		if err != nil {
+			before = &schema.Schema{}
+		}
+		for _, field := range s.Fields {
+			if !field.Type.IsRelationType() || field.Relation == nil || !field.Relation.HasFKs() {
+				continue
+			}
+			column := field.Relation.SourceColumn
+			known := before.Field(field.Name)
+			if known != nil && known.Relation != nil && known.Relation.SourceColumn == column {
+				continue
+			}
+			if columnHasExpression(s, column) {
+				return errors.Forbidden("Only root users can use the column %s for a relation", column)
 			}
 		}
 	}
