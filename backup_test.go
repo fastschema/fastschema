@@ -89,6 +89,7 @@ func TestBackupRoutes(t *testing.T) {
 	assert.Equal(t, "no-store", download.header.Get("Cache-Control"))
 	assert.Equal(t, `attachment; filename="`+done.text("file")+`"`, download.header.Get("Content-Disposition"))
 	assert.EqualValues(t, len(download.body), done.get("size"))
+	assert.Regexp(t, `^age-encryption.org/v1\n-> scrypt \S+ 17\n`, download.body, "the tests of other packages use a weaker key")
 	info, manifest, err := backup.Verify(strings.NewReader(download.body), backupPassphrase)
 	require.NoError(t, err)
 	assert.Contains(t, info.Schemas, "article")

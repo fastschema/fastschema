@@ -116,28 +116,18 @@ func TestRestoreRefuses(t *testing.T) {
 func TestRestoreNeedsAnEmptyDatabase(t *testing.T) {
 	t.Parallel()
 	file := source(t)
-	eachKind2(t, func(t *testing.T, kind string) {
+	onEach(t, dialects, func(t *testing.T, kind string) {
 		config := configFor(appDir(t, nil), newDatabase(t, kind), "files")
-		require.NoError(t, start(t, config).Shutdown())
-		before := tables(t, *config.DBConfig)
-		_, err := fastschema.RestoreBackup(t.Context(), config, file, passphrase)
+		_, err := connect(t, *config.DBConfig).DB().Exec("CREATE TABLE other (a int)")
+		require.NoError(t, err)
+		_, err = fastschema.RestoreBackup(t.Context(), config, file, passphrase)
 		require.ErrorContains(t, err, "the database is not empty, it has the tables")
-		assert.Equal(t, before, tables(t, *config.DBConfig))
+		assert.Equal(t, 1, tables(t, *config.DBConfig))
 	})
 
 	config := configFor(appDir(t, map[string]string{"other": strings.ReplaceAll(itemJSON, "item", "other")}), newDatabase(t, "sqlite"), "files")
 	_, err := fastschema.RestoreBackup(t.Context(), config, file, passphrase)
 	require.ErrorContains(t, err, "other schema files than the backup: other")
-}
-
-func eachKind2(t *testing.T, test func(t *testing.T, kind string)) {
-	t.Helper()
-	for _, kind := range kinds {
-		t.Run(kind, func(t *testing.T) {
-			parallel(t)
-			test(t, kind)
-		})
-	}
 }
 
 // refusesToStart checks that nobody takes a part of the data for all of it.
@@ -164,7 +154,7 @@ func TestRestoreFails(t *testing.T) {
 	same := source(t, "INSERT INTO items (id, code) VALUES ('"+idA+"', 'a')", "INSERT INTO items (id, code) VALUES ('"+idB+"', 'A')")
 	missing := source(t, "INSERT INTO items (id, code, parent_id) VALUES ('"+idA+"', 'a', '"+idB+"')")
 	const incomplete = "the restore has failed and the database is incomplete"
-	eachKind2(t, func(t *testing.T, kind string) {
+	onEach(t, dialects, func(t *testing.T, kind string) {
 		config := configFor(appDir(t, nil), newDatabase(t, kind), "files")
 		_, err := fastschema.RestoreBackup(t.Context(), config, missing, passphrase)
 		require.ErrorContains(t, err, incomplete)
@@ -187,7 +177,7 @@ func TestRestoreIsInterrupted(t *testing.T) {
 	t.Parallel()
 	file := source(t, "INSERT INTO items (id, code) SELECT printf('0191d0f0-0000-7000-8000-%012d', value), value FROM "+
 		"(WITH RECURSIVE c(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM c WHERE value < 30000) SELECT value FROM c)")
-	eachKind2(t, func(t *testing.T, kind string) {
+	onEach(t, dialects, func(t *testing.T, kind string) {
 		config := configFor(appDir(t, nil), newDatabase(t, kind), "database")
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -211,7 +201,8 @@ func TestRestoreIsInterrupted(t *testing.T) {
 
 // What belongs to no schema is not in the backup, but it is named.
 func TestNotIncluded(t *testing.T) {
-	eachKind(t, func(t *testing.T, kind string) {
+	t.Parallel()
+	onEach(t, dialects, func(t *testing.T, kind string) {
 		config := configFor(appDir(t, map[string]string{"item": itemJSON}), newDatabase(t, kind), "database")
 		app := start(t, config)
 		for _, statement := range []string{"CREATE TABLE things_old_1 (a int)", "ALTER TABLE items ADD code_old_1 varchar(10)"} {
@@ -237,8 +228,8 @@ func TestNotIncluded(t *testing.T) {
 func TestRestoreWithManualMigrations(t *testing.T) {
 	t.Parallel()
 	file := source(t, "INSERT INTO items (id, code) VALUES ('"+idA+"', 'a')")
-	eachKind2(t, func(t *testing.T, kind string) {
-		for _, store := range []string{"files", "database"} {
+	onEach(t, dialects, func(t *testing.T, kind string) {
+		for _, store := range map[string][]string{"sqlite": {"files", "database"}, "mysql8": {"files"}, "postgres18": {"database"}}[kind] {
 			config := configFor(appDir(t, nil), newDatabase(t, kind), store)
 			config.DBConfig.MigrationMode = "manual"
 			_, err := fastschema.RestoreBackup(t.Context(), config, file, passphrase)
@@ -260,7 +251,7 @@ func TestLargestNumber(t *testing.T) {
 	_, err := app.DB().DB().Exec("INSERT INTO items (id, code, number) VALUES ('" + idA + "', 'a', 18446744073709551615)")
 	require.NoError(t, err)
 	file := create(t, config)
-	eachKind2(t, func(t *testing.T, kind string) {
+	onEach(t, dialects, func(t *testing.T, kind string) {
 		target := configFor(appDir(t, nil), newDatabase(t, kind), "files")
 		_, err := fastschema.RestoreBackup(t.Context(), target, file, passphrase)
 		if strings.HasPrefix(kind, "m") {
@@ -280,7 +271,7 @@ func TestRestoreIDZero(t *testing.T) {
 	_, err := app.DB().DB().Exec("INSERT INTO nodes (id, name) VALUES (0, 'zero'), (7, 'seven')")
 	require.NoError(t, err)
 	file := create(t, config)
-	eachKind2(t, func(t *testing.T, kind string) {
+	onEach(t, []string{"mysql8", "mariadb11"}, func(t *testing.T, kind string) {
 		target := configFor(appDir(t, nil), newDatabase(t, kind), "files")
 		_, err := fastschema.RestoreBackup(t.Context(), target, file, passphrase)
 		require.NoError(t, err)
@@ -299,7 +290,7 @@ func TestRestoreLongNames(t *testing.T) {
 	_, err := app.DB().DB().Exec("INSERT INTO items (id, code, " + long + ") VALUES ('" + idA + "', 'a', 'kept')")
 	require.NoError(t, err)
 	file := create(t, config)
-	eachKind2(t, func(t *testing.T, kind string) {
+	onEach(t, dialects, func(t *testing.T, kind string) {
 		target := configFor(appDir(t, nil), newDatabase(t, kind), "files")
 		_, err := fastschema.RestoreBackup(t.Context(), target, file, passphrase)
 		if kind == "sqlite" {

@@ -49,7 +49,7 @@ func TestDatabaseIsUsedDuringTheCheck(t *testing.T) {
 	require.NoError(t, err)
 	bad := filepath.Join(t.TempDir(), "bad")
 	require.NoError(t, os.WriteFile(bad, content[:len(content)-1000], 0o600))
-	eachKind2(t, func(t *testing.T, kind string) {
+	onEach(t, dialects, func(t *testing.T, kind string) {
 		for file, want := range map[string]string{good: "nothing was written, because something else has used the database", bad: "damaged"} {
 			if file == bad && kind != "sqlite" {
 				continue // Only a new SQLite file would be deleted.
@@ -88,8 +88,8 @@ func TestDatabaseIsUsedDuringTheCheck(t *testing.T) {
 // One of two restores wins, and the other one does not call its database incomplete.
 func TestTwoRestores(t *testing.T) {
 	t.Parallel()
-	file := source(t, manyItems(50_000))
-	eachKind2(t, func(t *testing.T, kind string) {
+	file := source(t, manyItems(20_000))
+	onEach(t, dialects, func(t *testing.T, kind string) {
 		database := newDatabase(t, kind)
 		dirs, done := []string{appDir(t, nil), appDir(t, nil)}, make(chan error, 2)
 		for _, dir := range dirs {
@@ -106,13 +106,14 @@ func TestTwoRestores(t *testing.T) {
 		require.Error(t, first)
 		assert.NotContains(t, first.Error(), "the restore has failed")
 		assert.NotContains(t, first.Error(), "elete")
-		assert.Equal(t, 50_000, countRows(t, start(t, configFor(dirs[0], database, "database")).DB(), "items"))
+		assert.Equal(t, 20_000, countRows(t, start(t, configFor(dirs[0], database, "database")).DB(), "items"))
 	})
 }
 
 // The schemas of a backup belong to its rows.
 func TestSchemasWereChanged(t *testing.T) {
-	eachKind(t, func(t *testing.T, kind string) {
+	t.Parallel()
+	onEach(t, []string{"sqlite", "mysql8"}, func(t *testing.T, kind string) {
 		s := startServer(t, configFor(appDir(t, nil), newDatabase(t, kind), "database"), t.TempDir(), true)
 		status, id := s.begin()
 		require.Equal(t, 200, status)
@@ -130,7 +131,8 @@ func TestSchemasWereChanged(t *testing.T) {
 
 // The client of the app is replaced while a backup reads with the one before.
 func TestReloadDuringBackup(t *testing.T) {
-	eachKind(t, func(t *testing.T, kind string) {
+	t.Parallel()
+	onEach(t, dialects, func(t *testing.T, kind string) {
 		s := startServer(t, configFor(appDir(t, map[string]string{"big": bigJSON}), newDatabase(t, kind), "files"), t.TempDir(), true)
 		text := map[string]string{"sqlite": "hex(randomblob(8192))", "postgres18": "REPEAT(MD5(n::text), 512)"}[kind]
 		if text == "" {

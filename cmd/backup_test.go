@@ -14,6 +14,7 @@ import (
 
 	"github.com/fastschema/fastschema"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/internal/backupkey"
 	toolservice "github.com/fastschema/fastschema/services/tool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,6 +29,9 @@ export default { Config };`
 
 func newBackupApp(t *testing.T) string {
 	t.Helper()
+	normal := backupkey.WorkFactor
+	backupkey.WorkFactor = 10
+	t.Cleanup(func() { backupkey.WorkFactor = normal })
 	for _, name := range []string{
 		"DB_DRIVER", "DB_NAME", "SCHEMA_STORE", "STORAGE", "APP_KEY", "BACKUP_PASSPHRASE", "BACKUP_ENABLED", "BACKUP_DIR", "APP_API_BASE_NAME",
 	} {

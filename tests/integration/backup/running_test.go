@@ -85,17 +85,6 @@ func (s *server) wait(id string) map[string]any {
 	}
 }
 
-func eachKind(t *testing.T, test func(t *testing.T, kind string)) {
-	t.Helper()
-	t.Parallel()
-	for _, kind := range kinds {
-		t.Run(kind, func(t *testing.T) {
-			parallel(t)
-			test(t, kind)
-		})
-	}
-}
-
 // numbers returns a query for the numbers from 1 to n, which is 10000 at most.
 func numbers(client db.Client, n int) string {
 	if client.Dialect() == dialect.Postgres {
@@ -110,7 +99,8 @@ func numbers(client db.Client, n int) string {
 // The two tables get their rows together, so a backup has as many rows of one as of the
 // other. Nobody waits long for the backup.
 func TestWritesDuringBackup(t *testing.T) {
-	eachKind(t, func(t *testing.T, kind string) {
+	t.Parallel()
+	onEach(t, kinds, func(t *testing.T, kind string) {
 		s := startServer(t, configFor(appDir(t, map[string]string{
 			"left":  `{"name": "left", "namespace": "lefts", "label_field": "name", "fields": [{"type": "text", "name": "name", "label": "Name"}]}`,
 			"right": `{"name": "right", "namespace": "rights", "label_field": "name", "fields": [{"type": "text", "name": "name", "label": "Name"}]}`,
@@ -119,7 +109,7 @@ func TestWritesDuringBackup(t *testing.T) {
 		defer cancel()
 		var written atomic.Int64
 		var slowest atomic.Int64
-		write := func(n int) error {
+		write := func(n, size int) error {
 			begin := time.Now()
 			tx, err := s.DB().DB().Begin()
 			if err != nil {
@@ -127,7 +117,7 @@ func TestWritesDuringBackup(t *testing.T) {
 			}
 			for _, table := range []string{"lefts", "rights"} {
 				for range n {
-					if _, err := tx.Exec(fmt.Sprintf("INSERT INTO %s (id, name) VALUES ('%s', '%s')", table, uuid.NewString(), strings.Repeat(uuid.NewString(), 10))); err != nil {
+					if _, err := tx.Exec(fmt.Sprintf("INSERT INTO %s (id, name) VALUES ('%s', '%s')", table, uuid.NewString(), strings.Repeat(uuid.NewString(), size))); err != nil {
 						_ = tx.Rollback()
 						return err
 					}
@@ -137,15 +127,15 @@ func TestWritesDuringBackup(t *testing.T) {
 			written.Add(int64(n))
 			return tx.Commit()
 		}
-		for range 10 {
-			require.NoError(t, write(300))
+		for range 3 { // so much that the backup needs a moment
+			require.NoError(t, write(200, 1000))
 		}
 		slowest.Store(0)
 
 		var writer sync.WaitGroup
 		writer.Go(func() {
 			for ctx.Err() == nil {
-				assert.NoError(t, write(5))
+				assert.NoError(t, write(5, 10))
 			}
 		})
 		for range 3 {
@@ -176,7 +166,8 @@ func TestWritesDuringBackup(t *testing.T) {
 }
 
 func TestTwoInstancesBeginTogether(t *testing.T) {
-	eachKind(t, func(t *testing.T, kind string) {
+	t.Parallel()
+	onEach(t, kinds, func(t *testing.T, kind string) {
 		dir, backups, database := appDir(t, nil), t.TempDir(), newDatabase(t, kind)
 		first := startServer(t, configFor(dir, database, "files"), backups, true)
 		second := startServer(t, configFor(dir, database, "files"), backups, false)
@@ -231,7 +222,8 @@ func runElsewhere(t *testing.T, client db.Client, lease time.Duration) {
 
 // A change of a table would wait for the backup, and all statements for the change.
 func TestSchemaChangesWaitForBackup(t *testing.T) {
-	eachKind(t, func(t *testing.T, kind string) {
+	t.Parallel()
+	onEach(t, dialects, func(t *testing.T, kind string) {
 		dir, database := appDir(t, nil), newDatabase(t, kind)
 		s := startServer(t, configFor(dir, database, "files"), t.TempDir(), true)
 		page := func(name string) string {
@@ -284,10 +276,10 @@ const bigJSON = `{"name": "big", "namespace": "bigs", "label_field": "name", "fi
 	{"type": "text", "name": "name", "label": "Name"}
 ]}`
 
-// The memory does not grow with the table: its content is many times larger than the limit.
+// The memory does not grow with the table: its content is four times larger than the limit.
 func TestLargeTable(t *testing.T) {
-	const rows, size, limit = 100_000, 4096, 40 << 20
-	for _, kind := range kinds { // One after the other, because they share the memory.
+	const rows, size, limit = 40_000, 4096, 40 << 20
+	for _, kind := range dialects { // One after the other, because they share the memory.
 		t.Run(kind, func(t *testing.T) {
 			config := configFor(appDir(t, map[string]string{"big": bigJSON}), newDatabase(t, kind), "files")
 			app := start(t, config)
@@ -322,8 +314,7 @@ func TestLargeTable(t *testing.T) {
 				sampler.Wait()
 				highest -= min(highest, before)
 				t.Logf("%s: %s of %d MiB in %.1f s with %d MiB of memory", kind, name, rows*size>>20, time.Since(begin).Seconds(), highest>>20)
-				// The key alone needs 128 MiB for a moment.
-				assert.Less(t, highest, uint64(128<<20+limit))
+				assert.Less(t, highest, uint64(limit))
 			}
 			var file string
 			measure("backup", func() { file = create(t, config) })

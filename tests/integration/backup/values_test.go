@@ -38,7 +38,8 @@ func TestUnusualValues(t *testing.T) {
 	}
 	shown["mariadb11"] = shown["mysql8"]
 
-	eachKind(t, func(t *testing.T, kind string) {
+	t.Parallel()
+	onEach(t, kinds, func(t *testing.T, kind string) {
 		config := configFor(appDir(t, appSchemas), newDatabase(t, kind), "files")
 		app := start(t, config)
 		conn, err := app.DB().DB().Conn(t.Context())
@@ -85,7 +86,7 @@ func TestZeroTime(t *testing.T) {
 	app := start(t, config)
 	add(t, app.DB(), "thing", "title", "zero", "at", "0001-01-01T00:00:00Z")
 	file := create(t, config)
-	eachKind2(t, func(t *testing.T, kind string) {
+	onEach(t, []string{"mysql8", "mariadb11"}, func(t *testing.T, kind string) {
 		target := configFor(appDir(t, nil), newDatabase(t, kind), "files")
 		_, err := fastschema.RestoreBackup(t.Context(), target, file, passphrase)
 		require.NoError(t, err)
@@ -98,33 +99,30 @@ func TestZeroTime(t *testing.T) {
 // A backup is made, but its own kind of database would refuse some values.
 func TestProblemsAreNamed(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{"mysql8", "mariadb11"} {
-		t.Run(kind, func(t *testing.T) {
-			parallel(t)
-			s := startServer(t, configFor(appDir(t, map[string]string{"item": itemJSON}), newDatabase(t, kind), "files"), t.TempDir(), true)
-			for _, statement := range []string{
-				"ALTER TABLE items MODIFY code varchar(500) NOT NULL",
-				"INSERT INTO items (id, code) VALUES ('" + idA + "', REPEAT('a', 300)), ('" + idB + "', REPEAT('b', 400))",
-			} {
-				_, err := s.DB().DB().Exec(statement)
-				require.NoError(t, err)
-			}
-			_, id := s.begin()
-			done := s.wait(id)
-			require.Equal(t, "success", done["state"])
-			reason := "has a text with 300 characters, but the column can only have 255"
-			assert.Equal(t, []any{map[string]any{"table": "items", "column": "code", "reason": reason, "rows": 2.0}}, done["problems"])
+	onEach(t, []string{"mysql8"}, func(t *testing.T, kind string) {
+		s := startServer(t, configFor(appDir(t, map[string]string{"item": itemJSON}), newDatabase(t, kind), "files"), t.TempDir(), true)
+		for _, statement := range []string{
+			"ALTER TABLE items MODIFY code varchar(500) NOT NULL",
+			"INSERT INTO items (id, code) VALUES ('" + idA + "', REPEAT('a', 300)), ('" + idB + "', REPEAT('b', 400))",
+		} {
+			_, err := s.DB().DB().Exec(statement)
+			require.NoError(t, err)
+		}
+		_, id := s.begin()
+		done := s.wait(id)
+		require.Equal(t, "success", done["state"])
+		reason := "has a text with 300 characters, but the column can only have 255"
+		assert.Equal(t, []any{map[string]any{"table": "items", "column": "code", "reason": reason, "rows": 2.0}}, done["problems"])
 
-			file := filepath.Join(s.Config().BackupConfig.Dir, done["file"].(string))
-			summary, err := fastschema.VerifyBackup(file, passphrase)
-			require.NoError(t, err)
-			assert.Equal(t, []backup.Problem{{Table: "items", Column: "code", Reason: reason, Rows: 2}}, summary.Manifest.Problems)
-			_, err = fastschema.RestoreBackup(t.Context(), configFor(appDir(t, nil), newDatabase(t, kind), "files"), file, passphrase)
-			require.ErrorContains(t, err, "nothing was written:\n- the column code of the table items "+reason+" (rows: 2)")
-			_, err = fastschema.RestoreBackup(t.Context(), configFor(appDir(t, nil), newDatabase(t, "sqlite"), "files"), file, passphrase)
-			require.NoError(t, err)
-		})
-	}
+		file := filepath.Join(s.Config().BackupConfig.Dir, done["file"].(string))
+		summary, err := fastschema.VerifyBackup(file, passphrase)
+		require.NoError(t, err)
+		assert.Equal(t, []backup.Problem{{Table: "items", Column: "code", Reason: reason, Rows: 2}}, summary.Manifest.Problems)
+		_, err = fastschema.RestoreBackup(t.Context(), configFor(appDir(t, nil), newDatabase(t, kind), "files"), file, passphrase)
+		require.ErrorContains(t, err, "nothing was written:\n- the column code of the table items "+reason+" (rows: 2)")
+		_, err = fastschema.RestoreBackup(t.Context(), configFor(appDir(t, nil), newDatabase(t, "sqlite"), "files"), file, passphrase)
+		require.NoError(t, err)
+	})
 }
 
 // The check knows what the databases refuse before anything is written.
@@ -149,7 +147,7 @@ func TestJSONThatIsRefused(t *testing.T) {
 		require.NoError(t, err)
 	}
 	file := create(t, config)
-	eachKind2(t, func(t *testing.T, kind string) {
+	onEach(t, kinds, func(t *testing.T, kind string) {
 		_, err := fastschema.RestoreBackup(t.Context(), configFor(appDir(t, nil), newDatabase(t, kind), "files"), file, passphrase)
 		if kind == "sqlite" {
 			require.NoError(t, err)

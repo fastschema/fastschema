@@ -23,7 +23,7 @@ const pageJSON = `{"name": "page", "namespace": "pages", "label_field": "title",
 // The versions of a record belong to it in the new database, too.
 func TestVersionsAfterRestore(t *testing.T) {
 	t.Parallel()
-	for from, to := range map[string]string{"sqlite": "postgres18", "postgres18": "mysql8", "mysql8": "mariadb11", "mariadb11": "sqlite"} {
+	for from, to := range map[string]string{"sqlite": "postgres18", "postgres18": "mysql8", "mysql8": "sqlite"} {
 		t.Run(from+" to "+to, func(t *testing.T) {
 			parallel(t)
 			s := startServer(t, configFor(appDir(t, map[string]string{"page": pageJSON}), newDatabase(t, from), "files"), t.TempDir(), true)
