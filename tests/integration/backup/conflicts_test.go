@@ -131,17 +131,13 @@ func TestSchemasWereChanged(t *testing.T) {
 // The client of the app is replaced while a backup reads with the one before.
 func TestReloadDuringBackup(t *testing.T) {
 	eachKind(t, func(t *testing.T, kind string) {
-		config := configFor(appDir(t, map[string]string{"item": itemJSON}), newDatabase(t, kind), "files")
-		s := startServer(t, config, t.TempDir(), true)
-		for i := range 10 {
-			_, err := s.DB().DB().Exec(fmt.Sprintf("INSERT INTO items (id, code) SELECT CONCAT('0191d0f0-0000-7000-8000-%02d', "+
-				"SUBSTR(CONCAT('0000000000', n), -10)), CONCAT('%d-', n) FROM ", i, i) + numbers(s.DB(), 10_000))
-			if kind == "postgres18" {
-				_, err = s.DB().DB().Exec(fmt.Sprintf("INSERT INTO items (id, code) SELECT ('0191d0f0-0000-7000-8000-%02d' || "+
-					"LPAD(n::text, 10, '0'))::uuid, '%d-' || n FROM ", i, i) + numbers(s.DB(), 10_000))
-			}
-			require.NoError(t, err)
+		s := startServer(t, configFor(appDir(t, map[string]string{"big": bigJSON}), newDatabase(t, kind), "files"), t.TempDir(), true)
+		text := map[string]string{"sqlite": "hex(randomblob(8192))", "postgres18": "REPEAT(MD5(n::text), 512)"}[kind]
+		if text == "" {
+			text = "REPEAT(MD5(n), 512)"
 		}
+		_, err := s.DB().DB().Exec("INSERT INTO bigs (name) SELECT " + text + " FROM " + numbers(s.DB(), 3000))
+		require.NoError(t, err)
 		status, id := s.begin()
 		require.Equal(t, 200, status)
 		reloads := 0
@@ -157,8 +153,8 @@ func TestReloadDuringBackup(t *testing.T) {
 		assert.Greater(t, reloads, 1)
 
 		target := configFor(appDir(t, nil), newDatabase(t, "sqlite"), "files")
-		_, err := fastschema.RestoreBackup(t.Context(), target, filepath.Join(s.Config().BackupConfig.Dir, done["file"].(string)), passphrase)
+		_, err = fastschema.RestoreBackup(t.Context(), target, filepath.Join(s.Config().BackupConfig.Dir, done["file"].(string)), passphrase)
 		require.NoError(t, err)
-		assert.Equal(t, 100_000, countRows(t, connect(t, *target.DBConfig), "items"))
+		assert.Equal(t, 3000, countRows(t, connect(t, *target.DBConfig), "bigs"))
 	})
 }

@@ -279,16 +279,17 @@ func TestSchemaChangeGivesUp(t *testing.T) {
 	}
 }
 
+const bigJSON = `{"name": "big", "namespace": "bigs", "label_field": "name", "fields": [
+	{"type": "uint64", "name": "id", "label": "ID", "filterable": true, "sortable": true, "db": {"attr": "UNSIGNED", "key": "PRI", "increment": true}},
+	{"type": "text", "name": "name", "label": "Name"}
+]}`
+
 // The memory does not grow with the table: its content is many times larger than the limit.
 func TestLargeTable(t *testing.T) {
 	const rows, size, limit = 100_000, 4096, 40 << 20
 	for _, kind := range kinds { // One after the other, because they share the memory.
 		t.Run(kind, func(t *testing.T) {
-			config := configFor(appDir(t, map[string]string{
-				"big": `{"name": "big", "namespace": "bigs", "label_field": "name", "fields": [
-					{"type": "uint64", "name": "id", "label": "ID", "filterable": true, "sortable": true, "db": {"attr": "UNSIGNED", "key": "PRI", "increment": true}},
-					{"type": "text", "name": "name", "label": "Name"}]}`,
-			}), newDatabase(t, kind), "files")
+			config := configFor(appDir(t, map[string]string{"big": bigJSON}), newDatabase(t, kind), "files")
 			app := start(t, config)
 			text := map[string]string{
 				dialect.SQLite: "hex(randomblob(2048))", dialect.MySQL: "REPEAT(MD5(n), 128)", dialect.Postgres: "REPEAT(MD5(n::text), 128)",
