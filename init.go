@@ -19,14 +19,13 @@ import (
 	"github.com/fastschema/fastschema/pkg/auth"
 	"github.com/fastschema/fastschema/pkg/entdbadapter"
 	"github.com/fastschema/fastschema/pkg/errors"
-	"github.com/fastschema/fastschema/pkg/hiddenschema"
 	"github.com/fastschema/fastschema/pkg/mailer"
 	"github.com/fastschema/fastschema/pkg/rclonefs"
 	"github.com/fastschema/fastschema/pkg/restfulresolver"
+	"github.com/fastschema/fastschema/pkg/schemastore"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/pkg/zaplogger"
 	"github.com/fastschema/fastschema/plugins"
-	"github.com/fastschema/fastschema/schema"
 	schemaservice "github.com/fastschema/fastschema/services/schema"
 	ts "github.com/fastschema/fastschema/services/tool"
 	"github.com/joho/godotenv"
@@ -44,6 +43,10 @@ func (a *App) init() (err error) {
 	}
 
 	if err = a.preparePlugins(); err != nil {
+		return err
+	}
+
+	if err = a.prepareSchemas(); err != nil {
 		return err
 	}
 
@@ -161,7 +164,8 @@ func (a *App) init() (err error) {
 	return nil
 }
 
-func (a *App) prepareConfig() (err error) {
+// setDirs sets the paths, but creates nothing.
+func (a *App) setDirs() {
 	a.getAppDir()
 	a.dataDir = path.Join(a.dir, "data")
 	a.logDir = path.Join(a.dataDir, "logs")
@@ -169,6 +173,10 @@ func (a *App) prepareConfig() (err error) {
 	a.schemasDir = path.Join(a.dataDir, "schemas")
 	a.migrationDir = path.Join(a.dataDir, "migrations")
 	a.pluginsDir = path.Join(a.dataDir, "plugins")
+}
+
+func (a *App) prepareConfig() (err error) {
+	a.setDirs()
 	envFile := path.Join(a.dataDir, ".env")
 
 	if err = utils.MkDirs(
@@ -885,29 +893,8 @@ func (a *App) createAuthProviders() (err error) {
 	return nil
 }
 
-func (a *App) createSchemaBuilder() (err error) {
-	a.schemaBuilder, err = a.newSchemaBuilder()
-	return err
-}
-
-func (a *App) newSchemaBuilder() (*schema.Builder, error) {
-	builder, err := schema.NewBuilderFromDir(a.schemasDir, a.SystemSchemas()...)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := hiddenschema.CheckSchemas(builder); err != nil {
-		return nil, err
-	}
-
-	return builder, nil
-}
-
-func (a *App) createDBClient() (err error) {
-	if client := a.DB(); client != nil {
-		return a.checkClientFiles(client)
-	}
-
+// prepareDBConfig completes the config of the database with the environment variables.
+func (a *App) prepareDBConfig() error {
 	if a.config.DBConfig == nil {
 		a.config.DBConfig = &db.Config{
 			Driver:                 utils.Env("DB_DRIVER", "sqlite"),
@@ -962,8 +949,34 @@ func (a *App) createDBClient() (err error) {
 		)
 	}
 
-	if a.config.DB, err = entdbadapter.NewClient(a.config.DBConfig, a.schemaBuilder); err != nil {
-		return err
+	return nil
+}
+
+func (a *App) createDBClient() (err error) {
+	if a.config.SchemaConfig.InDatabase() {
+		ready := a.DB() != nil
+		if err := a.startSchemaDatabase(); err != nil || ready {
+			return err
+		}
+	} else {
+		if client := a.DB(); client != nil {
+			if err := a.checkClientFiles(client); err != nil {
+				return err
+			}
+			return a.schemaStore.Migrated(context.Background(), client)
+		}
+
+		if err := a.prepareDBConfig(); err != nil {
+			return err
+		}
+
+		if a.config.DB, err = entdbadapter.NewClient(a.config.DBConfig, a.schemaBuilder); err != nil {
+			return a.explainStart(err)
+		}
+
+		if err := a.schemaStore.Migrated(context.Background(), a.config.DB); err != nil {
+			return err
+		}
 	}
 
 	if err := a.UpdateCache(context.Background()); err != nil {
@@ -976,6 +989,22 @@ func (a *App) createDBClient() (err error) {
 	}
 
 	return nil
+}
+
+// explainStart names tables that are missing because of an earlier rename.
+func (a *App) explainStart(err error) error {
+	var failed *entdbadapter.CreateError
+	store, ok := a.schemaStore.(*schemastore.Files)
+	if !ok || !errors.As(err, &failed) {
+		return err
+	}
+	client, e := connectForSchemas(a.config.DBConfig)
+	if e != nil {
+		return err
+	}
+	defer client.Close()
+
+	return store.ExplainStart(context.Background(), client, failed.Names, err)
 }
 
 // checkClientFiles returns an error if the SQL of a plugin could use other files with a
@@ -995,6 +1024,10 @@ func (a *App) checkClientFiles(client db.Client) error {
 // finishInit does what init could not do before the migrations were applied. An
 // app without roles must not serve requests.
 func (a *App) finishInit() error {
+	if err := a.finishSchemas(); err != nil {
+		return err
+	}
+
 	if !a.migrationsNeeded {
 		return nil
 	}

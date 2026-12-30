@@ -44,6 +44,7 @@ var (
 	ServiceUnavailable    = CreateErrorFn(http.StatusServiceUnavailable)
 	RequestEntityTooLarge = CreateErrorFn(http.StatusRequestEntityTooLarge)
 	UnsupportedMediaType  = CreateErrorFn(http.StatusUnsupportedMediaType)
+	Conflict              = CreateErrorFn(http.StatusConflict)
 )
 
 var errStatusMap = map[int]func(msgs ...any) *Error{
@@ -59,6 +60,7 @@ var errStatusMap = map[int]func(msgs ...any) *Error{
 	http.StatusServiceUnavailable:    ServiceUnavailable,
 	http.StatusRequestEntityTooLarge: RequestEntityTooLarge,
 	http.StatusUnsupportedMediaType:  UnsupportedMediaType,
+	http.StatusConflict:              Conflict,
 }
 
 func GetErrorByStatus(status int, err error) *Error {

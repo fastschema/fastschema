@@ -1,6 +1,7 @@
 package schema
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -31,9 +32,25 @@ func GetSchemasFromDir(dir string, systemSchemaTypes ...any) (map[string]*Schema
 		return nil, err
 	}
 
-	schemas := make(map[string]*Schema)
+	schemas, err := createSystemSchemas(systemSchemaTypes)
+	if err != nil {
+		return nil, err
+	}
 
-	// Create system schemas
+	for _, jsonFile := range jsonFiles {
+		schema, err := NewSchemaFromJSONFile(jsonFile)
+		if err != nil {
+			return nil, err
+		}
+
+		addJSONSchema(schemas, schema)
+	}
+
+	return schemas, nil
+}
+
+func createSystemSchemas(systemSchemaTypes []any) (map[string]*Schema, error) {
+	schemas := make(map[string]*Schema)
 	for _, systemSchema := range systemSchemaTypes {
 		systemSchema, err := CreateSchema(systemSchema)
 		if err != nil {
@@ -48,23 +65,17 @@ func GetSchemasFromDir(dir string, systemSchemaTypes ...any) (map[string]*Schema
 		schemas[systemSchema.Name] = systemSchema
 	}
 
-	for _, jsonFile := range jsonFiles {
-		schema, err := NewSchemaFromJSONFile(jsonFile)
-
-		if err != nil {
-			return nil, err
-		}
-
-		if existingSchema, ok := schemas[schema.Name]; ok {
-			// Merge the schema from JSON file into the existing schema
-			// This allows user customizations to override system schema properties
-			MergeSchemas(existingSchema, schema)
-		} else {
-			schemas[schema.Name] = schema
-		}
-	}
-
 	return schemas, nil
+}
+
+func addJSONSchema(schemas map[string]*Schema, schema *Schema) {
+	if existingSchema, ok := schemas[schema.Name]; ok {
+		// Merge the schema from JSON file into the existing schema
+		// This allows user customizations to override system schema properties
+		MergeSchemas(existingSchema, schema)
+	} else {
+		schemas[schema.Name] = schema
+	}
 }
 
 // NewBuilderFromSchemas creates a new schema builder from a map of schemas,
@@ -137,6 +148,28 @@ func NewBuilderFromDir(dir string, systemSchemaTypes ...any) (*Builder, error) {
 	schemas, err := GetSchemasFromDir(dir, systemSchemaTypes...)
 	if err != nil {
 		return nil, err
+	}
+
+	return NewBuilderFromSchemas(dir, schemas)
+}
+
+// NewBuilderFromJSON creates a new schema builder from the content of schema files, by
+// their names. The result is the one of NewBuilderFromDir for a directory with these files.
+func NewBuilderFromJSON(dir string, files map[string][]byte, systemSchemaTypes ...any) (*Builder, error) {
+	schemas, err := createSystemSchemas(systemSchemaTypes)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		var schema *Schema
+		if err := json.Unmarshal(files[name], &schema); err != nil {
+			return nil, fmt.Errorf("schema '%s': %w", name, err)
+		}
+		if schema == nil {
+			return nil, fmt.Errorf("schema '%s' has no content", name)
+		}
+		addJSONSchema(schemas, schema)
 	}
 
 	return NewBuilderFromSchemas(dir, schemas)
@@ -355,6 +388,9 @@ func (b *Builder) CreateFKs() error {
 			if fkField != nil {
 				foundFKField := schema.Field(fkField.Name)
 				if foundFKField != nil {
+					if !foundFKField.IsSystemField {
+						foundFKField.declared = foundFKField.Clone()
+					}
 					MergeFields(foundFKField, fkField)
 				} else {
 					foundFKField = fkField

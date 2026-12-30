@@ -21,6 +21,7 @@ import (
 	"github.com/fastschema/fastschema/pkg/openapi"
 	"github.com/fastschema/fastschema/pkg/outbound"
 	rs "github.com/fastschema/fastschema/pkg/restfulresolver"
+	"github.com/fastschema/fastschema/pkg/schemastore"
 	"github.com/fastschema/fastschema/plugins"
 	"github.com/fastschema/fastschema/schema"
 	"github.com/fastschema/fastschema/services"
@@ -52,6 +53,9 @@ type App struct {
 	schemasDir       string
 	migrationDir     string
 	pluginsDir       string
+	schemaStore      schemastore.Store
+	schemaClient     db.Client     // connected before the schemas are known, see openSchemaDatabase
+	schemaImport     *schemaImport // set by ImportSchemas
 	schemaBuilder    *schema.Builder
 	restResolver     *rs.RestfulResolver
 	resources        *fs.ResourcesManager
@@ -90,9 +94,14 @@ type App struct {
 	readiness          *readiness
 }
 
-func New(config *fs.Config) (_ *App, err error) {
+func New(config *fs.Config) (*App, error) {
+	return newApp(config, nil)
+}
+
+func newApp(config *fs.Config, schemaImport *schemaImport) (_ *App, err error) {
 	a := &App{
 		config:        config.Clone(),
+		schemaImport:  schemaImport,
 		disks:         []fs.Disk{},
 		roles:         []*fs.Role{},
 		authProviders: map[string]fs.AuthProvider{},
@@ -124,6 +133,13 @@ func New(config *fs.Config) (_ *App, err error) {
 // closeAfterFailedInit closes what New has opened, because the caller gets no app
 // to shut down.
 func (a *App) closeAfterFailedInit(ownDB bool) {
+	if a.schemaStore != nil {
+		a.schemaStore.Close()
+	}
+	if a.schemaClient != nil {
+		_ = a.schemaClient.Close()
+	}
+
 	if ownDB && a.DB() != nil {
 		_ = a.DB().Close()
 	}
@@ -274,6 +290,11 @@ func (a *App) SchemaBuilder() *schema.Builder {
 	return a.schemaBuilder
 }
 
+// SchemaStore returns where the schemas are read from and written to.
+func (a *App) SchemaStore() schemastore.Store {
+	return a.schemaStore
+}
+
 func (a *App) DB() db.Client {
 	a.clientMu.RLock()
 	defer a.clientMu.RUnlock()
@@ -355,11 +376,14 @@ func (a *App) Reload(ctx context.Context, dbChanges *db.Changes) (err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	newSchemaBuilder, err := a.newSchemaBuilder()
+	newSchemaBuilder, err := a.newSchemaBuilder(ctx)
 	if err != nil {
 		return err
 	}
 
+	if a.schemaStore != nil {
+		dbChanges = a.schemaStore.Changes(dbChanges)
+	}
 	newDB, err := reloadClient(ctx, a.DB(), a.config.DBConfig, newSchemaBuilder, dbChanges)
 	if err != nil {
 		return err
@@ -373,6 +397,8 @@ func (a *App) Reload(ctx context.Context, dbChanges *db.Changes) (err error) {
 	a.openAPIMu.Lock()
 	a.openAPISpec = nil
 	a.openAPIMu.Unlock()
+
+	a.storeReloadedSchemas(ctx)
 
 	return nil
 }
@@ -749,6 +775,10 @@ func (a *App) shutdown() (err error) {
 
 	if a.outboundClient != nil {
 		a.outboundClient.CloseIdleConnections()
+	}
+
+	if a.schemaStore != nil {
+		a.schemaStore.Close()
 	}
 
 	if a.DB() != nil {

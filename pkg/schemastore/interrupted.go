@@ -1,0 +1,125 @@
+package schemastore
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/fs"
+)
+
+// takeOver returns the current version. If a later one is pending, it waits until the other
+// process has finished it or has stopped. In the second case the change belongs to this
+// process.
+func (s *Database) takeOver(ctx context.Context) (*version, error) {
+	for end := time.Now().Add(takeOverTime); ; {
+		last, err := s.table.last(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if last == nil || last.State != StatePending {
+			return s.table.current(ctx)
+		}
+
+		now, err := s.table.now(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if last.LeaseUntil < now {
+			claimed, err := s.table.claim(ctx, last.Version, now, now+leaseTime.Milliseconds(), s.owner)
+			if err != nil {
+				return nil, err
+			}
+			if claimed {
+				return nil, s.resume(ctx, last)
+			}
+			continue
+		}
+
+		if time.Now().After(end) {
+			return nil, fmt.Errorf(
+				"another process is changing the schemas of this database to version %d. "+
+					"Several instances of the app with one database are not supported", last.Version,
+			)
+		}
+		s.options.Logger.Info(fmt.Sprintf(
+			"schemas: version %d is not finished, waiting until its process has stopped or finished it", last.Version,
+		))
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(max(takeOverStep, min(leaseTime, time.Duration(last.LeaseUntil-now)*time.Millisecond))):
+		}
+	}
+}
+
+// resume makes an interrupted change the one of this process.
+func (s *Database) resume(ctx context.Context, v *version) error {
+	set, err := s.table.schemas(ctx, v)
+	stored := storedChanges{}
+	if e := json.Unmarshal([]byte(v.Changes), &stored); e != nil && err == nil {
+		err = &BadVersionError{Version: v.Version, Err: fmt.Errorf("its renames: %w", e)}
+	}
+	s.begin(&change{version: v.Version, set: set, changes: stored, interrupted: true})
+	if err == nil {
+		s.loaded = &state{version: v.Version, set: set}
+		s.options.Logger.Warn(fmt.Sprintf(
+			"schemas: the change to version %d was interrupted and is completed now", v.Version,
+		))
+		return nil
+	}
+
+	var bad *BadVersionError
+	if !errors.As(err, &bad) {
+		return err
+	}
+
+	return s.giveUp(ctx, err)
+}
+
+// Interrupted reports whether the loaded schemas are the ones of an interrupted change. It
+// can be given up if it cannot be completed.
+func (s *Database) Interrupted() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.change != nil && s.change.interrupted && !s.change.abandoned
+}
+
+// GiveUp stops the interrupted change and goes back to the schemas from before.
+func (s *Database) GiveUp(ctx context.Context, cause error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.giveUp(ctx, cause)
+}
+
+func (s *Database) giveUp(ctx context.Context, cause error) error {
+	c := s.change
+	renames := "It has renamed nothing"
+	if len(c.changes.Planned) > 0 {
+		renames = "These renames are undone if they were done: " + db.DescribeRenames(c.changes.Planned)
+	}
+	s.options.Logger.Errorf("schemas: the interrupted change to version %d cannot be completed: %v. "+
+		"The app uses the version from before. %s", c.version, cause, renames)
+	c.abandon(cause)
+
+	stored, err := s.table.current(ctx)
+	if err != nil {
+		return err
+	}
+	if stored == nil {
+		return fmt.Errorf("the table %s has no other version", fs.SchemaVersionTable)
+	}
+	set, err := s.table.schemas(ctx, stored)
+	if err != nil {
+		return err
+	}
+	s.loaded = &state{version: stored.Version, set: set}
+	s.current = s.loaded
+
+	return nil
+}
