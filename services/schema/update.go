@@ -34,7 +34,6 @@ type SchemaUpdate struct {
 	systemSchemas        []any                     // inherited system schemas, like User, Role, etc.
 	removedJunctions     []string                  // the junction tables that no relation uses anymore
 	hasOldVersions       bool                      // versions are turned on, and there are some from before
-	repeatedRenames      []*db.RenameItem          // the other sides of renames that are done already
 }
 
 func (ss *SchemaService) Update(
@@ -96,7 +95,7 @@ func (ss *SchemaService) Update(
 	); err != nil {
 		return nil, err
 	}
-	if err := checkRenames(c, ss.app.DB(), su.updateData); err != nil {
+	if err := checkRenames(c, ss.app.DB(), su.currentSchema, su.updateData); err != nil {
 		return nil, err
 	}
 	if su.hasOldVersions, err = ss.hasOldVersions(c, su.updateData.Data, su.currentSchema); err != nil {
@@ -188,7 +187,6 @@ func (su *SchemaUpdate) update(c fs.Context, ss *SchemaService) (err error) {
 		return rf
 	})
 
-	su.completeRepeatedRenames()
 	if err := su.updateBasicData(); err != nil {
 		return err
 	}
@@ -234,52 +232,10 @@ func (su *SchemaUpdate) update(c fs.Context, ss *SchemaService) (err error) {
 	}
 
 	su.updateData.RenameFields = utils.Filter(su.updateData.RenameFields, func(rf *db.RenameItem) bool {
-		return rf.From != rf.To && !su.isRepeated(rf)
+		return rf.From != rf.To
 	})
 
 	return nil
-}
-
-// isRepeated reports whether a relation has its new name already, because the request is sent
-// again after a success.
-func (su *SchemaUpdate) isRepeated(rename *db.RenameItem) bool {
-	current, updated := su.currentSchema.Field(rename.To), su.updateData.Data.Field(rename.To)
-	return rename.SchemaName == su.currentSchema.Name && !su.currentSchema.HasField(rename.From) &&
-		current != nil && current.Relation != nil && updated != nil && updated.Relation != nil
-}
-
-// completeRepeatedRenames prepares the schema of a request that is sent again.
-func (su *SchemaUpdate) completeRepeatedRenames() {
-	data := su.updateData.Data
-	for _, rename := range su.updateData.RenameFields {
-		if !su.isRepeated(rename) || data.HasField(rename.From) {
-			continue
-		}
-		// A client can send the generated column with its former name. It is not a new field.
-		data.Fields = utils.Filter(data.Fields, func(field *schema.Field) bool {
-			return !field.IsGenerated() || su.currentSchema.HasField(field.Name)
-		})
-
-		// For a relation of the schema with itself, the first request can have the other side with
-		// its former name or not at all, and the new one was made from the relation. Without it, the
-		// same request would remove the relation now.
-		relation := su.currentSchema.Field(rename.To).Relation
-		otherSide := su.currentSchema.Field(relation.TargetFieldName)
-		if !relation.IsSameType() || otherSide == nil || data.Field(rename.To).Relation.TargetFieldName != otherSide.Name {
-			continue
-		}
-		data.Fields = utils.Filter(data.Fields, func(field *schema.Field) bool {
-			isFormer := field.Type.IsRelationType() && field.Relation != nil &&
-				field.Relation.TargetSchemaName == su.currentSchema.Name && field.Relation.TargetFieldName == rename.From
-			if isFormer {
-				su.repeatedRenames = append(su.repeatedRenames, &db.RenameItem{From: field.Name, To: otherSide.Name})
-			}
-			return !isFormer
-		})
-		if !data.HasField(otherSide.Name) {
-			data.Fields = append(data.Fields, otherSide.Clone())
-		}
-	}
 }
 
 // findRemovedJunctions returns the junction tables of the many-to-many relations

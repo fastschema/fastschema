@@ -435,6 +435,58 @@ func withRelations(name string, fields ...string) string {
 	return strings.Replace(titledSchema(name, name+"s"), `"fields": [`, `"fields": [`+strings.Join(fields, ",")+",", 1)
 }
 
+// If a rename of a relation is sent again, or its field never existed, nothing tells what the
+// client wants. The dashboard goes on from the answer of the last save, which has the names of
+// the columns.
+func TestRepeatedRenameOfARelation(t *testing.T) {
+	onDatabases(t, func(t *testing.T, d *target) {
+		withStores(t, d, func(t *testing.T, d *target, store func(*fs.Config)) {
+			schemas, kinds := map[string]string{}, []string{"o2m", "o2o", "m2m"}
+			for _, kind := range kinds {
+				doc, mark, node := "doc"+kind, "mark"+kind, "node"+kind
+				for name, content := range map[string]string{
+					doc:  withRelations(doc, singleRelation("label", mark, "docs", false)),
+					mark: withRelations(mark, singleRelation("docs", doc, "label", true)),
+					node: withRelations(node, singleRelation("parent", node, "children", false), singleRelation("children", node, "parent", true)),
+				} {
+					schemas[name] = strings.ReplaceAll(content, `"o2m"`, `"`+kind+`"`)
+				}
+			}
+			a := d.start(t, appDir(t, schemas), store)
+			for _, kind := range kinds {
+				for _, c := range []struct{ schema, target, from, to string }{
+					{"doc" + kind, "mark" + kind, "label", "topic"}, {"node" + kind, "node" + kind, "parent", "whole"},
+				} {
+					link := any(map[string]any{"id": a.create(c.target, map[string]any{"title": "linked"})})
+					if kind == "m2m" {
+						link = []any{link}
+					}
+					record := "/api/content/" + c.schema + "/" + a.create(c.schema, map[string]any{"title": "a", c.from: link}) + "?select=title," + c.to
+					path := "/api/schema/" + c.schema
+					data := a.ok("PUT", path, map[string]any{"schema": a.ok("GET", path, nil)})
+					fieldOf(data, c.from)["name"] = c.to
+					request := map[string]any{"schema": data, "rename_fields": []any{map[string]any{"from": c.from, "to": c.to}}}
+					a.ok("PUT", path, request)
+					require.Contains(t, fmt.Sprint(a.ok("GET", record, nil)[c.to]), "linked", c.schema)
+					refused := func(text string) {
+						t.Helper()
+						before := a.ok("GET", path, nil)
+						status, answer := a.send("PUT", path, request)
+						assert.Equal(t, 400, status, c.schema)
+						assert.Contains(t, fmt.Sprint(answer), text)
+						assert.Equal(t, before, a.ok("GET", path, nil))
+						assert.Contains(t, fmt.Sprint(a.ok("GET", record, nil)[c.to]), "linked", c.schema)
+					}
+					refused("the relation " + c.from + " of the schema " + c.schema + " does not exist, perhaps it was renamed to " + c.to + " already: load the schema again")
+
+					request["schema"], request["rename_fields"] = a.ok("GET", path, nil), []any{map[string]any{"from": "never", "to": c.to}}
+					refused("the relation never of the schema " + c.schema + " does not exist")
+				}
+			}
+		})
+	})
+}
+
 // Clients send back the columns of relations that they get from the API. These are not fields of
 // their own, also if the relation gets another name.
 func TestExcludeWithTheFieldsOfTheAPI(t *testing.T) {
@@ -459,12 +511,9 @@ func TestExcludeWithTheFieldsOfTheAPI(t *testing.T) {
 			field := fieldOf(data, change.from)
 			field["name"], field["relation"].(map[string]any)["field"] = change.to, change.other
 			request := map[string]any{"schema": data, "rename_fields": []any{map[string]any{"from": change.from, "to": change.to}}}
-			for _, when := range []string{"once", "again"} {
-				status, answer := a.send("PUT", "/api/schema/"+change.schema, request)
-				require.Equal(t, 200, status, "%s %s: %v", change.schema, when, answer)
-				exclude := a.ok("GET", "/api/schema/"+change.schema, nil)["versions"].(map[string]any)["exclude"]
-				assert.ElementsMatch(t, change.exclude, exclude, "%s %s", change.schema, when)
-			}
+			a.ok("PUT", "/api/schema/"+change.schema, request)
+			exclude := a.ok("GET", "/api/schema/"+change.schema, nil)["versions"].(map[string]any)["exclude"]
+			assert.ElementsMatch(t, change.exclude, exclude, change.schema)
 		}
 	})
 }
