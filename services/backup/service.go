@@ -34,9 +34,7 @@ type Options struct {
 }
 
 const (
-	// leaseTime is how long a backup counts as running after the last sign of life of its
-	// instance.
-	leaseTime     = 90 * time.Second
+	leaseTime     = fs.BackupLease
 	leaseInterval = 2 * time.Second // The dashboard shows the progress from it.
 	// leaseLimit is when an instance that cannot renew its lease has to stop, before others
 	// think that it has.

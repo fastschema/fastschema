@@ -129,7 +129,7 @@ func (d *Adapter) WithMigrationTx(
 		return err
 	}
 	defer conn.release(ctx)
-	if err := waitForBackup(ctx, driver); err != nil {
+	if err := waitForBackup(ctx, driver, d.config.Logger); err != nil {
 		return err
 	}
 

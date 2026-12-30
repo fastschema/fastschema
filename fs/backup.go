@@ -1,6 +1,8 @@
 package fs
 
 import (
+	"time"
+
 	"github.com/fastschema/fastschema/schema"
 	"github.com/google/uuid"
 )
@@ -15,6 +17,10 @@ const (
 	BackupRunning = "running"
 	BackupSuccess = "success"
 	BackupFailed  = "failed"
+
+	// BackupLease is how long a backup counts as running after the last sign of life of its
+	// instance. A migration waits a little longer.
+	BackupLease = 90 * time.Second
 )
 
 // Backup is a backup that the server has made or makes now. The times are in milliseconds
