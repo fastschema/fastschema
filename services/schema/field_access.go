@@ -58,7 +58,7 @@ func (ss *SchemaService) checkFields(c fs.Context, current, updated *schema.Buil
 		if err := changes.checkExpressions(before, after); err != nil {
 			return err
 		}
-		if err := changes.checkVersions(before, after); err != nil {
+		if err := changes.checkGetters(before, after); err != nil {
 			return err
 		}
 	}
@@ -83,27 +83,37 @@ func (fc *fieldChanges) checkExpressions(before, after *schema.Schema) error {
 	return nil
 }
 
-// checkVersions protects the fields that versions store, if a field of the schema has a getter.
-// For a field without a value in a version, the getter gets the value of today. Nobody knows which
-// fields it needs, so it can be any of them.
-func (fc *fieldChanges) checkVersions(before, after *schema.Schema) error {
+// isBuiltIn reports whether FastSchema itself has the schema. Its getters do not use the relations
+// that apps add, for example to the users.
+func isBuiltIn(s *schema.Schema) bool {
+	return s.IsSystemSchema && slices.ContainsFunc(fs.SystemSchemaTypes, func(value any) bool {
+		builtIn, err := schema.CreateSchema(value)
+		return err == nil && builtIn.Name == s.Name
+	})
+}
+
+// checkGetters protects all fields of a schema that has a field with a getter. A getter can use the
+// other fields of the record, and nobody knows which ones, so it can be any of them. For a field
+// without a value in a version, it gets the value of today.
+func (fc *fieldChanges) checkGetters(before, after *schema.Schema) error {
 	getter := slices.IndexFunc(before.Fields, func(field *schema.Field) bool { return field.Getter != "" })
-	if getter < 0 || after.Versions == nil {
+	if getter < 0 || isBuiltIn(before) {
 		return nil
 	}
-	if before.Versions == nil {
-		return errors.Forbidden("Only root users can turn on versions, because the field %s has a getter", before.Fields[getter].Name)
+	name := before.Fields[getter].Name
+	if before.Versions == nil && after.Versions != nil {
+		return errors.Forbidden("Only root users can turn on versions, because the field %s has a getter", name)
 	}
 
 	for _, field := range before.Fields {
-		if !fc.isStored(before, field) {
-			continue
-		}
 		next := after.Field(field.Name)
-		if next == nil || !fc.isSame(field, next) || !fc.isStored(after, next) || fc.isRenamed(before, after, field.Name) {
-			return errors.Forbidden("Only root users can rename, remove or exclude the field %s of the schema %s, change its type or "+
-				"give another field its name, because versions store it and the field %s has a getter",
-				field.Name, before.Name, before.Fields[getter].Name)
+		if next == nil || !fc.isSame(field, next) || fc.isRenamed(before, after, field.Name) {
+			return errors.Forbidden("Only root users can rename or remove the field %s of the schema %s, change its type or its relation, or "+
+				"give another field its name, because the field %s has a getter, which can use it", field.Name, before.Name, name)
+		}
+		if after.Versions != nil && fc.isStored(before, field) && !fc.isStored(after, next) {
+			return errors.Forbidden("Only root users can exclude the field %s of the schema %s from versions, because the field %s has a getter, "+
+				"which can use it", field.Name, before.Name, name)
 		}
 	}
 
