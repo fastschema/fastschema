@@ -3,6 +3,8 @@ package entdbadapter
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	atlasMigrate "ariga.io/atlas/sql/migrate"
@@ -14,7 +16,7 @@ import (
 	"github.com/fastschema/fastschema/pkg/utils"
 )
 
-// The versions of records are found by the table of the record. When a table gets another
+// The versions of records are found by the table of the record, see StoredName. When a table gets another
 // name, the statements in this file take them along. They are part of the plan of the
 // renames, so they are undone with it and are in the migration files for other databases.
 
@@ -27,8 +29,14 @@ type versionMoves struct {
 	always func(table string) bool
 }
 
-// loadVersionMoves returns nil if the database has no table for versions.
-func loadVersionMoves(ctx context.Context, driver dialect.Driver, names []string) (*versionMoves, error) {
+// versionMoves returns nil if the database has no table for versions, or if no table is renamed.
+func (m *managedObjects) versionMoves(ctx context.Context, renames []*db.RenameItem) (*versionMoves, error) {
+	names, driver := []string{}, m.driver
+	for _, item := range renames {
+		if item.Type == "table" {
+			names = append(names, item.From, item.To)
+		}
+	}
 	if len(names) == 0 {
 		return nil, nil
 	}
@@ -36,7 +44,7 @@ func loadVersionMoves(ctx context.Context, driver dialect.Driver, names []string
 		return nil, err
 	}
 
-	moves := &versionMoves{dialect: driver.Dialect(), tables: map[string]bool{}, always: func(string) bool { return false }}
+	moves := &versionMoves{dialect: driver.Dialect(), tables: map[string]bool{}, always: m.hasVersions}
 	for _, name := range utils.Unique(names) {
 		build := sql.Dialect(driver.Dialect())
 		query, args := build.Select("number").From(build.Table(fs.ContentVersionTable)).Where(sql.EQ("table_name", name)).Limit(1).Query()
@@ -82,7 +90,7 @@ func (m *versionMoves) add(plan *atlasMigrate.Plan) {
 		}
 
 		from, to := rename.From.Name, rename.To.Name
-		if !m.tables[from] && !m.tables[to] && !m.always(to) {
+		if !m.tables[from] && !m.tables[to] && (m.always == nil || !m.always(to)) {
 			changes = append(changes, change)
 			continue
 		}
@@ -99,40 +107,72 @@ func (m *versionMoves) add(plan *atlasMigrate.Plan) {
 
 // back is add for the undo of renames. The versions go first: MySQL commits them together with
 // the rename, so an undo that stops leaves nothing to guess for the next one. If they still
-// have the old name, the migration has stopped before it moved them.
-func (m *versionMoves) back(plan *atlasMigrate.Plan) {
+// have the old name, the migration has stopped before it moved them. The items are the renames by
+// the changes that undo them.
+func (m *versionMoves) back(plan *atlasMigrate.Plan, items map[atlasSchema.Change]*db.RenameItem) {
+	if m == nil {
+		return
+	}
+
 	changes := make([]*atlasMigrate.Change, 0, len(plan.Changes))
 	for _, change := range plan.Changes {
-		if rename, ok := change.Source.(*atlasSchema.RenameTable); ok {
-			from, to := rename.From.Name, rename.To.Name
-			if m.tables[from] && !m.tables[to] {
-				changes = append(changes, m.move(from, to))
-				m.tables[to], m.tables[from] = true, false
-			}
+		if item, ok := items[change.Source]; ok {
+			changes = append(changes, m.moveOnly(item.To, item.From)...)
 		}
 		changes = append(changes, change)
 	}
 	plan.Changes = changes
 }
 
-// left returns the statement for the rename after which an interrupted migration has stopped.
-// Nothing came after it, so no table has the old name.
-func (m *versionMoves) left(renames []*db.RenameItem, exists func(table string) (bool, error)) ([]*atlasMigrate.Change, error) {
-	changes := []*atlasMigrate.Change{}
+// moveOnly returns the statement if the versions are not moved yet.
+func (m *versionMoves) moveOnly(from, to string) []*atlasMigrate.Change {
+	if m == nil || !m.tables[from] || m.tables[to] {
+		return nil
+	}
+	m.tables[to], m.tables[from] = true, false
+
+	return []*atlasMigrate.Change{m.move(from, to)}
+}
+
+// left returns the statement for the rename after which an interrupted migration has stopped,
+// although all renames are done. The ones before it in a chain have their versions. A table
+// with the old name that has records was used by an older version of the app.
+func (m *versionMoves) left(
+	renames []*db.RenameItem, isUsed func(from, to string) (bool, error),
+) (changes []*atlasMigrate.Change, err error) {
 	for _, item := range renames {
-		if !m.tables[item.From] || m.tables[item.To] {
+		if item.Type != "table" || slices.ContainsFunc(renames, func(later *db.RenameItem) bool {
+			return later.Type == "table" && later.To == item.From
+		}) {
 			continue
 		}
-		if ok, err := exists(item.From); err != nil {
+		change := m.moveOnly(item.From, item.To)
+		if len(change) == 0 {
+			continue
+		}
+		if used, err := isUsed(item.From, item.To); err != nil {
 			return nil, err
-		} else if ok {
-			continue
+		} else if !used {
+			changes = append(changes, change...)
 		}
-		changes = append(changes, m.move(item.From, item.To))
-		m.tables[item.To], m.tables[item.From] = true, false
 	}
 
 	return changes, nil
+}
+
+// describe says for a warning where the versions are, if the tables that it names have some.
+func (m *versionMoves) describe() string {
+	if m == nil {
+		return ""
+	}
+	names := slices.Sorted(maps.Keys(m.tables))
+	names = slices.DeleteFunc(names, func(name string) bool { return !m.tables[name] })
+	if len(names) == 0 {
+		return ""
+	}
+
+	return fmt.Sprintf(". The versions of the records belong to the name of the table, in the column table_name of %s, which has: %s",
+		fs.ContentVersionTable, strings.Join(names, ", "))
 }
 
 func (m *versionMoves) move(from, to string) *atlasMigrate.Change {
@@ -163,69 +203,4 @@ func (m *versionMoves) text(value string) string {
 	}
 
 	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
-}
-
-func tableNames(renames []*db.RenameItem) []string {
-	names := []string{}
-	for _, item := range renames {
-		names = append(names, item.From, item.To)
-	}
-
-	return names
-}
-
-// moveVersions completes the plan of the renames, which can be nil.
-func (d *Adapter) moveVersions(
-	ctx context.Context,
-	driver dialect.Driver,
-	plan *atlasMigrate.Plan,
-	changes *db.Changes,
-) (*atlasMigrate.Plan, error) {
-	moves, err := loadVersionMoves(ctx, driver, tableNames(changes.RenameTables))
-	if err != nil || moves == nil {
-		return plan, err
-	}
-	moves.always = func(table string) bool {
-		for _, s := range d.schemaBuilder.Schemas() {
-			if s.Namespace == table && s.Versions != nil {
-				return true
-			}
-		}
-		return false
-	}
-	left := []*atlasMigrate.Change{}
-	if changes.Resumed {
-		if left, err = moves.left(changes.RenameTables, func(table string) (bool, error) {
-			return tableExists(ctx, driver, table)
-		}); err != nil {
-			return nil, err
-		}
-	}
-	moves.add(plan)
-	if len(left) > 0 {
-		if plan == nil {
-			plan = &atlasMigrate.Plan{Name: AutoMigrationName, Reversible: true}
-		}
-		plan.Changes = append(left, plan.Changes...)
-	}
-
-	return plan, nil
-}
-
-// moveVersionsBack completes the plan of an undo. It only follows the renames of the plan: a
-// table that the undo leaves alone keeps its versions.
-func moveVersionsBack(ctx context.Context, driver dialect.Driver, plan *atlasMigrate.Plan) error {
-	names := []string{}
-	for _, change := range plan.Changes {
-		if rename, ok := change.Source.(*atlasSchema.RenameTable); ok {
-			names = append(names, rename.From.Name, rename.To.Name)
-		}
-	}
-	moves, err := loadVersionMoves(ctx, driver, names)
-	if err != nil || moves == nil {
-		return err
-	}
-	moves.back(plan)
-
-	return nil
 }

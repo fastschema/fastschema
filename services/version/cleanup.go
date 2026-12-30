@@ -38,7 +38,7 @@ func (vs *VersionService) Cleanup(ctx context.Context, now time.Time) error {
 	enabled, tables := []*schema.Schema{}, []any{}
 	for _, s := range client.SchemaBuilder().Schemas() {
 		if versionsEnabled(s) {
-			enabled, tables = append(enabled, s), append(tables, s.Namespace)
+			enabled, tables = append(enabled, s), append(tables, tableName(vs.app.DB(), s))
 		}
 	}
 	days := vs.config.MaxAge()
@@ -98,7 +98,7 @@ func removeOrphans(ctx context.Context, client db.Client, s *schema.Schema) erro
 	for {
 		table := st.build().Table(fs.ContentVersionTable)
 		page, err := st.query(ctx, st.build().Select(table.C("record_id")).Distinct().From(table).
-			Where(sql.And(sql.EQ(table.C("table_name"), s.Namespace), sql.GT(table.C("record_id"), last))).
+			Where(sql.And(sql.EQ(table.C("table_name"), tableName(client, s)), sql.GT(table.C("record_id"), last))).
 			OrderBy(table.C("record_id")).Limit(readSize))
 		if err != nil || len(page) == 0 {
 			return err
@@ -116,7 +116,7 @@ func removeOrphans(ctx context.Context, client db.Client, s *schema.Schema) erro
 			// A key can be used again at any time. So the versions are read first, and only these
 			// ones are deleted if there is still no record. Later ones have other IDs.
 			versions, err := st.query(ctx, st.build().Select("id", "record_id").From(st.build().Table(fs.ContentVersionTable)).
-				Where(ofRecords(s.Namespace, records)))
+				Where(ofRecords(tableName(client, s), records)))
 			if err != nil {
 				return err
 			}

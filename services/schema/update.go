@@ -2,9 +2,12 @@ package schemaservice
 
 import (
 	"fmt"
+	"reflect"
+	"strings"
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/entdbadapter"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/hiddenschema"
 	"github.com/fastschema/fastschema/pkg/schemastore"
@@ -57,15 +60,20 @@ func (ss *SchemaService) Update(
 		return nil, errors.NotFound("schema %s not found", su.currentSchema.Name)
 	}
 
-	if err := checkRenames(c, ss.app.DB(), su.updateData); err != nil {
-		return nil, err
-	}
-
 	if su.updateData.Data == nil {
 		return nil, errors.BadRequest("schema update data is required")
 	}
+	// The flag IsSystemField should not be changed from the frontend.
+	for _, field := range su.updateData.Data.Fields {
+		if field != nil && su.currentSchema.HasField(field.Name) {
+			field.KeepDeclaration(su.currentSchema.Field(field.Name))
+		}
+	}
 	if err := su.updateData.Data.ValidateRules(); err != nil {
 		return nil, invalidSchemaError(err)
+	}
+	if err := su.checkDefaults(ss.app.DB()); err != nil {
+		return nil, err
 	}
 
 	if su.updateData.Data.Name != su.currentSchema.Name {
@@ -80,6 +88,14 @@ func (ss *SchemaService) Update(
 		}
 	}
 
+	if err := ss.checkWriteAccess(
+		c, su.currentSchema, updateData.Data, updateData.RenameFields, updateData.RenameTables,
+	); err != nil {
+		return nil, err
+	}
+	if err := checkRenames(c, ss.app.DB(), su.updateData); err != nil {
+		return nil, err
+	}
 	if su.hasOldVersions, err = ss.hasOldVersions(c, su.updateData.Data, su.currentSchema); err != nil {
 		return nil, err
 	}
@@ -88,7 +104,11 @@ func (ss *SchemaService) Update(
 		return nil, errors.From(err)
 	}
 
-	if err = su.update(); err != nil {
+	if err = su.update(c); err != nil {
+		su.discard(c, err)
+		return nil, err
+	}
+	if err = CheckNames(ss.app.DB(), su.currentSchemaBuilder, su.newSchemaBuilder, su.updateData.RenameTables); err != nil {
 		su.discard(c, err)
 		return nil, err
 	}
@@ -99,6 +119,7 @@ func (ss *SchemaService) Update(
 
 		RemovedJunctions: su.removedJunctions,
 	}
+	changes.RemovedColumns = removedColumns(su.currentSchemaBuilder, su.newSchemaBuilder, changes)
 	if err = su.draft.Commit(c, changes); err != nil {
 		su.discard(c, err)
 		return nil, err
@@ -129,7 +150,33 @@ func (su *SchemaUpdate) discard(c fs.Context, cause error) {
 	}
 }
 
-func (su *SchemaUpdate) update() (err error) {
+// checkDefaults refuses the new and the changed defaults that new records could not be read
+// with. One that the schema already has does not prevent other changes.
+func (su *SchemaUpdate) checkDefaults(client db.Client) error {
+	if client == nil {
+		return nil
+	}
+
+	updated := su.updateData.Data
+	names := map[string]string{}
+	for _, rename := range su.updateData.RenameFields {
+		if rename != nil {
+			names[rename.To] = rename.From
+		}
+	}
+	errs := utils.Filter(entdbadapter.InvalidDefaults(client.Dialect(), updated), func(err *schema.FieldError) bool {
+		name := err.Field
+		if from, ok := names[name]; ok {
+			name = from
+		}
+		field, current := updated.Field(err.Field), su.currentSchema.Field(name)
+		return current == nil || current.Type != field.Type || !reflect.DeepEqual(current.Default, field.Default)
+	})
+
+	return invalidDefaults(updated, errs)
+}
+
+func (su *SchemaUpdate) update(c fs.Context) (err error) {
 	// add the type and schema information to the rename fields
 	su.updateData.RenameFields = utils.Map(su.updateData.RenameFields, func(rf *db.RenameItem) *db.RenameItem {
 		rf.Type = "column"
@@ -160,11 +207,7 @@ func (su *SchemaUpdate) update() (err error) {
 		return err
 	}
 
-	if err := hiddenschema.CheckSchemas(su.newSchemaBuilder); err != nil {
-		return err
-	}
-
-	if err := CheckJunctionTables(su.currentSchemaBuilder, su.newSchemaBuilder); err != nil {
+	if err := checkSchemas(c, su.currentSchemaBuilder, su.newSchemaBuilder); err != nil {
 		return err
 	}
 
@@ -194,10 +237,18 @@ func (su *SchemaUpdate) update() (err error) {
 // findRemovedJunctions returns the junction tables of the many-to-many relations
 // that are removed.
 func (su *SchemaUpdate) findRemovedJunctions() []string {
+	// Not every database distinguishes upper and lower case in the names of tables. In an app
+	// that has a junction table with the name or the table of a schema, it has the content of
+	// that schema.
 	used := map[string]bool{}
+	for _, s := range su.newSchemaBuilder.Schemas() {
+		if !s.IsJunctionSchema {
+			used[strings.ToLower(s.Namespace)] = true
+		}
+	}
 	for _, relation := range su.newSchemaBuilder.Relations() {
 		if relation.JunctionSchema != nil {
-			used[relation.JunctionSchema.Namespace] = true
+			used[strings.ToLower(relation.JunctionSchema.Namespace)] = true
 		}
 	}
 
@@ -212,7 +263,8 @@ func (su *SchemaUpdate) findRemovedJunctions() []string {
 			continue
 		}
 
-		if table := f.Relation.JunctionSchema.Namespace; !used[table] {
+		junction := f.Relation.JunctionSchema
+		if table := junction.Namespace; junction.IsJunctionSchema && !used[strings.ToLower(table)] {
 			removed = append(removed, table)
 		}
 	}
@@ -435,13 +487,10 @@ func (su *SchemaUpdate) updateRelatedSchemasBackRefs() (err error) {
 
 // updateBasicData update the data that only exist in the schema json files.
 func (su *SchemaUpdate) updateBasicData() (err error) {
-	// Preserve IsSystemField flag from current schema fields,
-	// IsSystemField flag should not be changed from the frontend.
 	for _, updateField := range su.updateData.Data.Fields {
 		if cf := su.currentSchema.Field(updateField.Name); cf != nil {
-			updateField.IsSystemField = cf.IsSystemField
 			// The schema file will not have the system fields, so new rules would be lost.
-			if cf.IsSystemField && updateField.Validation != nil && !updateField.SameRules(cf) {
+			if updateField.IsSystemField && updateField.Validation != nil && !updateField.SameRules(cf) {
 				return errors.BadRequest(
 					"the validation rules of the system field '%s' cannot be changed with the API, set them in the schema file",
 					cf.Name,

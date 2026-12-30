@@ -25,7 +25,7 @@ const redactSize = 20
 func (vs *VersionService) tableOf(ctx context.Context, name string) (string, *schema.Schema, error) {
 	for _, s := range vs.app.DB().SchemaBuilder().Schemas() {
 		if s.Name == name {
-			return s.Namespace, s, nil
+			return tableName(vs.app.DB(), s), s, nil
 		}
 	}
 
@@ -40,7 +40,7 @@ func (vs *VersionService) tableOf(ctx context.Context, name string) (string, *sc
 		return "", nil, fmt.Errorf("there is no schema %s, and no versions of a table with this name", name)
 	}
 
-	return name, nil, nil
+	return entdbadapter.StoredName(vs.app.DB().Dialect(), name), nil, nil
 }
 
 // keyPrefix marks a key of the versions for Redact, which can also be the name of another field.

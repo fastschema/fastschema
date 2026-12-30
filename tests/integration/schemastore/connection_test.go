@@ -1,6 +1,9 @@
 package schemastore
 
 import (
+	"context"
+	"database/sql"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -86,5 +89,57 @@ func endOtherConnections(t *testing.T, admin db.Client) {
 	assert.NoError(t, rows.Err())
 	for _, statement := range statements {
 		_, _ = admin.DB().Exec(statement) // It can have ended.
+	}
+}
+
+// SQLite has the settings of a migration for each connection. The next queries of the app must
+// not get them, wherever the request has ended.
+func TestSettingsAfterTheRequestHasEnded(t *testing.T) {
+	for _, store := range []string{"files", "database"} {
+		t.Run(store, func(t *testing.T) {
+			onDatabases(t, nil, nil, func(t *testing.T, d *target) {
+				log := &killer{MockLogger: logger.CreateMockLogger(true)}
+				a := d.start(t, appDir(t, nil), store, func(config *fs.Config) {
+					config.Logger, config.DBConfig.LogQueries, config.DBConfig.Logger = log, true, log
+				})
+				a.log = log.MockLogger
+				a.DB().DB().SetMaxOpenConns(2)
+				failed := 0
+				for log.at = 1; ; log.at++ {
+					name := fmt.Sprintf("note%d", log.at)
+					require.NoError(t, a.create(textFields(name, "a", "b"+required)))
+					r := a.request(name)
+					ctx, cancel := context.WithCancel(t.Context())
+					r.ctx, log.act = ctx, cancel
+					log.step.Store(0)
+					log.armed.Store(true)
+					_, failure := a.Services().Schema().Update(r, updateData(t, textFields(name, "b"), "a", "b"))
+					log.armed.Store(false)
+					cancel()
+					if failure != nil {
+						failed++
+					}
+
+					conns := []*sql.Conn{}
+					for range 2 {
+						conn, err := a.DB().DB().Conn(t.Context())
+						require.NoError(t, err)
+						conns = append(conns, conn)
+						for setting, want := range map[string]int{"foreign_keys": 1, "legacy_alter_table": 0} {
+							value := -1
+							require.NoError(t, conn.QueryRowContext(t.Context(), "PRAGMA "+setting).Scan(&value))
+							assert.Equal(t, want, value, "%s after step %d: %v", setting, log.at, failure)
+						}
+					}
+					for _, conn := range conns {
+						require.NoError(t, conn.Close())
+					}
+					if log.step.Load() < log.at {
+						break
+					}
+				}
+				assert.Positive(t, failed)
+			})
+		})
 	}
 }

@@ -296,3 +296,28 @@ func TestJunctionTablesAreNotShared(t *testing.T) {
 	assert.Contains(t, body, "'blogs_tags'")
 	assert.Equal(t, files, readDir(t, app.schemaDir))
 }
+
+// An app can already have a junction table with the name of a schema. When the relation
+// is removed, the table of that schema keeps its name.
+func TestRemovedRelationKeepsTheTableOfASchema(t *testing.T) {
+	relation := func(name, target, field, owner string) string {
+		return `{"type":"relation","name":"` + name + `","label":"R","optional":true,"relation":{"schema":"` + target +
+			`","field":"` + field + `","type":"m2m","owner":` + owner + `,"optional":true,"junction_table":"category"}}`
+	}
+	tagWith := strings.Replace(testTagJSON, `"fields": [`, `"fields": [`+relation("blogs", "blog", "tags", "false")+",", 1)
+	reloads := 0
+	app, _, server := createSchemaService(t, &testSchemaSeviceConfig{
+		extraSchemas: map[string]string{"tag": tagWith, "blog": blogWith(relation("tags", "tag", "blogs", "true"))},
+		reloadFn: func(changes *db.Changes) error {
+			reloads++
+			assert.Empty(t, changes.RemovedJunctions)
+			return nil
+		},
+	})
+	require.Equal(t, "category", app.Schema("blog").Field("tags").Relation.JunctionSchema.Name)
+
+	status, body := send(t, server, "PUT", "/schema/blog", `{"schema":`+testBlogJSON+`}`)
+	assert.Equal(t, 200, status, body)
+	assert.Equal(t, 1, reloads)
+	assert.False(t, app.Schema("blog").HasField("tags"))
+}

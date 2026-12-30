@@ -91,25 +91,6 @@ func (s *Schema) NameVersionKeys(current *Schema) {
 	}
 }
 
-// openRenames returns the renames that are not done yet, as the database decides it for the
-// columns: a name that exists is not a new one, unless another rename frees it. A request that is
-// sent again has renames that are done already.
-func (s *Schema) openRenames(renames map[string]string) map[string]string {
-	open := maps.Clone(renames)
-	for count := -1; count != len(open); {
-		count = len(open)
-		freed := map[string]bool{}
-		for _, former := range open {
-			freed[former] = true
-		}
-		maps.DeleteFunc(open, func(name, former string) bool {
-			return name == former || !s.HasField(former) || s.HasField(name) && !freed[name]
-		})
-	}
-
-	return open
-}
-
 // KeepVersionKeys sets the keys for a schema that replaces the current one. The renames have the
 // former names by the new ones.
 func (s *Schema) KeepVersionKeys(current *Schema, renames map[string]string) {
@@ -121,7 +102,7 @@ func (s *Schema) KeepVersionKeys(current *Schema, renames map[string]string) {
 		return
 	}
 
-	renames = current.openRenames(renames)
+	renames = s.openRenames(current, renames)
 	gone := map[string]bool{} // these names belong to other fields now, or to new ones
 	for _, former := range renames {
 		gone[former] = true

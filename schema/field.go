@@ -39,6 +39,9 @@ type Field struct {
 
 	// SystemField is field created from Go code, not from user schema.
 	IsSystemField bool `json:"is_system_field,omitempty"` // Is a system field.
+
+	// declared is the field of the schema file, if a relation uses it as its column.
+	declared *Field
 }
 
 // Init initializes the field.
@@ -101,6 +104,7 @@ func (f *Field) Clone() *Field {
 		Relation:      f.Relation.Clone(),
 		DB:            f.DB.Clone(),
 		Validation:    f.Validation.Clone(),
+		declared:      f.declared,
 	}
 
 	if f.Enums != nil {
@@ -224,6 +228,33 @@ func cloneReferenceField(template *Field, name string) *Field {
 	}
 
 	return refField
+}
+
+// KeepDeclaration prepares a field that replaces the current one. If that is the column of a
+// relation, what the relation changed is not a change of the declaration.
+func (f *Field) KeepDeclaration(current *Field) {
+	f.IsSystemField = current.IsSystemField && current.declared == nil
+	if current.declared == nil {
+		return
+	}
+
+	declared := current.declared.Clone()
+	keepDeclared(&f.Type, current.Type, declared.Type)
+	keepDeclared(&f.Label, current.Label, declared.Label)
+	keepDeclared(&f.Size, current.Size, declared.Size)
+	keepDeclared(&f.DB, current.DB, declared.DB)
+	keepDeclared(&f.IsMultiple, current.IsMultiple, declared.IsMultiple)
+	keepDeclared(&f.Unique, current.Unique, declared.Unique)
+	keepDeclared(&f.Optional, current.Optional, declared.Optional)
+	keepDeclared(&f.Sortable, current.Sortable, declared.Sortable)
+	keepDeclared(&f.Filterable, current.Filterable, declared.Filterable)
+	keepDeclared(&f.Immutable, current.Immutable, declared.Immutable)
+}
+
+func keepDeclared[T any](value *T, current, declared T) {
+	if reflect.DeepEqual(*value, current) {
+		*value = declared
+	}
 }
 
 // MergeFields merge second field to the first field.

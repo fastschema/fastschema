@@ -143,7 +143,7 @@ func testDefaultRoleRoot(t *testing.T, a *testApp) {
 		t.Helper()
 		all := maps.Clone(before)
 		for _, name := range names {
-			require.Equal(t, 200, put("/api/role/"+ids[name], map[string]any{"root": true}))
+			a.change(name, map[string]any{"root": true})
 			all[name] = flags{Root: true, System: before[name].System}
 		}
 		assertFlags(all, "%v", names)

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
@@ -56,7 +58,10 @@ func (ss *SchemaService) Import(c fs.Context, _ any) (fs.Map, error) {
 		return nil, err
 	}
 
-	for name := range newSchemas {
+	for name, s := range newSchemas {
+		if err := ss.checkWriteAccess(c, nil, s, nil, nil); err != nil {
+			return nil, err
+		}
 		if exists, err := ss.store().Has(c, name); err != nil {
 			return nil, errors.InternalServerError().Wrap(err)
 		} else if exists {
@@ -66,11 +71,10 @@ func (ss *SchemaService) Import(c fs.Context, _ any) (fs.Map, error) {
 
 	withVersions := []*schema.Schema{}
 	for _, s := range newSchemas {
-		hasVersions, err := ss.hasOldVersions(c, s, nil)
+		hasVersions, err := ss.setVersionKeys(c, s)
 		if err != nil {
 			return nil, err
 		}
-		s.FillVersionKeys(hasVersions, nil)
 		if hasVersions {
 			withVersions = append(withVersions, s)
 		}
@@ -102,6 +106,7 @@ func (ss *SchemaService) Import(c fs.Context, _ any) (fs.Map, error) {
 	for _, s := range withVersions {
 		warnAboutOldVersions(c, s)
 	}
+	WarnInvalidDefaults(c.Logger(), ss.app.DB(), slices.Collect(maps.Values(newSchemas))...)
 
 	return fs.Map{"message": "Schema imported"}, nil
 }

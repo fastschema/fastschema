@@ -8,7 +8,6 @@ import (
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/relationaccess"
-	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 	fileservice "github.com/fastschema/fastschema/services/file"
 	roleservice "github.com/fastschema/fastschema/services/role"
@@ -127,7 +126,7 @@ func (cs *ContentService) checkUpdate(
 	if err := cs.checkWrite(c, model.Schema(), data); err != nil {
 		return err
 	}
-	if err := checkDefaultRoles(c, model, data, predicates...); err != nil {
+	if err := cs.checkDefaultRoles(c, model, data, predicates...); err != nil {
 		return err
 	}
 
@@ -161,23 +160,31 @@ func (cs *ContentService) checkUpdate(
 	return nil
 }
 
-// checkDefaultRoles refuses to set the time of deletion of a default role, which would
-// delete it, and to take its flags.
-func checkDefaultRoles(c fs.Context, model db.Model, data *entity.Entity, predicates ...*db.Predicate) error {
+// checkDefaultRoles refuses the changes of default roles that the role service refuses.
+func (cs *ContentService) checkDefaultRoles(
+	c fs.Context,
+	model db.Model,
+	data *entity.Entity,
+	predicates ...*db.Predicate,
+) error {
 	if model.Schema().Name != "role" {
 		return nil
 	}
 
-	withFlag := func(flag string) ([]string, error) {
-		defaultRoles := append([]*db.Predicate{db.EQ("system", true), db.EQ(flag, true)}, predicates...)
-		roles, err := model.Query(defaultRoles...).Select("name").Get(c)
+	return roleservice.CheckDefaultRoles(c, cs.DB(), data, func() ([]*fs.Role, error) {
+		isDefault := db.Or(
+			db.EQ("system", true),
+			db.In("name", []any{fs.RoleUser.Name, fs.RoleGuest.Name}),
+		)
+		roles, err := db.Builder[*fs.Role](cs.DB()).
+			Where(append([]*db.Predicate{isDefault}, predicates...)...).
+			Select("id", "name", "root", "system").
+			Get(c)
 		if err != nil {
 			return nil, errors.InternalServerError().Wrap(err)
 		}
-		return utils.Map(roles, func(role *entity.Entity) string { return role.GetString("name") }), nil
-	}
-
-	return roleservice.CheckDefaultRoles(data, withFlag)
+		return roles, nil
+	})
 }
 
 // checkCreate is checkWrite for a new record. A record for a file that is already

@@ -388,6 +388,9 @@ func (b *Builder) CreateFKs() error {
 			if fkField != nil {
 				foundFKField := schema.Field(fkField.Name)
 				if foundFKField != nil {
+					if !foundFKField.IsSystemField {
+						foundFKField.declared = foundFKField.Clone()
+					}
 					MergeFields(foundFKField, fkField)
 				} else {
 					foundFKField = fkField
@@ -545,6 +548,9 @@ func (b *Builder) CreateM2mJunctionSchema(sourceSchema *Schema, r *Relation) (*S
 // are generated from the names of the two fields only, so "post.tags" and
 // "tag.items" have the same table as "photo.tags" and "label.items".
 //
+// A junction table with the name of a schema is a conflict too, because the relation
+// would use that schema as its junction schema.
+//
 // The builder accepts such relations, because an app that has them must still start.
 func (b *Builder) JunctionTableConflicts() []*SchemaError {
 	// Not every database distinguishes upper and lower case in the names of tables.
@@ -565,7 +571,13 @@ func (b *Builder) JunctionTableConflicts() []*SchemaError {
 		pair := min(r.Name, r.GetBackRefName())
 		owner := fmt.Sprintf("the relation '%s'", pair)
 		table := strings.ToLower(r.JunctionTable)
-		if other, ok := owners[table]; !ok {
+		if s, _ := b.Schema(r.JunctionTable); s != nil && !s.IsJunctionSchema {
+			if r.Name == pair {
+				conflicts = append(conflicts, BuilderJunctionTableConflict(
+					r.SourceSchemaName, r.SourceFieldName, r.JunctionTable, fmt.Sprintf("the schema '%s'", s.Name),
+				))
+			}
+		} else if other, ok := owners[table]; !ok {
 			owners[table] = owner
 		} else if other != owner && r.Name == pair {
 			conflicts = append(conflicts, BuilderJunctionTableConflict(r.SourceSchemaName, r.SourceFieldName, r.JunctionTable, other))

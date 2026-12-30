@@ -40,6 +40,15 @@ func move(from, to string) string {
 	return `UPDATE "_content_versions" SET "table_name" = '` + to + `' WHERE "table_name" = '` + from + `'`
 }
 
+func undoes(plan *atlasMigrate.Plan) map[atlasSchema.Change]*db.RenameItem {
+	items := map[atlasSchema.Change]*db.RenameItem{}
+	for _, change := range plan.Changes {
+		rename := change.Source.(*atlasSchema.RenameTable)
+		items[change.Source] = &db.RenameItem{Type: "table", From: rename.To.Name, To: rename.From.Name}
+	}
+	return items
+}
+
 func TestVersionMoves(t *testing.T) {
 	never := func(string) bool { return false }
 	moves := func(tables ...string) *versionMoves {
@@ -68,28 +77,33 @@ func TestVersionMoves(t *testing.T) {
 	assert.Equal(t, []string{remove("A"), "RENAME a A", move("a", "A")}, statements(plan), "the column is binary, so A is another table")
 
 	plan = renamePlan("A", "a")
-	moves("A", "a").back(plan)
+	moves("A", "a").back(plan, undoes(plan))
 	assert.Equal(t, []string{"RENAME A a"}, statements(plan), "the versions of a are its own")
 
 	plan = renamePlan("b", "a", "c", "b")
-	moves("b", "c").back(plan)
+	moves("b", "c").back(plan, undoes(plan))
 	assert.Equal(t, []string{move("b", "a"), "RENAME b a", move("c", "b"), "RENAME c b"}, statements(plan))
 
 	plan = renamePlan("b", "a")
-	moves("a").back(plan)
+	moves("a").back(plan, undoes(plan))
 	assert.Equal(t, []string{"RENAME b a"}, statements(plan), "MySQL has stopped before the versions were moved")
 
-	left := func(m *versionMoves, tables ...string) []string {
+	plan = renamePlan("a", "a_old_1")
+	moves("a").back(plan, nil)
+	assert.Equal(t, []string{"RENAME a a_old_1"}, statements(plan), "the table is set aside")
+
+	left := func(m *versionMoves, used ...string) []string {
 		renames := []*db.RenameItem{{Type: "table", From: "b", To: "c"}, {Type: "table", From: "a", To: "b"}}
-		changes, err := m.left(renames, func(table string) (bool, error) { return slices.Contains(tables, table), nil })
+		changes, err := m.left(renames, func(from, _ string) (bool, error) { return slices.Contains(used, from), nil })
 		assert.NoError(t, err)
 		return statements(&atlasMigrate.Plan{Changes: changes})
 	}
-	assert.Equal(t, []string{move("b", "c")}, left(moves("a", "b"), "a", "c"))
-	assert.Equal(t, []string{move("a", "b")}, left(moves("a", "c"), "b", "c"))
-	assert.Empty(t, left(moves("b", "c"), "b", "c"), "everything was moved")
-	assert.Empty(t, left(moves("b"), "b", "c"), "the versions of b are those of the former a")
-	assert.Empty(t, left(moves(), "a", "c"))
+	assert.Equal(t, []string{move("a", "b")}, left(moves("a", "c")))
+	assert.Equal(t, []string{move("a", "b")}, left(moves("a")), "b never had versions")
+	assert.Empty(t, left(moves("a", "c"), "a"), "an older version of the app has made these versions")
+	assert.Empty(t, left(moves("b", "c")), "everything was moved")
+	assert.Empty(t, left(moves("b")), "the versions of b are those of the former a")
+	assert.Empty(t, left(moves()))
 
 	m := &versionMoves{dialect: dialect.MySQL}
 	assert.Equal(t, `'a\\''b'`, m.text(`a\'b`))

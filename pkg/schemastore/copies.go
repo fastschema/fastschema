@@ -2,6 +2,7 @@ package schemastore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -77,8 +78,13 @@ func (c *copies) store(ctx context.Context, client db.Client) error {
 	}
 	if !c.started {
 		if last != nil && last.State == StatePending {
+			names, stored := "", storedChanges{}
+			if err := json.Unmarshal([]byte(last.Changes), &stored); err == nil && len(stored.Planned) > 0 {
+				names = ". Its renames can be in the database, so the content can be under other names: " +
+					db.DescribeRenames(stored.Planned)
+			}
 			c.options.Logger.Warn(fmt.Sprintf("schemas: the change to version %d in the database was not finished. "+
-				"It is ignored, because SCHEMA_STORE is files", last.Version))
+				"It is ignored, because SCHEMA_STORE is files%s", last.Version, names))
 		}
 		if err := c.compare(ctx, table, current, files, createdBy(client)); err != nil {
 			return err

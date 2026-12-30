@@ -15,7 +15,7 @@ import (
 // Newest returns the newest version of a record without its data, or nil if there is none.
 func (vs *VersionService) Newest(ctx context.Context, s *schema.Schema, id any) (*fs.ContentVersion, error) {
 	key := RecordKey(id)
-	versions, err := vs.store().newest(ctx, s.Namespace, []string{key})
+	versions, err := vs.store().newest(ctx, tableName(vs.app.DB(), s), []string{key})
 	if err != nil {
 		return nil, vs.Error(ctx, err)
 	}
@@ -30,7 +30,7 @@ func (vs *VersionService) List(ctx context.Context, s *schema.Schema, id any, pa
 	build := st.build()
 	table := build.Table(fs.ContentVersionTable)
 	ofRecord := func() *sql.Predicate {
-		return sql.And(sql.EQ(table.C("table_name"), s.Namespace), sql.EQ(table.C("record_id"), RecordKey(id)))
+		return sql.And(sql.EQ(table.C("table_name"), tableName(vs.app.DB(), s)), sql.EQ(table.C("record_id"), RecordKey(id)))
 	}
 
 	// The numbers can have gaps, and the oldest ones can be deleted at any time.
@@ -57,7 +57,7 @@ func (vs *VersionService) Get(ctx context.Context, s *schema.Schema, id any, num
 	first := func(order func(string) string, columns []string, predicate *sql.Predicate) (*fs.ContentVersion, error) {
 		table := st.build().Table(fs.ContentVersionTable)
 		versions, err := st.query(ctx, st.build().Select(columns...).From(table).
-			Where(sql.And(ofRecords(s.Namespace, []string{RecordKey(id)}), predicate)).OrderBy(order("number")).Limit(1))
+			Where(sql.And(ofRecords(tableName(vs.app.DB(), s), []string{RecordKey(id)}), predicate)).OrderBy(order("number")).Limit(1))
 		if err != nil {
 			return nil, vs.Error(ctx, err)
 		}
@@ -88,7 +88,7 @@ func (vs *VersionService) NotStored(ctx context.Context, s *schema.Schema, id an
 	st := vs.store()
 	table := st.build().Table(fs.ContentVersionTable)
 	versions, err := st.query(ctx, st.build().Select(table.C("not_stored")).From(table).Where(sql.And(
-		ofRecords(s.Namespace, []string{RecordKey(id)}),
+		ofRecords(tableName(vs.app.DB(), s), []string{RecordKey(id)}),
 		sql.GT("number", first), sql.LTE("number", last), sql.NEQ("not_stored", ""),
 	)))
 	if err != nil {
@@ -131,12 +131,12 @@ func (vs *VersionService) Clear(ctx context.Context, s *schema.Schema, id any) (
 	key := RecordKey(id)
 	err = db.WithTx(vs.app.DB(), ctx, func(tx db.Client) error {
 		st := store{Client: tx}
-		last, err := st.newest(ctx, s.Namespace, []string{key})
+		last, err := st.newest(ctx, tableName(vs.app.DB(), s), []string{key})
 		if err != nil || last[key] == nil {
 			return err
 		}
 		deleted, err = st.remove(ctx, func() *sql.Predicate {
-			return sql.And(sql.EQ("table_name", s.Namespace), sql.EQ("record_id", key), sql.LT("number", last[key].Number))
+			return sql.And(sql.EQ("table_name", tableName(vs.app.DB(), s)), sql.EQ("record_id", key), sql.LT("number", last[key].Number))
 		})
 		return err
 	})

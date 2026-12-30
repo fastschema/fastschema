@@ -20,6 +20,10 @@ func (ss *SchemaService) Create(c fs.Context, newSchemaData *schema.Schema) (*sc
 		return nil, err
 	}
 
+	if err := ss.checkWriteAccess(c, nil, newSchemaData, nil, nil); err != nil {
+		return nil, err
+	}
+
 	if exists, err := ss.store().Has(c, newSchemaData.Name); err != nil {
 		return nil, errors.InternalServerError().Wrap(err)
 	} else if exists {
@@ -36,11 +40,13 @@ func (ss *SchemaService) Create(c fs.Context, newSchemaData *schema.Schema) (*sc
 	if err := newSchemaData.Validate(); err != nil {
 		return nil, invalidSchemaError(err)
 	}
-	hasVersions, err := ss.hasOldVersions(c, newSchemaData, nil)
+	if err := ss.checkDefaults(newSchemaData); err != nil {
+		return nil, err
+	}
+	hasVersions, err := ss.setVersionKeys(c, newSchemaData)
 	if err != nil {
 		return nil, err
 	}
-	newSchemaData.FillVersionKeys(hasVersions, nil)
 
 	updateSchemas[newSchemaData.Name] = newSchemaData
 	if err := ss.change(c, func(draft schemastore.Draft) error {

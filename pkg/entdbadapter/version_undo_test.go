@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/fastschema/fastschema/db"
-	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -23,6 +22,7 @@ func TestVersionsAfterAnInterruptedMigration(t *testing.T) {
 		versions map[string]string // the table that made a version by the name it is stored with
 		planned  []*db.RenameItem
 		resumed  bool // the change goes on instead of being undone
+		renamed  bool // it is stored that all renames are done
 		expected map[string]string
 	}{
 		{
@@ -34,8 +34,12 @@ func TestVersionsAfterAnInterruptedMigration(t *testing.T) {
 			versions: map[string]string{"notes": "note"}, expected: map[string]string{"notes": "note"},
 		},
 		{
-			name: "undone, an empty table has the old name", tables: []string{"memos", "notes"}, planned: noteToMemo,
+			name: "undone, an empty table has the old name", tables: []string{"memos", "notes"}, planned: noteToMemo, renamed: true,
 			versions: map[string]string{"memos": "note"}, expected: map[string]string{"notes": "note"},
+		},
+		{
+			name: "not clear, because it is not stored that the rename was done", tables: []string{"memos", "notes"}, planned: noteToMemo,
+			versions: map[string]string{"memos": "note"}, expected: map[string]string{"memos": "note"},
 		},
 		{
 			name: "not clear, so nothing is moved", tables: []string{"memos", "notes"}, records: []string{"notes"}, planned: noteToMemo,
@@ -48,6 +52,14 @@ func TestVersionsAfterAnInterruptedMigration(t *testing.T) {
 		{
 			name: "nothing was done, a removed table had the new name", tables: []string{"notes"}, planned: noteToMemo,
 			versions: map[string]string{"memos": "former"}, expected: map[string]string{"memos": "former"},
+		},
+		{
+			name: "undone, the empty table has versions of its own", tables: []string{"memos", "notes"}, planned: noteToMemo, renamed: true,
+			versions: map[string]string{"memos": "note", "notes": "later"}, expected: map[string]string{"notes": "note", "notes_old_1": "later"},
+		},
+		{
+			name: "resumed, the empty table has the versions", tables: []string{"memos", "notes"}, planned: noteToMemo, renamed: true, resumed: true,
+			versions: map[string]string{"notes": "note"}, expected: map[string]string{"memos": "note"},
 		},
 		{
 			name: "undone chain", tables: []string{"tags", "marks"}, planned: chain,
@@ -85,9 +97,10 @@ func TestVersionsAfterAnInterruptedMigration(t *testing.T) {
 				exec("INSERT INTO _content_versions VALUES (?, ?, 1)", name, record)
 			}
 
-			changes := utils.If(tt.resumed,
-				&db.Changes{RenameTables: tt.planned, Resumed: true},
-				&db.Changes{Undo: tt.planned, UndoAll: true})
+			changes := &db.Changes{Earlier: db.RenameState{Planned: tt.planned, Renamed: tt.renamed}, Undo: !tt.resumed}
+			if tt.resumed {
+				changes.RenameTables = tt.planned
+			}
 			require.NoError(t, client.(*Adapter).Migrate(t.Context(), changes, false))
 
 			versions := map[string]string{}

@@ -158,8 +158,9 @@ func filesOf(t *testing.T, dir string) []string {
 type app struct {
 	*fastschema.App
 
-	t   *testing.T
-	log *logger.MockLogger
+	t    *testing.T
+	log  *logger.MockLogger
+	user *fs.User // of the requests
 }
 
 func (d *target) configFor(dir, store string, change ...func(*fs.Config)) *fs.Config {
@@ -187,7 +188,7 @@ func (d *target) open(t *testing.T, dir, store string, change ...func(*fs.Config
 	}
 	t.Cleanup(func() { _ = created.Shutdown() })
 	_, err = created.HTTPAdaptor()
-	return &app{App: created, t: t, log: log}, err
+	return &app{App: created, t: t, log: log, user: &fs.User{Roles: []*fs.Role{{Root: true}}}}, err
 }
 
 func (d *target) start(t *testing.T, dir, store string, change ...func(*fs.Config)) *app {
@@ -221,6 +222,8 @@ type request struct {
 
 	ctx  context.Context
 	name string
+	file string // for an import
+	user *fs.User
 	log  logger.Logger
 }
 
@@ -229,13 +232,17 @@ func (r *request) Done() <-chan struct{}        { return r.ctx.Done() }
 func (r *request) Err() error                   { return r.ctx.Err() }
 func (r *request) TraceID() string              { return "" }
 func (r *request) Logger() logger.Logger        { return r.log }
-func (r *request) User() *fs.User               { return nil }
+func (r *request) User() *fs.User               { return r.user }
 func (r *request) Arg(string, ...string) string { return r.name }
+
+func (r *request) Files() ([]*fs.File, error) {
+	return []*fs.File{{Name: "a.json", Reader: strings.NewReader(r.file)}}, nil
+}
 
 func (r *request) Deadline() (time.Time, bool) { return r.ctx.Deadline() }
 
 func (a *app) request(name string) *request {
-	return &request{ctx: a.t.Context(), name: name, log: a.log}
+	return &request{ctx: a.t.Context(), name: name, log: a.log, user: a.user}
 }
 
 func parse(t *testing.T, content string) *schema.Schema {
@@ -248,6 +255,14 @@ func parse(t *testing.T, content string) *schema.Schema {
 func (a *app) create(content string) error {
 	a.t.Helper()
 	_, err := a.Services().Schema().Create(a.request(""), parse(a.t, content))
+	return err
+}
+
+func (a *app) importSchema(content string) error {
+	a.t.Helper()
+	r := a.request("")
+	r.file = content
+	_, err := a.Services().Schema().Import(r, nil)
 	return err
 }
 

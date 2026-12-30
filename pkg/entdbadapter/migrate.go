@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	atlasMigrate "ariga.io/atlas/sql/migrate"
+	atlasSchema "ariga.io/atlas/sql/schema"
 	entDialect "entgo.io/ent/dialect"
 	entSchema "entgo.io/ent/dialect/sql/schema"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/pkg/utils"
+	"github.com/fastschema/fastschema/schema"
 )
 
 // Migrate changes the database to the schemas of the adapter. Tables and columns
@@ -32,7 +35,7 @@ func (d *Adapter) Migrate(
 	if err != nil {
 		return err
 	}
-	defer releaseMigrationConn(ctx, driver.Dialect(), conn)
+	defer conn.release(ctx)
 
 	atlasDriver, err := getAtlasMigrateDriver(driver.Dialect(), conn)
 	if err != nil {
@@ -40,54 +43,23 @@ func (d *Adapter) Migrate(
 	}
 
 	managed := loadManagedObjects(ctx, d.config, driver, atlasDriver, disableForeignKeys)
-	if err := undoRenames(ctx, driver, managed, changes); err != nil {
-		return err
+	managed.hasVersions = func(table string) bool {
+		return slices.ContainsFunc(d.schemaBuilder.Schemas(), func(s *schema.Schema) bool {
+			return s.Versions != nil && StoredName(driver.Dialect(), s.Namespace) == table
+		})
 	}
-	oldJunctions, oldJunctionNames, err := d.planJunctions(ctx, managed, changes)
-	if err != nil {
-		return err
+	tables := append(slices.Clone(d.tables), appendEntTables...)
+	junctions := func(changes *db.Changes) ([]atlasSchema.Change, []string, error) {
+		return d.planJunctions(ctx, managed, changes)
 	}
-	planned, err := renameChanges(ctx, atlasDriver, changes, oldJunctions...)
-	if err != nil {
-		return err
-	}
-	var renames *atlasMigrate.Plan
-	items := renamesOf(planned)
-	if len(planned) > 0 {
-		if renames, err = planChanges(ctx, atlasDriver, planned); err != nil {
+	applied := &atlasMigrate.Plan{Name: AutoMigrationName}
+	if err := managed.renameAndCreate(ctx, changes, tables, junctions, func(renames []*atlasMigrate.Change) error {
+		applied.Changes = append(applied.Changes, renames...)
+		triggers, err := loadTriggers(ctx, driver.Dialect(), conn)
+		if err != nil {
 			return err
 		}
-		if changes.Renames != nil {
-			if err := changes.Renames.Planned(items); err != nil {
-				return err
-			}
-		}
-	}
-
-	if renames, err = d.moveVersions(ctx, driver, renames, changes); err != nil {
-		return err
-	}
-
-	applied := &atlasMigrate.Plan{Name: AutoMigrationName}
-	if renames != nil {
-		if err := applyPlan(ctx, driver, renames); err != nil {
-			return managed.failed(changes, items, err)
-		}
-		applied.Changes = append(applied.Changes, renames.Changes...)
-	}
-	managed.forget(oldJunctionNames)
-	managed.rename(changes)
-
-	var migrate *entSchema.Atlas
-	var triggers sqliteTriggers
-	if changes.Renames != nil && len(changes.Undo) == 0 {
-		err = changes.Renames.Done()
-	}
-	if err == nil {
-		triggers, err = loadTriggers(ctx, driver.Dialect(), conn)
-	}
-	if err == nil {
-		migrate, err = d.newEntMigrate(
+		migrate, err := d.newEntMigrate(
 			driver,
 			migrationDir,
 			entSchema.WithForeignKeys(!disableForeignKeys),
@@ -100,16 +72,12 @@ func (d *Adapter) Migrate(
 				})
 			}),
 		)
-	}
-
-	if err == nil {
-		err = migrate.Create(ctx, append(d.tables, appendEntTables...)...)
-	}
-	if err != nil {
-		if renames != nil {
-			err = managed.failed(changes, items, errors.Join(err, revertPlan(ctx, driver, renames)))
+		if err != nil {
+			return err
 		}
-		return &CreateError{Names: managed.created, Err: err}
+		return migrate.Create(ctx, tables...)
+	}); err != nil {
+		return err
 	}
 	managed.save(ctx, true)
 	d.created = managed.created
@@ -128,6 +96,99 @@ func (d *Adapter) Migrate(
 
 	if err := d.recordMigration(ctx, driver, formatter.version); err != nil {
 		managed.warnf("cannot mark %s_%s as applied: %v", formatter.version, AutoMigrationName, err)
+	}
+
+	return nil
+}
+
+// renameAndCreate does the renames, and then what the create function does. If that fails, the
+// renames are undone, here or by the next migration.
+func (m *managedObjects) renameAndCreate(
+	ctx context.Context,
+	changes *db.Changes,
+	tables []*entSchema.Table,
+	junctions func(changes *db.Changes) ([]atlasSchema.Change, []string, error),
+	create func(renames []*atlasMigrate.Change) error,
+) error {
+	if m.driver.Dialect() == entDialect.Postgres {
+		if err := checkNames(tables); err != nil {
+			return err
+		}
+		changes = storedNames(changes)
+	}
+	log := changes.Renames
+	renamed, unclear, err := m.finishEarlier(ctx, changes, tables)
+	if err != nil {
+		return err
+	}
+	if renamed {
+		// The junction tables have other names too.
+		rest := *changes
+		rest.RemovedJunctions = nil
+		changes = &rest
+	}
+	first, oldJunctions, err := junctions(changes)
+	if err != nil {
+		return err
+	}
+	changes = orderRenames(changes)
+
+	items, plan := changes.Earlier.Planned, &atlasMigrate.Plan{}
+	if renamed && len(first) > 0 {
+		return fmt.Errorf("the names of the removed relations are used again: %s", strings.Join(oldJunctions, ", "))
+	}
+	if !renamed {
+		planned, err := renameChanges(ctx, m, changes, first...)
+		if err != nil {
+			return err
+		}
+		if items = renamesOf(planned); len(planned) > 0 {
+			if plan, err = planChanges(ctx, m.atlas, planned); err != nil {
+				return err
+			}
+			moves, err := m.versionMoves(ctx, items)
+			if err != nil {
+				return err
+			}
+			moves.add(plan)
+			if log != nil {
+				if err := log.Before(db.RenameState{Planned: slices.Concat(unclear, items)}); err != nil {
+					return err
+				}
+			}
+			if left, err := applyPlan(ctx, m.driver, plan); err != nil {
+				switch {
+				case log == nil && left:
+					m.warnLeft(items)
+				case log != nil && !left:
+					return errors.Join(err, log.After(db.RenameState{Planned: unclear}))
+				}
+				return err
+			}
+		}
+	}
+	for _, item := range items {
+		if item.Type == "table" && !slices.ContainsFunc(changes.RenameTables, func(c *db.RenameItem) bool { return c.From == item.From }) {
+			oldJunctions = append(oldJunctions, item.From)
+		}
+	}
+	m.forget(oldJunctions)
+	m.setAsideColumns(changes, items)
+	m.rename(changes, renamed)
+	if log != nil && len(items) > 0 && len(unclear) == 0 {
+		if err := log.After(db.RenameState{Planned: items, Renamed: true}); err != nil {
+			return err
+		}
+	}
+
+	if err := create(plan.Changes); err != nil {
+		if log == nil && len(plan.Changes) > 0 {
+			if e := revertPlan(ctx, m.driver, plan); e != nil {
+				m.warnLeft(items)
+				err = errors.Join(err, e)
+			}
+		}
+		return &CreateError{Names: m.created, Err: err}
 	}
 
 	return nil
@@ -190,7 +251,7 @@ func (d *Adapter) diff(
 	if err != nil {
 		return err
 	}
-	defer releaseMigrationConn(ctx, driver.Dialect(), conn)
+	defer conn.release(ctx)
 
 	atlasDriver, err := getAtlasMigrateDriver(driver.Dialect(), conn)
 	if err != nil {
@@ -202,13 +263,13 @@ func (d *Adapter) diff(
 	if err != nil {
 		return err
 	}
-	renames, err := planRenames(ctx, atlasDriver, &db.Changes{}, oldJunctions...)
-	if err != nil {
-		return err
+	if len(oldJunctions) > 0 {
+		if formatter.first, err = planChanges(ctx, atlasDriver, oldJunctions); err != nil {
+			return err
+		}
 	}
 	managed.forget(oldJunctionNames)
 	managed.ignored = oldJunctionNames
-	formatter.first = renames
 	formatter.triggers, err = loadTriggers(ctx, driver.Dialect(), conn)
 	if err != nil {
 		return err

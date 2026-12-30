@@ -34,6 +34,9 @@ const itemSchema = `{"name": "item", "namespace": "items", "label_field": "title
 	{"type": "int8", "name": "small", "label": "Small", "optional": true},
 	{"type": "time", "name": "opened", "label": "Opened", "optional": true},
 	{"type": "uuid", "name": "token", "label": "Token", "optional": true},
+	{"type": "bool", "name": "done", "label": "Done", "optional": true},
+	{"type": "float64", "name": "ratio", "label": "Ratio", "optional": true},
+	{"type": "float32", "name": "part", "label": "Part", "optional": true},
 	{"type": "string", "name": "secret", "label": "Secret", "optional": true,
 		"setter": "$args.Exist && $args.Value != '' ? 'hash of ' + $args.Value : $undefined"}
 ]}`
@@ -82,6 +85,8 @@ func runTests(t *testing.T, clients []h.DBClient) {
 		t.Run(client.Name+"/unsigned sums", func(t *testing.T) { testUnsignedSums(t, client.C) })
 		t.Run(client.Name+"/amounts", func(t *testing.T) { testAmounts(t, client.C) })
 		t.Run(client.Name+"/times", func(t *testing.T) { testTimes(t, client.C) })
+		t.Run(client.Name+"/field types", func(t *testing.T) { testFieldTypes(t, client) })
+		t.Run(client.Name+"/limited sums", func(t *testing.T) { testLimitedSums(t, client) })
 	}
 }
 

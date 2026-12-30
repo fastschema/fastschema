@@ -76,6 +76,17 @@ func (su *SchemaUpdate) keepVersionKeys() {
 	}
 }
 
+// setVersionKeys gives the fields of a new schema their keys, and reports whether its table has
+// versions already.
+func (ss *SchemaService) setVersionKeys(c fs.Context, s *schema.Schema) (bool, error) {
+	hasVersions, err := ss.hasOldVersions(c, s, nil)
+	if err == nil {
+		s.FillVersionKeys(hasVersions, nil)
+	}
+
+	return hasVersions, err
+}
+
 // hasOldVersions reports whether the versions of a schema are turned on, and its table has some from
 // before. The current schema is nil for a new one.
 func (ss *SchemaService) hasOldVersions(c fs.Context, s, current *schema.Schema) (bool, error) {

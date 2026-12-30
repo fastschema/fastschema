@@ -132,7 +132,7 @@ type baseline struct {
 
 func (vs *VersionService) newUpdate(ctx context.Context, tx db.Client, mutation *db.RecordedMutation) *update {
 	u := &update{
-		vs: vs, store: store{tx, mutation.Nested}, schema: mutation.Schema, table: mutation.Schema.Namespace,
+		vs: vs, store: store{tx, mutation.Nested}, schema: mutation.Schema, table: tableName(tx, mutation.Schema),
 		// Not every database stores a part of a second.
 		now: time.Now().UTC().Truncate(time.Second), actorType: fs.ActivityActorSystem,
 		before: map[string]*snapshotState{}, newest: map[string]*fs.ContentVersion{}, baselines: map[string]*baseline{},

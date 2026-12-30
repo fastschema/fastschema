@@ -42,6 +42,7 @@ const (
 	CodeFieldValidationPatternInvalid = "field.validation.pattern_invalid"
 	CodeFieldValidationRuleUnknown    = "field.validation.rule_unknown"
 	CodeFieldValidationDefaultInvalid = "field.validation.default_invalid"
+	CodeFieldDefaultInvalid           = "field.default_invalid"
 
 	// Relation
 	CodeRelationTargetNotFound   = "relation.target.not_found"
@@ -508,6 +509,15 @@ func FieldValidationRuleUnknown(fieldName, rule string) *FieldError {
 		Code:    CodeFieldValidationRuleUnknown,
 		Field:   fieldName,
 		Message: fmt.Sprintf("the rule '%s' is not known, use one of %s", rule, strings.Join(validationKeys, ", ")),
+	}
+}
+
+// FieldDefaultInvalid is the error for a default that is no value of the field.
+func FieldDefaultInvalid(fieldName, reason string) *FieldError {
+	return &FieldError{
+		Code:    CodeFieldDefaultInvalid,
+		Field:   fieldName,
+		Message: "the default cannot be used: " + reason,
 	}
 }
 

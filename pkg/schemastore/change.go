@@ -38,14 +38,14 @@ func (c *change) abandon(cause error) {
 
 // storedChanges is the JSON of the changes of a version.
 type storedChanges struct {
+	// RenameState has the renames that the migration really does, because the others do not
+	// tell what was already done or is not possible.
+	db.RenameState
+
 	RenameTables     []*db.RenameItem `json:"rename_tables,omitempty"`
 	RenameFields     []*db.RenameItem `json:"rename_fields,omitempty"`
 	RemovedJunctions []string         `json:"removed_junctions,omitempty"`
-	// Planned are the renames that the migration does. They are stored before the first one,
-	// because the others do not tell what was already done or is not possible.
-	Planned []*db.RenameItem `json:"planned,omitempty"`
-	// Renamed is set when all of them are done.
-	Renamed bool `json:"renamed,omitempty"`
+	RemovedColumns   []*db.RenameItem `json:"removed_columns,omitempty"`
 }
 
 // databaseDraft is a draft in memory.
@@ -156,6 +156,7 @@ func (d *databaseDraft) Commit(ctx context.Context, changes *db.Changes) error {
 	}
 	stored := storedChanges{
 		RenameTables: changes.RenameTables, RenameFields: changes.RenameFields, RemovedJunctions: changes.RemovedJunctions,
+		RemovedColumns: changes.RemovedColumns,
 	}
 	text, err := json.Marshal(stored)
 	if err != nil {

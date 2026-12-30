@@ -252,8 +252,15 @@ func (st store) prune(ctx context.Context, table string, records []string, keep 
 	return nil
 }
 
+// tableName returns the name of the table of a schema in the versions. It is the one that the
+// database has, because a migration only knows this one, see entdbadapter.StoredName.
+func tableName(client db.Client, s *schema.Schema) string {
+	return entdbadapter.StoredName(client.Dialect(), s.Namespace)
+}
+
 // HasTable reports whether there are versions of a table.
 func HasTable(ctx context.Context, client db.Client, name string) (bool, error) {
+	name = entdbadapter.StoredName(client.Dialect(), name)
 	st := store{Client: client}
 	table := st.build().Table(fs.ContentVersionTable)
 	found, err := st.query(ctx, st.build().Select(table.C("id")).From(table).Where(sql.EQ(table.C("table_name"), name)).Limit(1))

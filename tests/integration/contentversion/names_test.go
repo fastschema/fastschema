@@ -163,9 +163,6 @@ func (i *instance) versionData(path string, number int) map[string]any {
 
 // Fields can get the names of each other in one change. The history follows the content.
 func TestFieldNamesOfEachOther(t *testing.T) {
-	// The database skips a rename if the new name exists, so the content does not move yet.
-	t.Skip("waits for the renames of fields that take the names of each other")
-
 	tests := map[string]struct {
 		renames map[string]string
 		names   map[string]string // the names after the change by the ones before it

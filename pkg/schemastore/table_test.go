@@ -13,16 +13,79 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Two processes that do the same at the same time must not both think that they did it.
-func TestOnlyOneProcessGetsAVersion(t *testing.T) {
-	ctx := t.Context()
+func newTestClient(t *testing.T) db.Client {
+	t.Helper()
 	builder, err := schema.NewBuilderFromSchemas("", nil, fs.SchemaVersion{})
 	require.NoError(t, err)
 	client, err := entdbadapter.NewClient(&db.Config{
 		Driver: "sqlite", Name: filepath.Join(t.TempDir(), "schemas.db"), MigrationDir: t.TempDir(), Logger: logger.CreateMockLogger(true),
 	}, builder)
 	require.NoError(t, err)
-	defer client.Close()
+	t.Cleanup(func() { _ = client.Close() })
+	return client
+}
+
+// What the store tells the next migration if it cannot store the renames: before a statement
+// nothing has changed, after it the renames are known anyway.
+func TestRenamesOfAChange(t *testing.T) {
+	client := newTestClient(t)
+	store := NewDatabase(Options{Logger: logger.CreateMockLogger(true)})
+	store.table = tableOf(client)
+	require.NoError(t, store.table.insert(t.Context(), &fs.SchemaVersion{
+		Version: 1, State: StatePending, Schemas: "{}", Changes: "{}", Owner: store.owner,
+	}))
+	fields := []*db.RenameItem{{Type: "column", From: "a", To: "b", SchemaNamespace: "n"}}
+	removed := []*db.RenameItem{{Type: "column", From: "c", SchemaNamespace: "n"}}
+	store.begin(&change{version: 1, changes: storedChanges{RenameFields: fields, RemovedColumns: removed}, interrupted: true})
+	defer store.Close()
+	stored := func() string {
+		row, err := store.table.get(t.Context(), 1)
+		require.NoError(t, err)
+		return row.Changes
+	}
+	fail := func(from, to string) {
+		_, err := client.DB().Exec("ALTER TABLE " + from + " RENAME TO " + to)
+		require.NoError(t, err)
+	}
+	const table = fs.SchemaVersionTable
+	planned, renamed := db.RenameState{Planned: fields}, db.RenameState{Planned: fields, Renamed: true}
+
+	changes := store.Changes(nil)
+	assert.Equal(t, fields, changes.RenameFields)
+	assert.Equal(t, removed, changes.RemovedColumns)
+	assert.Empty(t, changes.Earlier)
+	require.NoError(t, changes.Renames.Before(planned))
+	assert.NotContains(t, stored(), "renamed")
+	assert.Equal(t, planned, store.Changes(nil).Earlier)
+
+	fail(table, "away")
+	require.ErrorContains(t, changes.Renames.After(renamed), "storing the renames")
+	assert.Equal(t, renamed, store.Changes(nil).Earlier, "the renames are done")
+	require.Error(t, changes.Renames.Before(planned))
+	assert.Equal(t, renamed, store.Changes(nil).Earlier, "nothing is undone")
+	fail("away", table)
+
+	require.NoError(t, changes.Renames.After(renamed))
+	assert.Contains(t, stored(), `"renamed":true`)
+	// The row can be another one than expected, because the answer to a statement was lost.
+	_, err := store.table.change(t.Context(), 1, store.owner, map[string]any{"changes": "{}"})
+	require.NoError(t, err)
+	require.NoError(t, changes.Renames.After(renamed))
+	assert.Contains(t, stored(), `"renamed":true`)
+
+	store.change.abandon(nil)
+	changes = store.Changes(nil)
+	assert.True(t, changes.Undo)
+	assert.Empty(t, changes.RenameFields)
+	require.NoError(t, changes.Renames.After(db.RenameState{}))
+	assert.NotContains(t, stored(), "planned")
+	assert.Contains(t, stored(), "rename_fields")
+}
+
+// Two processes that do the same at the same time must not both think that they did it.
+func TestOnlyOneProcessGetsAVersion(t *testing.T) {
+	ctx := t.Context()
+	client := newTestClient(t)
 	table := tableOf(client)
 
 	row := func(owner string) *fs.SchemaVersion {

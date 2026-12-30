@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
+	u "github.com/fastschema/fastschema/pkg/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -42,10 +44,9 @@ func TestMain(m *testing.M) {
 type processInput struct {
 	Config map[string]string
 	Dir    string
-	Schema string // the new content of the schema "note", or empty to only start the app
-	From   string // the field that is renamed
-	To     string
-	Step   int64 // the statement that is not executed anymore
+	Schema string   // the new content of the schema "note", or empty to only start the app
+	Fields []string // that are renamed, the old and the new name of each
+	Step   int64    // the statement that is not executed anymore
 }
 
 const (
@@ -98,11 +99,7 @@ func runProcess(text string) int {
 		if input.Schema != "" {
 			a.log = log.MockLogger
 			log.armed.Store(true)
-			renames := []string{}
-			if input.From != "" {
-				renames = append(renames, input.From, input.To)
-			}
-			require.NoError(t, a.update("note", input.Schema, renames...))
+			require.NoError(t, a.update("note", input.Schema, input.Fields...))
 			log.armed.Store(false)
 		}
 	}}}, nil, nil)
@@ -156,7 +153,7 @@ func TestKilledDuringAChange(t *testing.T) {
 		for step := int64(1); ; step += stride {
 			next := 1 - now
 			killed := d.runUntil(t, processInput{
-				Dir: dir, Schema: variants()[next], From: fields[now], To: fields[next], Step: step,
+				Dir: dir, Schema: variants()[next], Fields: []string{fields[now], fields[next]}, Step: step,
 			})
 			status := d.status(t, dir, "database")
 			if killed && status.Last != nil && status.Last.State == "pending" {
@@ -187,6 +184,102 @@ func TestKilledDuringAChange(t *testing.T) {
 			}
 		}
 		assert.Positive(t, interrupted)
+	})
+}
+
+// Fields that get the name of another field. The names cannot show whether an exchange was
+// done, so then the app has to say it.
+func TestKilledDuringAChain(t *testing.T) {
+	for name, fields := range map[string][2][]string{ // the changes there and back
+		"chain": {{"title", "body", "body", "extra"}, {"body", "title", "extra", "body"}},
+		"swap":  {{"title", "body", "body", "title"}, {"title", "body", "body", "title"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onEachKind(t, func(t *testing.T, d *target) {
+				content := func(first, second string) string {
+					return `{"name": "note", "namespace": "notes", "label_field": "id", "fields": [
+						{"type": "string", "name": "` + first + `", "label": "First", "optional": true},
+						{"type": "string", "name": "` + second + `", "label": "Second", "optional": true}]}`
+				}
+				dir := appDir(t, map[string]string{"note": content("title", "body")})
+				a := d.start(t, dir, "database")
+				a.add("note", "title", "first", "body", "second")
+				a.stop()
+
+				names, way, interrupted, unclear := []string{"title", "body"}, 0, 0, 0
+				for step := int64(1); ; step++ {
+					next := slices.Clone(names)
+					for i := range fields[way] {
+						if at := slices.Index(names, fields[way][i]); i%2 == 0 {
+							next[at] = fields[way][i+1]
+						}
+					}
+					killed := d.runUntil(t, processInput{Dir: dir, Schema: content(next[0], next[1]), Fields: fields[way], Step: step})
+					if last := d.status(t, dir, "database").Last; last != nil && last.State == "pending" {
+						interrupted++
+						d.expireLease(t)
+					}
+					a := d.start(t, dir, "database")
+					s, err := a.SchemaBuilder().Schema("note")
+					require.NoError(t, err)
+					if s.Field(next[0]) != nil && s.Field(next[0]).Label == "First" {
+						names, way = next, 1-way
+					}
+					if strings.Contains(a.logs(), "it is not clear whether they were done") {
+						unclear++
+						if a.values("note", names[0])[0] == "second" {
+							slices.Reverse(names)
+						}
+					}
+					assert.Equal(t, []string{"first"}, a.values("note", names[0]), "step %d: %s", step, a.logs())
+					assert.Equal(t, []string{"second"}, a.values("note", names[1]), "step %d", step)
+					assert.ElementsMatch(t, append([]string{"id", "created_at", "updated_at", "deleted_at"}, names...), a.columns("notes"))
+					// What is not clear is given up.
+					assert.Equal(t, unclear > 0, strings.Contains(strings.Join(a.versions(), " "), "failed"), "step %d: %s", step, a.logs())
+					a.stop()
+					if !killed || t.Failed() {
+						t.Logf("%d steps, %d interrupted, %d not clear", step-1, interrupted, unclear)
+						break
+					}
+				}
+				assert.Positive(t, interrupted)
+				assert.Equal(t, name == "swap", unclear > 0)
+				assert.Less(t, unclear, interrupted, "the stored steps show the most")
+			})
+		})
+	}
+}
+
+// The version has to say that the field was removed, because a restart completes the change.
+func TestKilledDuringTheRemovalOfAField(t *testing.T) {
+	onEachKind(t, func(t *testing.T, d *target) {
+		before, after := textFields("note", "a", "b"+required), textFields("note", "b")
+		dir := appDir(t, map[string]string{"note": before})
+		a, completed := d.start(t, dir, "database"), 0
+		for step := int64(1); ; step++ {
+			a.add("note", "title", "first", "a", "a", "b", "b")
+			a.stop()
+			killed := d.runUntil(t, processInput{Dir: dir, Schema: after, Fields: []string{"a", "b"}, Step: step})
+			if last := d.status(t, dir, "database").Last; last != nil && last.State == "pending" {
+				completed++
+				d.expireLease(t)
+			}
+			a = d.start(t, dir, "database")
+			if u.Must(a.SchemaBuilder().Schema("note")).HasField("a") {
+				require.Equal(t, "a=a b=b", a.content("notes"), "step %d", step)
+			} else {
+				require.Equal(t, "b=a b_old_1=b", a.content("notes"), "step %d: %s", step, a.logs())
+				require.NoError(t, a.tryToAdd("note", "second"), "step %d", step)
+			}
+			if !killed {
+				break
+			}
+			_, err := a.Services().Schema().Delete(a.request("note"), nil)
+			require.NoError(t, err)
+			d.exec(t, "DROP TABLE notes")
+			require.NoError(t, a.create(before))
+		}
+		assert.Positive(t, completed)
 	})
 }
 
@@ -223,7 +316,7 @@ func TestKilledDuringAChangeOfARelation(t *testing.T) {
 		}
 		for step := int64(1); ; step += stride {
 			next := 1 - now
-			killed := change(processInput{Dir: dir, Schema: withRelation(fields[next]), From: fields[now], To: fields[next], Step: step})
+			killed := change(processInput{Dir: dir, Schema: withRelation(fields[next]), Fields: []string{fields[now], fields[next]}, Step: step})
 			a := d.start(t, dir, "database")
 			note, err := a.SchemaBuilder().Schema("note")
 			require.NoError(t, err)

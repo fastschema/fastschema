@@ -16,6 +16,13 @@ import (
 // be slow to read.
 const maxNumberLength = 1000
 
+// DecimalNumber returns a text without the spaces that the databases ignore around a number,
+// and whether it is a decimal number.
+func DecimalNumber(text string) (string, bool) {
+	text = strings.Trim(text, " \t\n\v\f\r")
+	return text, decimalNumber.MatchString(text)
+}
+
 var decimalNumber = regexp.MustCompile(`^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$`)
 
 func (t FieldType) isText() bool {

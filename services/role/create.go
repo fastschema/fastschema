@@ -20,7 +20,16 @@ func (rs *RoleService) Create(c fs.Context, _ any) (_ *fs.Role, err error) {
 	if payload == nil {
 		return nil, errors.BadRequest("The request has no body")
 	}
+	if payload.Get("name") == nil {
+		return nil, errors.BadRequest("The name of a role must not be empty")
+	}
+	if err := checkName(payload); err != nil {
+		return nil, err
+	}
 	if err := checkSetsRoot(c, payload); err != nil {
+		return nil, err
+	}
+	if err := checkRuleAccess(c, nil, payload); err != nil {
 		return nil, err
 	}
 

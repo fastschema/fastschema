@@ -128,6 +128,10 @@ func (h *Hooks) Clone() *Hooks {
 	}
 }
 
+// ManagedObjectsTable records what the migrations created, so that later ones do not
+// change what was made by hand.
+const ManagedObjectsTable = "fastschema_managed_objects"
+
 type RenameItem struct {
 	Type            string `json:"type"` // "column" or "table"
 	From            string `json:"from"`
@@ -143,29 +147,40 @@ type Changes struct {
 	// RemovedJunctions are the junction tables of removed relations. They are renamed,
 	// so that a new relation with the same name does not get the old links.
 	RemovedJunctions []string
-	// Resumed is set if an earlier migration with these changes was interrupted, so some
-	// of them can already be done.
-	Resumed bool
+	// RemovedColumns are the columns that lose their field in this change. They stay, but they
+	// become nullable, because nothing writes to them anymore. If a column is renamed to one of
+	// them, that one gets another name first. It can also be left over from an earlier change.
+	RemovedColumns []*RenameItem
+	// Earlier is what a migration has left that did not end. This one completes these
+	// changes, or it first goes back to the names from before if Undo is set.
+	Earlier RenameState
+	Undo    bool
 	// Renames is told what happens to the renames of the migration. Without it, a migration
-	// that cannot undo its renames writes them to the log.
+	// that fails undoes its renames itself, and writes them to the log if it cannot.
 	Renames RenameLog
-	// Undo has the planned renames of an earlier migration that did not end. The migration
-	// first undoes the ones that were done.
-	Undo []*RenameItem
-	// UndoAll is set if all of them were done, so that the earlier migration can have created
-	// tables and columns with the old names after that.
-	UndoAll bool
 }
 
-// RenameLog keeps the renames of a migration until it has ended. An error stops the
-// migration.
+// RenameState is what is known about the renames of a migration.
+type RenameState struct {
+	// Planned are the renames in the order of the migration. Because some of them can be done,
+	// they are known before the first one.
+	Planned []*RenameItem `json:"planned,omitempty"`
+	// Renamed says that all of them are done. It is only set while the database really has the
+	// new names: if columns have exchanged their names, nothing else shows it. So it is set
+	// after the last rename, and taken back before the first one is undone. If that cannot be
+	// stored, the renames stay.
+	Renamed bool `json:"renamed,omitempty"`
+}
+
+// RenameLog keeps the state of the renames until the migration has ended. If the migration
+// fails, the next one gets it as the earlier state and undoes the renames.
 type RenameLog interface {
-	// Planned is called before the first statement.
-	Planned(renames []*RenameItem) error
-	// Done is called when all planned renames are in the database.
-	Done() error
-	// Undone is called when these renames are not in the database, or not anymore.
-	Undone(renames []*RenameItem) error
+	// Before stores the state that is true from the next statement on. That must not be
+	// executed after an error.
+	Before(state RenameState) error
+	// After stores the state that the last statement has reached. The next migration of this
+	// process gets it also after an error.
+	After(state RenameState) error
 }
 
 type Config struct {

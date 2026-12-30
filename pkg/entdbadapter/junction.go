@@ -11,7 +11,6 @@ import (
 	"entgo.io/ent/dialect"
 	entSchema "entgo.io/ent/dialect/sql/schema"
 	"github.com/fastschema/fastschema/db"
-	"github.com/fastschema/fastschema/pkg/utils"
 )
 
 // maxNameLength is the limit of PostgreSQL, which cuts longer names.
@@ -49,14 +48,15 @@ func (d *Adapter) planJunctions(
 		return nil, nil, nil
 	}
 
-	current, err := managed.atlas.InspectSchema(ctx, "", &atlasSchema.InspectOptions{Tables: utils.Unique(names)})
+	current, err := inspectTables(ctx, managed.atlas, names)
 	if err != nil {
 		return nil, nil, err
 	}
 
 	plan, renamed, kept := []atlasSchema.Change{}, []string{}, map[*Model]*atlasSchema.Table{}
+	used := map[string]bool{}
 	setAside := func(name string, table *atlasSchema.Table) error {
-		newName, err := unusedTableName(ctx, managed.atlas, name)
+		newName, err := unusedTableName(ctx, managed.atlas, name, used)
 		if err != nil {
 			return err
 		}
@@ -177,7 +177,11 @@ func hasColumns(index *atlasSchema.Index, columns []*entSchema.Column) bool {
 
 // shortName cuts the name if it is too long with the suffix.
 func shortName(name, suffix string) string {
-	return name[:min(len(name), maxNameLength-len(suffix))] + suffix
+	if longest := maxNameLength - len(suffix); len(name) > longest {
+		name = strings.ToValidUTF8(name[:longest], "") // without a part of a letter
+	}
+
+	return name + suffix
 }
 
 // refersToOtherTable reports if a foreign key of the table refers to another table
@@ -203,17 +207,20 @@ func refersToOtherTable(junction *Model, table *atlasSchema.Table, newNames map[
 	return false
 }
 
-func unusedTableName(ctx context.Context, atlasDriver atlasMigrate.Driver, name string) (string, error) {
-	for i := 1; ; i++ {
-		candidate := shortName(name, fmt.Sprintf("_old_%d", i))
-		found, err := atlasDriver.InspectSchema(ctx, "", &atlasSchema.InspectOptions{Tables: []string{candidate}})
-		if err != nil {
-			return "", err
+// unusedTableName adds the name to the used ones, which the migration will create.
+func unusedTableName(ctx context.Context, atlasDriver atlasMigrate.Driver, name string, used map[string]bool) (string, error) {
+	var err error
+	unused := unusedName(name, "_old_", func(candidate string) bool {
+		if used[candidate] {
+			return true
 		}
-		if len(found.Tables) == 0 {
-			return candidate, nil
-		}
-	}
+		var found *atlasSchema.Schema
+		found, err = atlasDriver.InspectSchema(ctx, "", &atlasSchema.InspectOptions{Tables: []string{candidate}})
+		return err == nil && len(found.Tables) > 0
+	})
+	used[unused] = true
+
+	return unused, err
 }
 
 // setAsideTable renames a table and drops what has a name that the new table needs:

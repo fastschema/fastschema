@@ -9,11 +9,14 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/fastschema/fastschema"
 	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/logger"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/schemastore"
 	"github.com/stretchr/testify/assert"
@@ -165,33 +168,72 @@ func TestResultIsStoredLater(t *testing.T) {
 	})
 }
 
-// Without the renames in the database, or not knowing that they are done, the next start could
-// not undo them.
-func TestRenamesThatCannotBeStored(t *testing.T) { testLockedRenames(t, "%") }
+// The renames cannot be stored before they are done, after they are done, or before they are
+// undone. An exchange of names looks the same before and after, so only the version shows it.
+func TestRenamesThatCannotBeStored(t *testing.T) {
+	const later = "storing the renames"
+	optional := strings.Replace(noteJSON, `"label": "Title"`, `"label": "Title", "optional": true`, 1)
+	for name, tt := range map[string]struct {
+		at     string // the first statement while the row is locked
+		after  string
+		fields []string
+		err    string
+	}{
+		"before":          {at: "managed_objects", after: variants()[1], fields: []string{"title", "headline"}, err: later},
+		"done":            {at: "RENAME", after: variants()[1], fields: []string{"title", "headline"}, err: later},
+		"exchange":        {at: "RENAME", after: optional, fields: []string{"title", "body", "body", "title"}, err: later},
+		"failed exchange": {at: "CREATE TABLE", after: withField(optional, marksField), fields: []string{"title", "body", "body", "title"}, err: "links"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onEachKind(t, func(t *testing.T, d *target) {
+				if d.name == "sqlite" {
+					t.Skip("its only writer would wait for the migration")
+				}
+				log := &watcher{MockLogger: logger.CreateMockLogger(true), at: tt.at}
+				a := d.start(t, appDir(t, map[string]string{"note": optional, "tag": tagJSON}), "database", func(config *fs.Config) {
+					config.Logger, config.DBConfig.LogQueries, config.DBConfig.Logger = log, true, log
+				})
+				a.log = log.MockLogger
+				a.add("note", "title", "first")
+				d.exec(t, "CREATE VIEW links AS SELECT 1 AS x")
+				client := d.connect(t)
+				defer client.Close()
+				held := (*lock)(nil)
+				log.act = sync.OnceFunc(func() {
+					if held = lockPending(client, "%"); held != nil {
+						time.AfterFunc(17*time.Second, held.release)
+					}
+				})
+				log.armed.Store(true)
+				err := a.update("note", tt.after, tt.fields...)
+				require.NotNil(t, held)
+				require.ErrorContains(t, err, tt.err)
+				assert.Equal(t, []string{"first"}, a.values("note", "title"), a.logs())
+				assert.NoError(t, a.create(strings.ReplaceAll(tagJSON, "tag", "other")))
+				assert.Equal(t, []string{"1 import applied", "2 api failed", "3 api applied"}, a.versions())
+			})
+		})
+	}
+}
 
-func TestDoneRenamesThatCannotBeStored(t *testing.T) { testLockedRenames(t, "%planned%") }
+// watcher calls a function before the app executes a statement.
+type watcher struct {
+	*logger.MockLogger
 
-func testLockedRenames(t *testing.T, changes string) {
-	onEachKind(t, func(t *testing.T, d *target) {
-		if d.name == "sqlite" {
-			t.Skip("its only writer would wait for the migration")
-		}
-		a := d.start(t, appDir(t, map[string]string{"note": noteJSON}), "database")
-		a.add("note", "title", "first")
-		client := d.connect(t)
-		defer client.Close()
-		locked := make(chan *lock, 1)
-		go func() { locked <- lockPending(client, changes) }()
-		done := make(chan error, 1)
-		go func() { done <- a.update("note", variants()[1], "title", "headline") }()
-		held := <-locked
-		require.NotNil(t, held)
-		time.AfterFunc(17*time.Second, held.release)
-		require.ErrorContains(t, <-done, "storing the renames")
-		assert.Equal(t, []string{"first"}, a.values("note", "title"))
-		assert.NoError(t, a.create(tagJSON))
-		assert.Equal(t, []string{"1 import applied", "2 api failed", "3 api applied"}, a.versions())
-	})
+	armed atomic.Bool
+	at    string
+	act   func()
+}
+
+func (w *watcher) WithContext(logger.LogContext, ...int) logger.Logger { return w }
+
+func (w *watcher) Info(args ...any)  { w.look(args) }
+func (w *watcher) Debug(args ...any) { w.look(args) }
+
+func (w *watcher) look(args []any) {
+	if w.armed.Load() && strings.Contains(fmt.Sprint(args...), w.at) {
+		w.act()
+	}
 }
 
 type lock struct{ release func() }

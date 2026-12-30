@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 
 	"github.com/fastschema/fastschema/db"
 	fserrors "github.com/fastschema/fastschema/pkg/errors"
@@ -26,14 +25,10 @@ func (s *Database) Changes(changes *db.Changes) *db.Changes {
 	if changes != nil {
 		*all = *changes
 	}
-	all.Renames = renameLog{s}
-	if c.abandoned {
-		all.Undo, all.UndoAll = c.changes.Planned, c.changes.Renamed
-		return all
-	}
-	if c.interrupted {
+	all.Renames, all.Earlier, all.Undo = renameLog{s}, c.changes.RenameState, c.abandoned
+	if c.interrupted && !c.abandoned {
 		all.RenameTables, all.RenameFields = c.changes.RenameTables, c.changes.RenameFields
-		all.RemovedJunctions, all.Resumed = c.changes.RemovedJunctions, true
+		all.RemovedJunctions, all.RemovedColumns = c.changes.RemovedJunctions, c.changes.RemovedColumns
 	}
 
 	return all
@@ -42,32 +37,12 @@ func (s *Database) Changes(changes *db.Changes) *db.Changes {
 // renameLog stores the renames of a change in its version.
 type renameLog struct{ store *Database }
 
-// Planned adds renames, because an interrupted migration can have planned some before.
-func (l renameLog) Planned(renames []*db.RenameItem) error {
-	return l.update(func(c *storedChanges) {
-		c.Planned = append(without(c.Planned, renames), renames...)
-	})
-}
+func (l renameLog) Before(state db.RenameState) error { return l.store.keepRenames(state, false) }
 
-func (l renameLog) Done() error {
-	return l.update(func(c *storedChanges) { c.Renamed = len(c.Planned) > 0 })
-}
+func (l renameLog) After(state db.RenameState) error { return l.store.keepRenames(state, true) }
 
-func (l renameLog) Undone(renames []*db.RenameItem) error {
-	return l.update(func(c *storedChanges) {
-		c.Planned = without(c.Planned, renames)
-		c.Renamed = c.Renamed && len(c.Planned) > 0
-	})
-}
-
-func without(renames, others []*db.RenameItem) []*db.RenameItem {
-	return utils.Filter(renames, func(rename *db.RenameItem) bool {
-		return !slices.ContainsFunc(others, func(other *db.RenameItem) bool { return *other == *rename })
-	})
-}
-
-func (l renameLog) update(edit func(c *storedChanges)) error {
-	s := l.store
+// keepRenames always writes the row: after an error, nobody knows what it has.
+func (s *Database) keepRenames(state db.RenameState, reached bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -75,14 +50,13 @@ func (l renameLog) update(edit func(c *storedChanges)) error {
 	if c == nil || c.state != StatePending {
 		return fmt.Errorf("the change of the schemas has ended before its migration")
 	}
-	before, err := json.Marshal(c.changes)
-	if err != nil {
-		return err
+	if reached {
+		c.changes.RenameState = state
 	}
 	changes := c.changes
-	edit(&changes)
+	changes.RenameState = state
 	text, err := json.Marshal(changes)
-	if err != nil || string(text) == string(before) {
+	if err != nil {
 		return err
 	}
 	changed, err := s.table.change(context.Background(), c.version, s.owner, map[string]any{"changes": string(text)})
@@ -90,7 +64,7 @@ func (l renameLog) update(edit func(c *storedChanges)) error {
 		return fmt.Errorf("storing the renames of the change: %w", err)
 	}
 	if !changed {
-		// MySQL does not count a row that already has the value, after a lost answer.
+		// MySQL does not count a row that already has the value.
 		if stored, err := s.table.get(context.Background(), c.version); err != nil || stored == nil || stored.Owner != s.owner {
 			return conflict()
 		}

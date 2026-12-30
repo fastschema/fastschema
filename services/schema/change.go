@@ -1,10 +1,13 @@
 package schemaservice
 
 import (
+	"context"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 
+	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/hiddenschema"
@@ -66,19 +69,21 @@ func (ss *SchemaService) change(c fs.Context, edit func(draft schemastore.Draft)
 	if err != nil {
 		return err
 	}
-	if err = hiddenschema.CheckSchemas(builder); err != nil {
+	if err = checkSchemas(c, ss.app.SchemaBuilder(), builder); err != nil {
 		return err
 	}
-	if err = CheckJunctionTables(ss.app.SchemaBuilder(), builder); err != nil {
+	if err = CheckNames(ss.app.DB(), ss.app.SchemaBuilder(), builder, nil); err != nil {
 		return err
 	}
 
-	if err = draft.Commit(c, nil); err != nil {
+	changes := &db.Changes{}
+	changes.RemovedColumns = removedColumns(ss.app.SchemaBuilder(), builder, changes)
+	if err = draft.Commit(c, changes); err != nil {
 		return err
 	}
 
 	reloading = true
-	if err = ss.app.Reload(c, nil); err != nil {
+	if err = ss.app.Reload(c, changes); err != nil {
 		c.Logger().Errorf("could not reload app: %s", err.Error())
 		return errors.InternalServerError().Wrap(fmt.Errorf("could not reload app: %w", err))
 	}
@@ -92,10 +97,11 @@ const (
 )
 
 // reloadRestored goes back to the schemas from before a change. If the store has to undo the
-// renames, a lost connection can be a reason to fail that ends soon.
+// renames, a lost connection can be a reason to fail that ends soon. The app needs its tables
+// also if nobody waits for the answer anymore.
 func (ss *SchemaService) reloadRestored(c fs.Context) (err error) {
 	for try := 1; ; try++ {
-		if err = ss.app.Reload(c, nil); err == nil {
+		if err = ss.app.Reload(context.WithoutCancel(c), nil); err == nil {
 			return nil
 		}
 		unfinished := ss.store().Unfinished()
@@ -133,8 +139,20 @@ func userID(c fs.Context) string {
 	return ""
 }
 
+// checkSchemas checks what is only known when the relations have their columns and tables.
+func checkSchemas(c fs.Context, current, updated *schema.Builder) error {
+	if err := hiddenschema.CheckSchemas(updated); err != nil {
+		return err
+	}
+	if err := CheckJunctionTables(current, updated); err != nil {
+		return err
+	}
+
+	return checkGeneratedColumns(c, current, updated)
+}
+
 // CheckJunctionTables refuses new relations that would share the junction table of
-// another one. Relations that already do stay usable.
+// another one, or use the table of the migrations. Relations that already do stay usable.
 func CheckJunctionTables(current, updated *schema.Builder) error {
 	known := map[string]bool{}
 	for _, conflict := range current.JunctionTableConflicts() {
@@ -144,6 +162,14 @@ func CheckJunctionTables(current, updated *schema.Builder) error {
 	for _, conflict := range updated.JunctionTableConflicts() {
 		if !known[conflict.Message] {
 			return errors.BadRequest(conflict.Message)
+		}
+	}
+
+	for _, relation := range updated.Relations() {
+		if strings.EqualFold(relation.JunctionTable, db.ManagedObjectsTable) && current.Relation(relation.Name) == nil {
+			return errors.BadRequest(
+				"Relation '%s.%s' cannot use the table '%s'", relation.SourceSchemaName, relation.SourceFieldName, relation.JunctionTable,
+			)
 		}
 	}
 

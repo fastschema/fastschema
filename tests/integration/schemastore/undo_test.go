@@ -184,7 +184,7 @@ func TestUndoOfAFailedChange(t *testing.T) {
 				later := c
 				later.after = withField(c.after, marksField)
 				err := later.run(a)
-				if store == "files" && d.config.Driver == "mysql" && slices.Contains([]string{"chain", "new field", "other table"}, name) {
+				if store == "files" && d.config.Driver == "mysql" && slices.Contains([]string{"new field", "other table"}, name) {
 					// MySQL keeps what the change has created with an old name, so the log has to help.
 					require.Error(t, err)
 					assert.Contains(t, a.logs(), "not known whether its renames were undone")
@@ -192,6 +192,23 @@ func TestUndoOfAFailedChange(t *testing.T) {
 				}
 				require.ErrorContains(t, err, "links")
 				c.check(a, "%v", err)
+				require.NoError(t, a.create(strings.ReplaceAll(tagJSON, "tag", "other")))
+			})
+		})
+	}
+}
+
+// The database fills a new required column of old records. That is not content.
+func TestUndoOfARequiredFieldWithAnOldName(t *testing.T) {
+	for name, more := range map[string]string{"empty": "", "default": `, "default": "none"`} {
+		t.Run(name, func(t *testing.T) {
+			onEachKind(t, func(t *testing.T, d *target) {
+				a := d.start(t, appDir(t, map[string]string{"note": noteJSON, "tag": tagJSON}), "database")
+				a.add("note", "title", "first")
+				d.exec(t, "CREATE VIEW links AS SELECT 1 AS x")
+				again := withField(withField(headline, `{"type": "string", "name": "title", "label": "New"`+more+`}`), marksField)
+				require.Error(t, a.update("note", again, "title", "headline"))
+				assert.Equal(t, []string{"first"}, a.values("note", "title"), a.logs())
 				require.NoError(t, a.create(strings.ReplaceAll(tagJSON, "tag", "other")))
 			})
 		})

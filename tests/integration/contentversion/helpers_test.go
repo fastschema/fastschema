@@ -88,7 +88,7 @@ func onDatabases(t *testing.T, test func(t *testing.T, d *target)) {
 func newDatabase(t *testing.T, server db.Config, options string) db.Config {
 	t.Helper()
 	config := server
-	config.Name = "fs020vr_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	config.Name = "fastschema_contentversion_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	exec := func(statement string) {
 		admin := u.Must(entdbadapter.Connect(&server, u.Must(schema.NewBuilderFromSchemas("", nil))))
 		defer func() { _ = admin.Close() }()
@@ -237,6 +237,12 @@ func (i *instance) exportSchema(name string) map[string]any {
 
 func (i *instance) importSchema(data map[string]any) {
 	i.t.Helper()
+	resp := i.sendImport(data)
+	require.Equal(i.t, 200, resp.Code, resp.Body)
+}
+
+func (i *instance) sendImport(data map[string]any) *httptest.ResponseRecorder {
+	i.t.Helper()
 	body := &bytes.Buffer{}
 	form := multipart.NewWriter(body)
 	file := u.Must(form.CreateFormFile("file", "schema.json"))
@@ -247,7 +253,7 @@ func (i *instance) importSchema(data map[string]any) {
 	req.Header.Set("Authorization", "Bearer "+i.token)
 	resp := httptest.NewRecorder()
 	i.handler(resp, req)
-	require.Equal(i.t, 200, resp.Code, resp.Body)
+	return resp
 }
 
 // logs reports whether a message of the log has all texts.
