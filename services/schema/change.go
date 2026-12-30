@@ -65,6 +65,9 @@ func (ss *SchemaService) change(c fs.Context, edit func(dir string) error) (err 
 	if err = checkJunctionTables(ss.app.SchemaBuilder(), builder); err != nil {
 		return err
 	}
+	if err = checkGeneratedColumns(c, ss.app.SchemaBuilder(), builder); err != nil {
+		return err
+	}
 
 	reloading = true
 	if err = ss.app.Reload(c, nil); err != nil {

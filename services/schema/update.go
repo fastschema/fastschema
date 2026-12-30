@@ -77,7 +77,7 @@ func (ss *SchemaService) Update(
 		return nil, err
 	}
 
-	if err := su.update(); err != nil {
+	if err := su.update(c); err != nil {
 		// Nothing was changed, so the copy of the schemas is not needed as a backup.
 		if su.newSchemaBuilderDir != "" && !su.applied {
 			_ = os.RemoveAll(su.newSchemaBuilderDir)
@@ -113,7 +113,7 @@ func (ss *SchemaService) Update(
 	return ss.app.SchemaBuilder().Schema(updateData.Data.Name)
 }
 
-func (su *SchemaUpdate) update() (err error) {
+func (su *SchemaUpdate) update(c fs.Context) (err error) {
 	if err := su.createNewSchemaDir(); err != nil {
 		return errors.InternalServerError().Wrap(err)
 	}
@@ -148,6 +148,9 @@ func (su *SchemaUpdate) update() (err error) {
 	}
 
 	if err := checkJunctionTables(su.currentSchemaBuilder, su.newSchemaBuilder); err != nil {
+		return err
+	}
+	if err := checkGeneratedColumns(c, su.currentSchemaBuilder, su.newSchemaBuilder); err != nil {
 		return err
 	}
 
@@ -419,11 +422,10 @@ func (su *SchemaUpdate) updateRelatedSchemasBackRefs() (err error) {
 
 // updateBasicData update the data that only exist in the schema json files.
 func (su *SchemaUpdate) updateBasicData() (err error) {
-	// Preserve IsSystemField flag from current schema fields,
-	// IsSystemField flag should not be changed from the frontend.
+	// The flag IsSystemField should not be changed from the frontend.
 	for _, updateField := range su.updateData.Data.Fields {
 		if cf := su.currentSchema.Field(updateField.Name); cf != nil {
-			updateField.IsSystemField = cf.IsSystemField
+			updateField.KeepDeclaration(cf)
 			if err := updateField.Relation.KeepNames(cf.Relation); err != nil {
 				return errors.BadRequest(err.Error())
 			}
