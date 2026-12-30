@@ -144,6 +144,7 @@ func TestBackupPassphraseIsSecret(t *testing.T) {
 		assert.Less(t, resp.status, 500, "%s: %s", body, resp.body)
 		assert.NotContains(t, resp.body, "secret pass")
 	}
+	assert.Equal(t, 422, a.send("POST", "/api/backup?passphrase=secret+pass&Passphrase2=secret+pass", a.root, map[string]any{}).status)
 	for _, message := range a.log.All() {
 		assert.NotContains(t, message.String(), "secret pass")
 	}
