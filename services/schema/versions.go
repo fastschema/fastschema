@@ -45,31 +45,33 @@ func (su *SchemaUpdate) updateExcludedFields() {
 	data.Versions.Exclude = exclude
 }
 
-// keepVersionKeys keeps the history of the fields that get another name, see schema.VersionKey.
-func (su *SchemaUpdate) keepVersionKeys() {
-	renames := map[string]map[string]string{}
-	rename := func(schemaName, from, to string) {
-		if renames[schemaName] == nil {
-			renames[schemaName] = map[string]string{}
-		}
-		renames[schemaName][to] = from
-	}
+// renamedNames returns the renames that the request asks for, with those of the other sides of
+// relations.
+func (su *SchemaUpdate) renamedNames() *renamedNames {
+	name := su.updateData.Data.Name
+	names := &renamedNames{schemas: map[string]string{su.currentSchema.Name: name}, fields: map[string][]*db.RenameItem{}}
 	for _, item := range su.updateData.RenameFields {
-		rename(su.updateData.Data.Name, item.From, item.To)
-		// The other side of a relation can get another name too.
+		names.fields[name] = append(names.fields[name], item)
 		before, after := su.currentSchema.Field(item.From), su.updateData.Data.Field(item.To)
 		if before != nil && after != nil && before.Relation != nil && after.Relation != nil &&
 			before.Relation.TargetFieldName != after.Relation.TargetFieldName {
-			rename(after.Relation.TargetSchemaName, before.Relation.TargetFieldName, after.Relation.TargetFieldName)
+			target := after.Relation.TargetSchemaName
+			names.fields[target] = append(names.fields[target],
+				&db.RenameItem{From: before.Relation.TargetFieldName, To: after.Relation.TargetFieldName})
 		}
 	}
 
+	return names
+}
+
+// keepVersionKeys keeps the history of the fields that get another name, see schema.VersionKey.
+func (su *SchemaUpdate) keepVersionKeys(renames *renamedNames) {
 	for name, s := range su.updateSchemas {
 		current := su.currentSchema
 		if name != su.updateData.Data.Name {
 			current, _ = su.currentSchemaBuilder.Schema(name)
 		}
-		s.KeepVersionKeys(current, renames[name])
+		s.KeepVersionKeys(current, renames.formerNames(name))
 	}
 	if su.hasOldVersions {
 		su.updateData.Data.FillVersionKeys(true, su.currentSchema)

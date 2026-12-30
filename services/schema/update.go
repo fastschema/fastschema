@@ -104,7 +104,7 @@ func (ss *SchemaService) Update(
 		return nil, errors.From(err)
 	}
 
-	if err = su.update(c); err != nil {
+	if err = su.update(c, ss); err != nil {
 		su.discard(c, err)
 		return nil, err
 	}
@@ -176,7 +176,7 @@ func (su *SchemaUpdate) checkDefaults(client db.Client) error {
 	return invalidDefaults(updated, errs)
 }
 
-func (su *SchemaUpdate) update(c fs.Context) (err error) {
+func (su *SchemaUpdate) update(c fs.Context, ss *SchemaService) (err error) {
 	// add the type and schema information to the rename fields
 	su.updateData.RenameFields = utils.Map(su.updateData.RenameFields, func(rf *db.RenameItem) *db.RenameItem {
 		rf.Type = "column"
@@ -194,7 +194,8 @@ func (su *SchemaUpdate) update(c fs.Context) (err error) {
 		return err
 	}
 
-	su.keepVersionKeys()
+	renames := su.renamedNames()
+	su.keepVersionKeys(renames)
 
 	for _, s := range su.updateSchemas {
 		if err = su.draft.Save(s); err != nil {
@@ -207,7 +208,7 @@ func (su *SchemaUpdate) update(c fs.Context) (err error) {
 		return err
 	}
 
-	if err := checkSchemas(c, su.currentSchemaBuilder, su.newSchemaBuilder); err != nil {
+	if err := ss.checkSchemas(c, su.currentSchemaBuilder, su.newSchemaBuilder, renames); err != nil {
 		return err
 	}
 

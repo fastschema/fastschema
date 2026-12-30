@@ -21,10 +21,10 @@ func TakesName(name string, renames map[string]string, before, after func(name s
 	return before(name) == nil || after(first) == nil && !before(name).IsSystemField
 }
 
-// openRenames returns the renames that the database does for a change from the current schema: a
+// OpenRenames returns the renames that the database does for a change from the current schema: a
 // name that exists is not a new one, unless another rename frees it or the field with this name is
 // replaced.
-func (s *Schema) openRenames(current *Schema, renames map[string]string) map[string]string {
+func (s *Schema) OpenRenames(current *Schema, renames map[string]string) map[string]string {
 	open, asked := maps.Clone(renames), map[string]bool{}
 	for _, former := range renames {
 		asked[former] = true

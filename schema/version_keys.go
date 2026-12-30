@@ -102,7 +102,7 @@ func (s *Schema) KeepVersionKeys(current *Schema, renames map[string]string) {
 		return
 	}
 
-	renames = s.openRenames(current, renames)
+	renames = s.OpenRenames(current, renames)
 	gone := map[string]bool{} // these names belong to other fields now, or to new ones
 	for _, former := range renames {
 		gone[former] = true
