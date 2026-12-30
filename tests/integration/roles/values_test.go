@@ -1,6 +1,7 @@
 package roles
 
 import (
+	"net/url"
 	"testing"
 
 	"github.com/fastschema/fastschema/db"
@@ -77,4 +78,68 @@ func testRoleValues(t *testing.T, a *testApp) {
 			require.Equal(t, before, stored())
 		}
 	}
+}
+
+// testRoleNames checks that no role gets an empty name, and that a role that already has one
+// can be loaded, renamed and deleted.
+func testRoleNames(t *testing.T, a *testApp) {
+	names := func() []string {
+		t.Helper()
+		roles := u.Must(db.Builder[*fs.Role](a.DB()).Get(t.Context()))
+		return u.Map(roles, func(role *fs.Role) string { return role.Name })
+	}
+	before := names()
+	one := func(role *fs.Role) string { return "/api/content/role/" + role.ID.String() }
+	updates := []string{
+		"/api/role/" + a.reader.ID.String(), one(a.reader), one(a.cached("Admin")),
+		"/api/content/role/update?filter=" + url.QueryEscape(`{"name":"reader"}`),
+	}
+	for _, name := range []string{"", " ", "\t\n", "\u00a0"} {
+		for _, path := range []string{"/api/role", "/api/content/role"} {
+			status, _ := a.send("POST", path, a.root, map[string]any{"name": name, "description": "new"})
+			assert.Equal(t, 400, status, "%s %q", path, name)
+		}
+		for _, body := range []map[string]any{{"name": name}, {"$set": map[string]any{"name": name}}} {
+			for _, path := range updates {
+				status, _ := a.send("PUT", path, a.root, body)
+				assert.Equal(t, 400, status, "%s %v", path, body)
+			}
+		}
+		require.ElementsMatch(t, before, names(), "%q", name)
+	}
+
+	for _, body := range []map[string]any{{}, {"name": nil}, {"name": 5}, {"name": true}} {
+		status, _ := a.send("POST", "/api/role", a.root, body)
+		assert.Equal(t, 400, status, "%v", body)
+	}
+	require.ElementsMatch(t, before, names())
+
+	for _, name := range []string{"", " "} {
+		clearName := func(role *fs.Role) {
+			t.Helper()
+			_, err := a.DB().Exec(t.Context(), "UPDATE roles SET name = '"+name+"' WHERE name = '"+role.Name+"'")
+			require.NoError(t, err)
+			require.NoError(t, a.UpdateCache(t.Context()))
+			require.NotNil(t, a.cached(name))
+			assert.Equal(t, []int{200, 200}, a.statuses("/api/content/user"), "the permissions of the role")
+		}
+		for _, path := range []string{"/api/role/" + a.reader.ID.String(), one(a.reader)} {
+			clearName(a.reader)
+			status, _ := a.send("GET", path, a.root, nil)
+			assert.Equal(t, 200, status, path)
+			status, _ = a.send("PUT", path, a.root, map[string]any{"description": "old"})
+			assert.Equal(t, 200, status, path)
+			status, _ = a.send("PUT", path, a.root, map[string]any{"name": "reader"})
+			assert.Equal(t, 200, status, path)
+			assert.NotNil(t, a.cached("reader"), path)
+		}
+		for _, path := range []string{"/api/role/", "/api/content/role/"} {
+			role := a.createRole("old")
+			clearName(role)
+			status, _ := a.send("DELETE", path+role.ID.String(), a.root, nil)
+			assert.Equal(t, 200, status, path)
+			assert.Nil(t, a.cached(name), path)
+		}
+	}
+	require.ElementsMatch(t, before, names())
 }
