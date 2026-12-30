@@ -121,6 +121,10 @@ func (h *Hooks) Clone() *Hooks {
 	}
 }
 
+// ManagedObjectsTable records what the migrations created, so that later ones do not
+// change what was made by hand.
+const ManagedObjectsTable = "fastschema_managed_objects"
+
 type RenameItem struct {
 	Type            string `json:"type"` // "column" or "table"
 	From            string `json:"from"`

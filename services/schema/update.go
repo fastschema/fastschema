@@ -58,9 +58,6 @@ func (ss *SchemaService) Update(
 	if su.updateData.Data == nil {
 		return nil, errors.BadRequest("schema update data is required")
 	}
-	if err := checkExpressionAccess(c, su.currentSchema, su.updateData.Data, su.updateData.RenameFields...); err != nil {
-		return nil, err
-	}
 
 	if su.updateData.Data.Name != su.currentSchema.Name {
 		if err := checkSchemaName(su.updateData.Data.Name); err != nil {
@@ -72,6 +69,12 @@ func (ss *SchemaService) Update(
 		if _, err := su.currentSchemaBuilder.Schema(su.updateData.Data.Name); err == nil {
 			return nil, errors.BadRequest("schema '%s' already exists", su.updateData.Data.Name)
 		}
+	}
+
+	if err := ss.checkWriteAccess(
+		c, su.currentSchema, updateData.Data, updateData.RenameFields, updateData.RenameTables,
+	); err != nil {
+		return nil, err
 	}
 
 	if err := su.update(); err != nil {
