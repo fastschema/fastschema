@@ -12,7 +12,7 @@ const redactedQuery = "[REDACTED]"
 
 var (
 	// secretQueryParts mark a parameter wherever they are in its name.
-	secretQueryParts = []string{"token", "password", "passwd", "secret", "signature", "credential", "apikey"}
+	secretQueryParts = []string{"token", "password", "passwd", "passphrase", "secret", "signature", "credential", "apikey"}
 	// secretQueryWords mark a parameter if they are one of the words of its name,
 	// such as "code" and "auth_code", but not "decode".
 	secretQueryWords = []string{"code", "state", "key", "otp", "pin", "jwt", "sig", "auth", "authorization", "session", "assertion", "nonce"}

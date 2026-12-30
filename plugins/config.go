@@ -35,7 +35,7 @@ func NewAppConfig(plugin *Plugin, app AppLike, set map[string]any) *AppConfig {
 
 // protectedConfigs limit what plugins can do, so plugins can not change them. The commands
 // for the schemas use their configuration without the plugins.
-var protectedConfigs = []string{"plugin_config", "outbound_config", "schema_config"}
+var protectedConfigs = []string{"plugin_config", "outbound_config", "schema_config", "backup_config"}
 
 // fileConfigs name the directories and files that the app uses. Plugins with restricted
 // files can not change them. The decoder uses "-" for the fields without a name in JSON,

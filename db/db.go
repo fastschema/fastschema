@@ -220,6 +220,9 @@ type Config struct {
 	// restricted.
 	SQLiteOnlyMainFile bool `json:"-"`
 
+	// WithoutMigrationFiles makes a migration write no files and no record of itself.
+	WithoutMigrationFiles bool `json:"-"`
+
 	// MigrationDropUnmanaged makes the tables of the schemas exactly like the
 	// schemas: indexes, foreign keys and checks that are not declared are dropped,
 	// and other column types are changed back. By default, a migration only does
@@ -266,6 +269,7 @@ func (c *Config) Clone() *Config {
 		SQLiteJournalMode:      c.SQLiteJournalMode,
 		SQLiteCacheSize:        c.SQLiteCacheSize,
 		SQLiteOnlyMainFile:     c.SQLiteOnlyMainFile,
+		WithoutMigrationFiles:  c.WithoutMigrationFiles,
 		MigrationDropUnmanaged: c.MigrationDropUnmanaged,
 		MaxOpenConns:           c.MaxOpenConns,
 		MaxIdleConns:           c.MaxIdleConns,

@@ -17,6 +17,7 @@ import (
 	entSql "entgo.io/ent/dialect/sql"
 	entSchema "entgo.io/ent/dialect/sql/schema"
 	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/stretchr/testify/require"
@@ -161,8 +162,9 @@ func (d memoryDriver) Query(ctx context.Context, query string, args, v any) erro
 	return d.query(ctx, func() error {
 		rows := &memoryRows{}
 		v.(*entSql.Rows).ColumnScanner = rows
-		if strings.Contains(query, "lower_case_table_names") {
-			rows.left = 1 // The value is 0.
+		values, _ := args.([]any)
+		if strings.Contains(query, "lower_case_table_names") || slices.Contains(values, any(fs.BackupTable)) {
+			rows.left = 1 // The value is 0. No table for backups exists.
 			return nil
 		}
 		if d.world.histories != nil && rows.find(query, args, d.world.histories) {

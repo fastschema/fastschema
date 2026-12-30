@@ -3,6 +3,7 @@ package schemaservice
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strings"
 	"time"
@@ -21,6 +22,8 @@ import (
 
 // A schema name is also a file name, a part of URLs and a part of resource IDs.
 var validSchemaName = regexp.MustCompile(`^[\p{L}\p{N}_][\p{L}\p{N}_ -]*$`)
+
+var conflict = errors.CreateErrorFn(http.StatusConflict)
 
 func checkSchemaName(name string) error {
 	// A system schema has a file as soon as it is changed, but these must not have one.
@@ -119,6 +122,13 @@ func (ss *SchemaService) reloadRestored(c fs.Context) (err error) {
 
 // finishRollback completes the way back from an earlier change before a new one begins.
 func (ss *SchemaService) finishRollback(c fs.Context) error {
+	// A change of a table would wait for the backup, and everybody else for the change.
+	if app, ok := ss.app.(interface {
+		BackupRunning(ctx context.Context) bool
+	}); ok && app.BackupRunning(c) {
+		return conflict("A backup is running. The schemas can be changed when it has finished")
+	}
+
 	unfinished := ss.store().Unfinished()
 	if unfinished == nil {
 		return nil

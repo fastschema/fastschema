@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -151,7 +152,12 @@ func (a *App) closeAfterFailedInit(ownDB bool) {
 }
 
 func (a *App) SystemSchemas() []any {
-	return append(fs.SystemSchemaTypes, a.config.SystemSchemas...)
+	schemas := slices.Concat(fs.SystemSchemaTypes, a.config.SystemSchemas)
+	if a.config.BackupConfig.IsEnabled() {
+		schemas = append(schemas, fs.Backup{})
+	}
+
+	return schemas
 }
 
 func (a *App) AddResource(resource *fs.Resource) {
@@ -669,6 +675,7 @@ func (a *App) startCleanup() {
 	a.stopWebhookCleanup = a.services.Webhook().StartCleanup()
 	a.stopVersionCleanup = a.services.Version().StartCleanup()
 	a.services.Job().Start()
+	a.services.Backup().Start()
 }
 
 // HTTPAdaptor returns a handler that serves the app with the server of the caller.
@@ -763,6 +770,7 @@ func (a *App) shutdown() (err error) {
 		// in any case. Stop waits for both.
 		go a.services.Webhook().StopClaiming()
 		a.services.Job().StopScheduling()
+		go a.services.Backup().Stop()
 	}
 
 	if a.restResolver != nil {
@@ -773,6 +781,7 @@ func (a *App) shutdown() (err error) {
 
 	if a.services != nil {
 		a.services.Job().Stop(ctx)
+		a.services.Backup().Stop()
 		a.services.Webhook().Stop(ctx)
 		a.services.File().StopThumbnails(ctx)
 		a.services.Auth().StopAPIKeyUses()
