@@ -41,6 +41,7 @@ type App struct {
 	rolesMu          sync.RWMutex    // protects roles
 	updateCacheMu    sync.Mutex      // held while the roles are loaded
 	modifierWarnings map[string]bool // permissions with a modifier that were already reported
+	rootGuestWarning bool            // the role of guests with the flag "root" was already reported
 	config           *fs.Config
 	wd               string
 	dir              string
@@ -408,6 +409,7 @@ func (a *App) UpdateCache(ctx context.Context) error {
 		if err := role.Compile(); err != nil {
 			return err
 		}
+		a.warnAboutRootGuest(role)
 
 		for _, permission := range role.Permissions {
 			if err := permission.Compile(); err != nil {
@@ -422,6 +424,19 @@ func (a *App) UpdateCache(ctx context.Context) error {
 	a.rolesMu.Unlock()
 
 	return nil
+}
+
+// warnAboutRootGuest reports once that requests without an account have all permissions.
+func (a *App) warnAboutRootGuest(role *fs.Role) {
+	if !role.Root || role.Name != fs.RoleGuest.Name || a.rootGuestWarning {
+		return
+	}
+	a.rootGuestWarning = true
+
+	a.Logger().Warn(fmt.Sprintf(
+		"The role '%s' has the flag 'root': everybody without an account can read and change everything. Remove the flag",
+		role.Name,
+	))
 }
 
 // warnAboutModifier reports a permission with a modifier, once per permission. Only the

@@ -39,7 +39,7 @@ func (rs *RoleService) Update(c fs.Context, _ any) (_ *fs.Role, err error) {
 	if err := checkRootRole(c, role); err != nil {
 		return nil, err
 	}
-	if err := checkDefaultRole(role, updateRoleData); err != nil {
+	if err := checkDefaultRole(c, rs.DB(), role, updateRoleData); err != nil {
 		return nil, err
 	}
 	if err := checkDeletionTime(updateRoleData); err != nil {
@@ -88,14 +88,8 @@ func (rs *RoleService) UpdateRole(
 
 	// System roles are identified by name; renaming them breaks name-based resolution at runtime.
 	if existingRole.System {
-		names := []string{updateRoleData.GetString("name")}
-		if set, ok := updateRoleData.Get("$set").(*entity.Entity); ok {
-			names = append(names, set.GetString("name"))
-		}
-		for _, name := range names {
-			if name != "" && name != existingRole.Name {
-				return nil, errors.BadRequest("Can't rename default roles")
-			}
+		if err := checkDefaultName(c, tx, existingRole, updateRoleData); err != nil {
+			return nil, err
 		}
 	}
 

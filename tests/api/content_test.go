@@ -565,6 +565,7 @@ func TestContentPrivilegeEscalation(t *testing.T) {
 
 	ctx := t.Context()
 	otherRoot := utils.Must(utils.Must(app.db.Model("role")).Create(ctx, entity.New().Set("name", "other root").Set("root", true)))
+	otherRole := utils.Must(utils.Must(app.db.Model("role")).Create(ctx, entity.New().Set("name", "other")))
 	permission := utils.Must(db.Builder[*fs.Permission](app.db).First(ctx))
 	expires := time.Now().Add(time.Hour)
 	sessionID := utils.Must(uuid.NewV7())
@@ -644,7 +645,7 @@ func TestContentPrivilegeEscalation(t *testing.T) {
 		{"users that are not root", "PUT", "content/user/update" + filter(`{"username":"user"}`), app.normalToken, object{"bio": "changed"}},
 		{"read roles", "GET", "content/role", app.normalToken, nil},
 		{"role service", "PUT", ownRole, app.normalToken, object{"description": "changed", "root": false}},
-		{"root edits roles", "PUT", "content/" + ownRole, app.adminToken, object{"root": true}},
+		{"root edits roles", "PUT", fmt.Sprintf("content/role/%v", otherRole), app.adminToken, object{"root": true}},
 		{"root edits root users", "PUT", admin, app.adminToken, object{"password": "changed"}},
 		{"root reads sessions", "GET", "content/session", app.adminToken, nil},
 		{"root edits root roles", "PUT", adminRole, app.adminToken, object{"description": "changed"}},

@@ -59,6 +59,8 @@ func runTests(t *testing.T, create createClient) {
 	t.Run("default roles", func(t *testing.T) { testDefaultRoles(t, newApp(t, create, false)) })
 	t.Run("flags of default roles", func(t *testing.T) { testDefaultRoleFlags(t, newApp(t, create, false)) })
 	t.Run("root of default roles", func(t *testing.T) { testDefaultRoleRoot(t, newApp(t, create, false)) })
+	t.Run("give root to default roles", func(t *testing.T) { testGiveRoot(t, newApp(t, create, false)) })
+	t.Run("rename default roles", func(t *testing.T) { testRenameDefaultRoles(t, newApp(t, create, false)) })
 	t.Run("values of roles", func(t *testing.T) { testRoleValues(t, newApp(t, create, false)) })
 	t.Run("values of roles with soft delete", func(t *testing.T) { testRoleValues(t, newApp(t, create, true)) })
 	t.Run("names of roles", func(t *testing.T) { testRoleNames(t, newApp(t, create, false)) })
