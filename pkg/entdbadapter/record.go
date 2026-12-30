@@ -10,6 +10,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/pkg/utils"
+	"github.com/fastschema/fastschema/pkg/writeconflict"
 )
 
 // errNothingDeleted undoes what is recorded about a delete that found no records.
@@ -126,7 +127,7 @@ func (m *Mutation) record(
 		return 0, nil
 	}
 	if err != nil {
-		return 0, err
+		return 0, writeconflict.Error(err)
 	}
 
 	return affected, nil

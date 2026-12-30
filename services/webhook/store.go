@@ -9,6 +9,7 @@ import (
 	"entgo.io/ent/dialect/sql"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/entdbadapter"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/google/uuid"
 )
@@ -239,7 +240,7 @@ func deleteDeliveries(ctx context.Context, client db.Client, where func(*sql.Sel
 
 		// Always in the same order, for other instances that delete them, too.
 		slices.SortFunc(ids, func(a, b any) int { return compareIDs(a.(uuid.UUID), b.(uuid.UUID)) })
-		if _, err := exec(ctx, client, build.Delete(fs.WebhookDeliveryTable).Where(sql.In("id", ids...))); err != nil {
+		if _, err := entdbadapter.DeleteStored(ctx, client, fs.WebhookDeliveryTable, "id", ids); err != nil {
 			return fmt.Errorf("delete deliveries: %w", err)
 		}
 	}

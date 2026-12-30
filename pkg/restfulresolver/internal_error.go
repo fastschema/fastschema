@@ -10,6 +10,7 @@ import (
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	appfs "github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/writeconflict"
 	"github.com/go-sql-driver/mysql"
 )
 
@@ -71,6 +72,8 @@ func publicMessage(err error) string {
 // clientErrorMessage describes why the database refused the data of a request.
 func clientErrorMessage(err error) string {
 	switch message := err.Error(); {
+	case writeconflict.Is(err):
+		return writeconflict.Message
 	case sqlgraph.IsUniqueConstraintError(err):
 		return "A record with the same value already exists"
 	case sqlgraph.IsForeignKeyConstraintError(err):
