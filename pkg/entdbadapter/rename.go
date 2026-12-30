@@ -10,6 +10,7 @@ import (
 	atlasMigrate "ariga.io/atlas/sql/migrate"
 	atlasSchema "ariga.io/atlas/sql/schema"
 	"entgo.io/ent/dialect"
+	entSql "entgo.io/ent/dialect/sql"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/pkg/utils"
 )
@@ -237,8 +238,12 @@ func revertPlan(ctx context.Context, driver dialect.Driver, plan *atlasMigrate.P
 // isAlive reports whether the connection still works after a statement or a commit has failed.
 // Then it was not executed. Only if the connection is lost, the answer can be lost too.
 func isAlive(ctx context.Context, driver dialect.Driver) bool {
-	_, err := execInTx(context.WithoutCancel(ctx), driver, nil)
-	return err == nil
+	rows := &entSql.Rows{}
+	if err := driver.Query(context.WithoutCancel(ctx), "SELECT 1", []any{}, rows); err != nil {
+		return false
+	}
+
+	return rows.Close() == nil
 }
 
 // execInTx also returns how many statements succeeded. If these are all, the error is the one

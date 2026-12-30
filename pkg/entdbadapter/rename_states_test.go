@@ -149,6 +149,9 @@ func (d memoryDriver) Query(ctx context.Context, query string, _, v any) error {
 			return nil
 		}
 		names := quoted.FindAllStringSubmatch(query, 2)
+		if len(names) == 0 {
+			return nil // SELECT 1
+		}
 		table := d.world.tables[names[0][1]]
 		for column, value := range table {
 			if value != "" && (len(names) == 1 || names[1][1] == column) {
