@@ -399,6 +399,49 @@ func TestFieldNamesOfRelations(t *testing.T) {
 	})
 }
 
+func singleRelation(name, schema, other string, owner bool) string {
+	return fmt.Sprintf(`{"type": "relation", "name": "%s", "label": "R", "optional": true,
+		"relation": {"schema": "%s", "field": "%s", "type": "o2m", "owner": %t, "optional": true}}`, name, schema, other, owner)
+}
+
+func withRelations(name string, fields ...string) string {
+	return strings.Replace(titledSchema(name, name+"s"), `"fields": [`, `"fields": [`+strings.Join(fields, ",")+",", 1)
+}
+
+// Clients send back the columns of relations that they get from the API. These are not fields of
+// their own, also if the relation gets another name.
+func TestExcludeWithTheFieldsOfTheAPI(t *testing.T) {
+	onDatabases(t, func(t *testing.T, d *target) {
+		excluding := func(content, names string) string {
+			return strings.Replace(content, `"versions": {}`, `"versions": {"exclude": [`+names+`]}`, 1)
+		}
+		node := withRelations("node", singleRelation("parent", "node", "children", false), singleRelation("children", "node", "parent", true))
+		a := d.start(t, appDir(t, map[string]string{
+			"node": excluding(node, `"children", "parent"`),
+			"doc":  excluding(withRelations("doc", singleRelation("label", "mark", "docs", false)), `"label"`),
+			"mark": withRelations("mark", singleRelation("docs", "doc", "label", true)),
+		}))
+		for _, change := range []struct {
+			schema, from, to, other string
+			exclude                 []any
+		}{
+			{"doc", "label", "topic", "docs", []any{"topic"}},
+			{"node", "children", "parts", "whole", []any{"parts", "whole"}},
+		} {
+			data := a.ok("GET", "/api/schema/"+change.schema, nil)
+			field := fieldOf(data, change.from)
+			field["name"], field["relation"].(map[string]any)["field"] = change.to, change.other
+			request := map[string]any{"schema": data, "rename_fields": []any{map[string]any{"from": change.from, "to": change.to}}}
+			for _, when := range []string{"once"} {
+				status, answer := a.send("PUT", "/api/schema/"+change.schema, request)
+				require.Equal(t, 200, status, "%s %s: %v", change.schema, when, answer)
+				exclude := a.ok("GET", "/api/schema/"+change.schema, nil)["versions"].(map[string]any)["exclude"]
+				assert.ElementsMatch(t, change.exclude, exclude, "%s %s", change.schema, when)
+			}
+		}
+	})
+}
+
 // A new schema can add a relation to an existing one, with the name of one that was removed.
 func TestFieldNamesOfANewSchema(t *testing.T) {
 	onDatabases(t, func(t *testing.T, d *target) {
