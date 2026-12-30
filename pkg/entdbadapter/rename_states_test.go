@@ -256,6 +256,7 @@ type changeCase struct {
 	name     string
 	changes  db.Changes
 	old      map[string][]string // the columns of the tables
+	left     []string            // columns of n without a field
 	new      map[string][]string
 	newNames map[string]string // of the columns, with their tables
 	circle   bool
@@ -336,7 +337,7 @@ func (w *world) migrate(c *changeCase, stored bool, found map[int]fault) (r *run
 		changes.Renames, changes.Earlier, changes.Undo = memoryStore{r}, w.memory, w.process == "abandoned"
 	}
 	if changes.Undo {
-		changes.RenameFields, changes.RenameTables, changes.RemovedJunctions, columns = nil, nil, nil, c.old
+		changes, columns = db.Changes{Renames: changes.Renames, Earlier: changes.Earlier, Undo: true}, c.old
 	}
 	driver := memoryDriver{run: r}
 	managed := &managedObjects{config: &db.Config{Logger: log}, driver: driver, atlas: memoryAtlas{memoryDriver: driver}}
@@ -443,6 +444,12 @@ func (w *world) check(c *changeCase, before *world, original content) string {
 		}
 	}
 	return ""
+}
+
+func (c *changeCase) remove(column string) {
+	if !slices.ContainsFunc(c.changes.RemovedColumns, func(item *db.RenameItem) bool { return item.From == column }) {
+		c.changes.RemovedColumns = append(c.changes.RemovedColumns, &db.RenameItem{Type: "column", From: column, SchemaNamespace: "n"})
+	}
 }
 
 func (c *changeCase) has(place string) bool {
@@ -561,7 +568,7 @@ func states(t *testing.T, c *changeCase, first *world, pairs bool, visit func(be
 // with new fields and tables that have the old names.
 func changeCases() []*changeCase {
 	cases := []*changeCase{}
-	add := func(fields, tables, junction, reuse string) {
+	add := func(fields, tables, junction, reuse string) *changeCase {
 		c := &changeCase{
 			name: strings.Join([]string{fields, tables, junction, reuse}, ","), old: map[string][]string{}, new: map[string][]string{},
 			newNames: map[string]string{},
@@ -605,9 +612,36 @@ func changeCases() []*changeCase {
 				c.new[name] = []string{"a"}
 			}
 		}
+		for _, item := range c.changes.RenameFields {
+			if !slices.Contains(c.old["n"], item.To) { // The service does not know whether there is a column.
+				c.remove(item.To)
+			}
+		}
 		c.reuse = reuse != ""
 		c.circle = strings.Contains(fields, ">a")
 		cases = append(cases, c)
+		return c
+	}
+	// The fields of these columns are removed in the change, or with a - they were removed earlier.
+	remove := func(removed, fields, tables, reuse string) {
+		c := add(fields, tables, "", reuse)
+		c.name += ",without " + removed
+		now, _, _ := strings.Cut(c.newNames["n.a"], ".")
+		for _, name := range strings.Fields(removed) {
+			column, left := strings.CutPrefix(name, "-")
+			if left {
+				c.old["n"] = slices.DeleteFunc(c.old["n"], func(other string) bool { return other == column })
+				c.left = append(c.left, column)
+			}
+			c.newNames["n."+column] = now + "." + column
+			taken := slices.ContainsFunc(c.changes.RenameFields, func(item *db.RenameItem) bool { return item.To == column })
+			if taken {
+				c.newNames["n."+column] += utils.If(strings.Contains(removed, column+"_old_1"), "_old_2", "_old_1")
+			}
+			if taken || !left {
+				c.remove(column)
+			}
+		}
 	}
 
 	for _, reuse := range []string{"", "n.a"} {
@@ -637,6 +671,18 @@ func changeCases() []*changeCase {
 		add("", "n>m m>o o>p", "", reuse)
 		add("", "n>p m>q o>r", "", reuse)
 	}
+	for _, removed := range []string{"b", "-b", "-b -b_old_1"} {
+		remove(removed, "a>b", "", "")
+		remove(removed, "a>b c>x", "", "")
+	}
+	for _, removed := range []string{"c", "-c", "-c -c_old_1"} {
+		remove(removed, "a>b b>c", "", "")
+	}
+	remove("b c", "a>b", "n>p", "")
+	remove("-b", "a>b", "n>p", "")
+	remove("-b", "a>b", "", "n.a")
+	remove("-c", "a>b b>c", "", "n.a")
+	remove("-d", "a>b b>a c>d", "", "")
 	add("", "", "links", "")
 	add("", "", "links", "links")
 	add("", "n>links", "links", "")
@@ -653,6 +699,9 @@ func (c *changeCase) first(server, empty string) (*world, content) {
 		for _, column := range columns {
 			w.tables[table][column] = utils.If(column == empty || table == empty, "", table+"."+column+" ")
 		}
+	}
+	for _, column := range c.left {
+		w.tables["n"][column] = utils.If(column == empty || empty == "n", "", "n."+column+" ")
 	}
 	return w, w.tables.clone()
 }

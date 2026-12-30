@@ -101,6 +101,11 @@ func TestColumnsThatWereLeftOverEarlier(t *testing.T) {
 		require.NoError(t, a.update("note", textFields("note", "a", "c")))
 		require.NoError(t, a.create(strings.ReplaceAll(tagJSON, "tag", "mark")))
 		require.ErrorContains(t, a.tryToAdd("note", "first"), "b")
+
+		// The docs name this way to correct it.
+		require.NoError(t, a.update("note", textFields("note", "a", "b")))
+		require.NoError(t, a.update("note", textFields("note", "a")))
+		require.NoError(t, a.tryToAdd("note", "first"))
 	})
 }
 

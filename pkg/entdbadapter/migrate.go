@@ -156,8 +156,8 @@ func (m *managedObjects) renameAndCreate(
 		}
 	}
 	m.forget(oldJunctions)
+	m.setAsideColumns(changes, items)
 	m.rename(changes)
-	m.findRemoved(changes)
 	if log != nil && len(items) > 0 && len(unclear) == 0 {
 		if err := log.After(db.RenameState{Planned: items, Renamed: true}); err != nil {
 			return err

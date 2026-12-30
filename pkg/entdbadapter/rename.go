@@ -33,6 +33,7 @@ func planRenames(
 
 // orderRenames returns the changes with every rename after the one that frees its new name.
 // The columns of a circle, such as two that exchange their names, need another name between.
+// The removed columns whose names are needed are the first ones, without a new name.
 func orderRenames(changes *db.Changes) *db.Changes {
 	order := func(items []*db.RenameItem, breakCircles bool) []*db.RenameItem {
 		waiting, ordered := slices.Clone(items), []*db.RenameItem{}
@@ -61,7 +62,13 @@ func orderRenames(changes *db.Changes) *db.Changes {
 	}
 
 	sorted := *changes
-	sorted.RenameFields, sorted.RenameTables = order(changes.RenameFields, true), order(changes.RenameTables, false)
+	taken := utils.Filter(changes.RemovedColumns, func(c *db.RenameItem) bool {
+		return slices.ContainsFunc(changes.RenameFields, func(other *db.RenameItem) bool {
+			return other.To == c.From && other.SchemaNamespace == c.SchemaNamespace
+		})
+	})
+	sorted.RenameFields = order(slices.Concat(taken, changes.RenameFields), true)
+	sorted.RenameTables = order(changes.RenameTables, false)
 
 	return &sorted
 }
@@ -106,13 +113,23 @@ func renameChanges(
 			return nil, fmt.Errorf("rename_column: table %s not found", c.SchemaNamespace)
 		}
 
+		from, ok := table.Column(c.From)
+		if slices.Contains(changes.RemovedColumns, c) {
+			if !ok {
+				continue
+			}
+			aside := *c
+			aside.To = unusedColumnName(table, c.From, used)
+			c = &aside
+			managed.warnf("column %s of table %s has the content of a removed field and is renamed to %s", c.From, table.Name, c.To)
+		}
+
 		if _, ok := table.Column(c.To); ok && !unused[table.Name+"."+c.To] {
 			if isBetween(c.To) {
 				return nil, fmt.Errorf("rename_column: column %s.%s is left over from another change", c.SchemaNamespace, c.To)
 			}
 			continue
 		}
-		from, ok := table.Column(c.From)
 		if !ok || unused[table.Name+"."+c.From] {
 			return nil, fmt.Errorf("rename_column: column %s.%s not found", c.SchemaNamespace, c.From)
 		}

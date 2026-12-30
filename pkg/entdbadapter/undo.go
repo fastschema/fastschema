@@ -171,7 +171,7 @@ func (u *undoPlan) setAsideCreated() error {
 			now, _ := nameNow(utils.Filter(u.groups, func(g *renameGroup) bool { return g.isTable() }), g.items[0].SchemaNamespace)
 			table := u.table(now)
 			created, _ := table.Column(name)
-			aside := unusedColumnName(table, name)
+			aside := unusedColumnName(table, name, nil)
 			u.managed.warnf("column %s of table %s was added by a change that did not end and is renamed to %s", name, table.Name, aside)
 			if u.managed.driver.Dialect() != dialect.SQLite && !created.Type.Null {
 				// Nothing writes to it anymore.
@@ -227,10 +227,16 @@ func (u *undoPlan) replace(table *atlasSchema.Table, old, column *atlasSchema.Co
 	return column
 }
 
-func unusedColumnName(table *atlasSchema.Table, name string) string {
+func unusedColumnName(table *atlasSchema.Table, name string, used map[string]bool) string {
+	return unusedName(name, func(candidate string) bool {
+		_, ok := table.Column(candidate)
+		return ok || used[table.Name+"."+candidate]
+	})
+}
+
+func unusedName(name string, isUsed func(string) bool) string {
 	for i := 1; ; i++ {
-		candidate := shortName(name, fmt.Sprintf("_old_%d", i))
-		if _, ok := table.Column(candidate); !ok {
+		if candidate := shortName(name, fmt.Sprintf("_old_%d", i)); !isUsed(candidate) {
 			return candidate
 		}
 	}

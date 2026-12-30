@@ -133,10 +133,19 @@ func (m *managedObjects) forget(tables []string) {
 	maps.DeleteFunc(m.rows, func(key managedKey, _ string) bool { return slices.Contains(tables, key.table) })
 }
 
-// findRemoved keeps the columns that new records do not have anymore, by the new names.
-func (m *managedObjects) findRemoved(changes *db.Changes) {
+// setAsideColumns gives the removed columns the names that they have got, and keeps them for
+// the changes of the tables.
+func (m *managedObjects) setAsideColumns(changes *db.Changes, done []*db.RenameItem) {
+	changes.RenameFields = slices.DeleteFunc(changes.RenameFields, func(c *db.RenameItem) bool {
+		return slices.Contains(changes.RemovedColumns, c)
+	})
 	for _, c := range changes.RemovedColumns {
 		table, name := c.SchemaNamespace, c.From
+		for _, item := range done {
+			if item.Type == "column" && item.From == c.From && item.SchemaNamespace == table {
+				changes.RenameFields, name = slices.Insert(changes.RenameFields, 0, item), item.To
+			}
+		}
 		for _, rename := range changes.RenameTables {
 			if rename.From == c.SchemaNamespace {
 				table = rename.To
@@ -232,6 +241,7 @@ func (m *managedObjects) diff(ctx context.Context) entSchema.DiffHook {
 					continue
 				}
 				m.collectChanges(modify)
+				m.freeKeyNames(current, modify)
 				if from, ok := m.currentTable(current, modify.T.Name); ok && m.withoutForeignKeys {
 					modify.T.ForeignKeys = from.ForeignKeys
 				}
@@ -239,6 +249,29 @@ func (m *managedObjects) diff(ctx context.Context) entSchema.DiffHook {
 
 			return changes, nil
 		})
+	}
+}
+
+// freeKeyNames renames the indexes that MySQL has created for the foreign keys of columns that
+// are set aside. For a new key, it creates another one with the same name.
+func (m *managedObjects) freeKeyNames(current *atlasSchema.Schema, modify *atlasSchema.ModifyTable) {
+	from, ok := m.currentTable(current, modify.T.Name)
+	if !ok || m.driver.Dialect() != dialect.MySQL {
+		return
+	}
+	for _, change := range slices.Clone(modify.Changes) {
+		add, ok := change.(*atlasSchema.AddForeignKey)
+		if !ok {
+			continue
+		}
+		index, ok := from.Index(add.F.Symbol)
+		if !ok || index.Parts[0].C == nil || index.Parts[0].C.Name == add.F.Columns[0].Name ||
+			m.changed[managedKey{modify.T.Name, managedIndex, index.Name}] {
+			continue
+		}
+		aside := *index
+		aside.Name = unusedName(index.Name, func(name string) bool { _, ok := from.Index(name); return ok })
+		modify.Changes = slices.Insert(modify.Changes, 0, atlasSchema.Change(&atlasSchema.RenameIndex{From: index, To: &aside}))
 	}
 }
 

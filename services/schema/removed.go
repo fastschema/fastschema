@@ -9,7 +9,8 @@ import (
 	"github.com/fastschema/fastschema/schema"
 )
 
-// removedColumns returns the columns that lose their field in a change.
+// removedColumns returns the columns that lose their field in a change, and the ones without a
+// field whose name another column gets.
 func removedColumns(current, updated *schema.Builder, changes *db.Changes) []*db.RenameItem {
 	removed := []*db.RenameItem{}
 	before, after := columnsOf(current), columnsOf(updated)
@@ -21,17 +22,41 @@ func removedColumns(current, updated *schema.Builder, changes *db.Changes) []*db
 		if after[now] == nil {
 			continue // Nothing is written to the table of a removed schema.
 		}
-		for _, column := range slices.Sorted(maps.Keys(before[table])) {
-			renamed := slices.ContainsFunc(changes.RenameFields, func(c *db.RenameItem) bool {
-				return c.From == column && c.SchemaNamespace == table
-			})
-			if after[now][column] == nil && !renamed && !isPrimary(before[table][column]) {
+		renames := utils.Filter(changes.RenameFields, func(c *db.RenameItem) bool { return c.SchemaNamespace == table })
+		names := slices.Collect(maps.Keys(before[table]))
+		for _, rename := range renames {
+			names = append(names, rename.To)
+		}
+		slices.Sort(names)
+		for _, column := range slices.Compact(names) {
+			field := before[table][column]
+			if field != nil && isPrimary(field) || slices.ContainsFunc(renames, func(c *db.RenameItem) bool { return c.From == column }) {
+				continue
+			}
+			if field != nil && after[now][column] == nil || isTaken(column, renames, before[table], after[now]) {
 				removed = append(removed, &db.RenameItem{Type: "column", From: column, SchemaNamespace: table})
 			}
 		}
 	}
 
 	return removed
+}
+
+// isTaken reports whether a rename gives the name of the column to another one. If the first
+// column of the renames has no field anymore, the request is sent again after a success. The
+// same is possible if both have a field before and after the change.
+func isTaken(column string, renames []*db.RenameItem, before, after map[string]*schema.Field) bool {
+	first := column
+	for range renames {
+		if rename := utils.Find(renames, func(c *db.RenameItem) bool { return c.To == first }); rename != nil {
+			first = rename.From
+		}
+	}
+	if first == column || before[first] == nil || after[column] == nil {
+		return false
+	}
+
+	return before[column] == nil || after[first] == nil && !before[column].IsSystemField
 }
 
 func isPrimary(f *schema.Field) bool { return f.DB != nil && f.DB.Key == schema.DBPrimaryKey }
