@@ -161,8 +161,8 @@ func (d memoryDriver) Query(ctx context.Context, query string, _, v any) error {
 	return d.query(ctx, func() error {
 		rows := &memoryRows{}
 		v.(*entSql.Rows).ColumnScanner = rows
-		if strings.Contains(query, "lower_case_table_names") {
-			rows.left = 1 // The value is 0.
+		if strings.Contains(query, "lower_case_table_names") || strings.Contains(query, "COUNT(*)") {
+			rows.left = 1 // The value is 0. No table for backups exists.
 			return nil
 		}
 		names := quoted.FindAllStringSubmatch(query, 2)

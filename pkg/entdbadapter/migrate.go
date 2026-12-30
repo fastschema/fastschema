@@ -61,6 +61,9 @@ func (d *Adapter) Migrate(
 			entSchema.WithApplyHook(func(next entSchema.Applier) entSchema.Applier {
 				return entSchema.ApplyFunc(func(ctx context.Context, conn entDialect.ExecQuerier, plan *atlasMigrate.Plan) error {
 					triggers.keep(plan)
+					if err := managed.waitForBackup(ctx); err != nil {
+						return err
+					}
 					applied.Changes = append(applied.Changes, plan.Changes...)
 					return next.Apply(ctx, conn, plan)
 				})
@@ -76,7 +79,7 @@ func (d *Adapter) Migrate(
 	managed.save(ctx, true)
 	d.created = managed.created
 
-	if len(applied.Changes) == 0 {
+	if len(applied.Changes) == 0 || d.config.WithoutMigrationFiles {
 		return nil
 	}
 
@@ -138,6 +141,9 @@ func (m *managedObjects) renameAndCreate(
 		}
 		if items = renamesOf(planned); len(planned) > 0 {
 			if plan, err = planChanges(ctx, m.atlas, planned); err != nil {
+				return err
+			}
+			if err := m.waitForBackup(ctx); err != nil {
 				return err
 			}
 			if log != nil {

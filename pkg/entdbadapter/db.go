@@ -162,6 +162,9 @@ func connect(
 
 	entAdapter.SetSQLDB(db)
 	entAdapter.SetDriver(dialectDriver)
+	if err := entAdapter.checkRestore(); err != nil {
+		return nil, err
+	}
 
 	return entAdapter, nil
 }

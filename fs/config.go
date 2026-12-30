@@ -74,6 +74,9 @@ type Config struct {
 
 	// SchemaConfig decides where the schemas are stored, by default in files.
 	SchemaConfig *SchemaConfig `json:"schema_config"`
+
+	// BackupConfig controls the backups, which are off by default.
+	BackupConfig *BackupConfig `json:"backup_config"`
 }
 
 func (ac *Config) Clone() *Config {
@@ -108,6 +111,7 @@ func (ac *Config) Clone() *Config {
 		WebhookConfig:         ac.WebhookConfig.Clone(),
 		MCPConfig:             ac.MCPConfig.Clone(),
 		SchemaConfig:          ac.SchemaConfig.Clone(),
+		BackupConfig:          ac.BackupConfig.Clone(),
 	}
 
 	if ac.DBConfig != nil {

@@ -20,6 +20,7 @@ var tables = map[string]string{
 	fs.PluginJobSchema:       fs.PluginJobTable,
 	fs.AuthIssuerSchema:      fs.AuthIssuerTable,
 	fs.SchemaVersionSchema:   fs.SchemaVersionTable,
+	fs.BackupSchema:          fs.BackupTable,
 }
 
 // Is reports whether the schema is hidden.
