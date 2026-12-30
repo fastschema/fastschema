@@ -35,6 +35,9 @@ type Field struct {
 
 	// SystemField is field created from Go code, not from user schema.
 	IsSystemField bool `json:"is_system_field,omitempty"` // Is a system field.
+
+	// declared is the field of the schema file, if it was merged with a generated field.
+	declared *Field
 }
 
 // Init initializes the field.
@@ -90,6 +93,7 @@ func (f *Field) Clone() *Field {
 		Immutable:     f.Immutable,
 		Relation:      f.Relation.Clone(),
 		DB:            f.DB.Clone(),
+		declared:      f.declared,
 	}
 
 	if f.Enums != nil {
@@ -213,6 +217,43 @@ func cloneReferenceField(template *Field, name string) *Field {
 	}
 
 	return refField
+}
+
+// mergeGenerated changes a field that has the name of a generated one, such as a timestamp or
+// the column of a relation. The schema file keeps what was declared.
+func (f *Field) mergeGenerated(generated *Field) {
+	if !f.IsSystemField {
+		f.declared = f.Clone()
+	}
+	MergeFields(f, generated)
+}
+
+// KeepDeclaration prepares a field that replaces the current one. If that was merged with a
+// generated field, what came from there is not a change of the declaration.
+func (f *Field) KeepDeclaration(current *Field) {
+	f.IsSystemField = current.IsSystemField && current.declared == nil
+	if current.declared == nil {
+		return
+	}
+
+	declared := current.declared.Clone()
+	keepDeclared(&f.Type, current.Type, declared.Type)
+	keepDeclared(&f.Label, current.Label, declared.Label)
+	keepDeclared(&f.Size, current.Size, declared.Size)
+	keepDeclared(&f.Default, current.Default, declared.Default)
+	keepDeclared(&f.DB, current.DB, declared.DB)
+	keepDeclared(&f.IsMultiple, current.IsMultiple, declared.IsMultiple)
+	keepDeclared(&f.Unique, current.Unique, declared.Unique)
+	keepDeclared(&f.Optional, current.Optional, declared.Optional)
+	keepDeclared(&f.Sortable, current.Sortable, declared.Sortable)
+	keepDeclared(&f.Filterable, current.Filterable, declared.Filterable)
+	keepDeclared(&f.Immutable, current.Immutable, declared.Immutable)
+}
+
+func keepDeclared[T any](value *T, current, declared T) {
+	if reflect.DeepEqual(*value, current) {
+		*value = declared
+	}
 }
 
 // MergeFields merge second field to the first field.
