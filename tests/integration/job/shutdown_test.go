@@ -16,7 +16,6 @@ import (
 
 // A scheduled time comes while the shutdown waits for a request.
 func TestNoRunBeginsDuringTheShutdown(t *testing.T) {
-	clearEnvs(t)
 	dir, port, log := t.TempDir(), freePort(t), logger.CreateMockLogger(true)
 	app, err := fastschema.New(&fs.Config{
 		Dir: dir, Port: port, HideResourcesInfo: true, Logger: log, ShutdownTimeout: 30,

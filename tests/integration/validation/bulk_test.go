@@ -18,39 +18,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestBulkMySQL(t *testing.T) {
-	runBulkTests(t, u.Map(h.MysqlConfigs, func(config h.DBConfig) h.DBClient {
-		return h.NewMySQLClient(t, config, newKeyBuilder(t), migrations(t))
-	}))
-}
-
-func TestBulkPostgres(t *testing.T) {
-	runBulkTests(t, u.Map(h.PostgresConfigs, func(config h.DBConfig) h.DBClient {
-		return h.NewPostgresClient(t, config, newKeyBuilder(t), migrations(t))
-	}))
-}
-
-func TestBulkSQLite(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "test.db")
-	runBulkTests(t, []h.DBClient{h.NewSQLiteClient(t, "sqlite", file, migrations(t), newKeyBuilder(t))})
-}
-
-func runBulkTests(t *testing.T, clients []h.DBClient) {
-	for _, client := range clients {
+func TestBulk(t *testing.T) {
+	onAllDatabases(t, newKeyBuilder, func(t *testing.T, client h.DBClient) {
 		if client.C.Dialect() != dialect.SQLite {
-			t.Run(client.Name+"/late record", func(t *testing.T) { testLateRecord(t, client.C) })
+			t.Run("late record", func(t *testing.T) { testLateRecord(t, client.C) })
 			_, err := client.C.Exec(h.Ctx(), "DELETE FROM numbers")
 			require.NoError(t, err)
 		}
-		t.Run(client.Name+"/keys", func(t *testing.T) { testKeys(t, client.C) })
+		t.Run("keys", func(t *testing.T) { testKeys(t, client.C) })
 		if client.C.Dialect() == dialect.MySQL {
-			t.Run(client.Name+"/large keys", func(t *testing.T) { testLargeKeys(t, client.C) })
+			t.Run("large keys", func(t *testing.T) { testLargeKeys(t, client.C) })
 		}
-	}
+	})
 }
 
 // newKeyBuilder returns schemas that only differ in the type of the primary key.
-func newKeyBuilder(t *testing.T) *schema.Builder {
+func newKeyBuilder(t *testing.T, _ string) *schema.Builder {
 	t.Helper()
 	dir := t.TempDir()
 	for name, key := range map[string]string{

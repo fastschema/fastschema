@@ -95,29 +95,18 @@ func TestInvalidDefaults(t *testing.T) {
 }
 
 func TestDefaultsOfTypes(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "test.db")
-	clients := []h.DBClient{h.NewSQLiteClient(t, "sqlite", file, migrations(t), typeDefaultsBuilder(t, dialect.SQLite))}
-	for _, config := range h.MysqlConfigs {
-		clients = append(clients, h.NewMySQLClient(t, config, typeDefaultsBuilder(t, dialect.MySQL), migrations(t)))
-	}
-	for _, config := range h.PostgresConfigs {
-		clients = append(clients, h.NewPostgresClient(t, config, typeDefaultsBuilder(t, dialect.Postgres), migrations(t)))
-	}
-
-	for _, client := range clients {
-		t.Run(client.Name, func(t *testing.T) {
-			model := u.Must(client.C.Model("item"))
-			assert.Empty(t, entdbadapter.InvalidDefaults(client.C.Dialect(), model.Schema()))
-			id := u.Must(model.Create(h.Ctx(), entity.New().Set("title", "defaults")))
-			record := u.Must(model.Query(db.EQ("id", id)).First(h.Ctx()))
-			_, accepted := typeDefaults(client.C.Dialect())
-			for i, value := range accepted {
-				stored := record.Get(fmt.Sprintf("f%d", i))
-				if at, isTime := stored.(time.Time); isTime {
-					stored = at.UTC()
-				}
-				assert.EqualValues(t, value.want, stored, "%s %s", value.fieldType, value.value)
+	onAllDatabases(t, typeDefaultsBuilder, func(t *testing.T, client h.DBClient) {
+		model := u.Must(client.C.Model("item"))
+		assert.Empty(t, entdbadapter.InvalidDefaults(client.C.Dialect(), model.Schema()))
+		id := u.Must(model.Create(h.Ctx(), entity.New().Set("title", "defaults")))
+		record := u.Must(model.Query(db.EQ("id", id)).First(h.Ctx()))
+		_, accepted := typeDefaults(client.C.Dialect())
+		for i, value := range accepted {
+			stored := record.Get(fmt.Sprintf("f%d", i))
+			if at, isTime := stored.(time.Time); isTime {
+				stored = at.UTC()
 			}
-		})
-	}
+			assert.EqualValues(t, value.want, stored, "%s %s", value.fieldType, value.value)
+		}
+	})
 }

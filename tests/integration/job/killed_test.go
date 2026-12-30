@@ -17,6 +17,7 @@ import (
 	u "github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 	jobservice "github.com/fastschema/fastschema/services/job"
+	h "github.com/fastschema/fastschema/tests/integration/helpers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -29,7 +30,7 @@ func TestMain(m *testing.M) {
 		runProcess(input)
 		return
 	}
-	os.Exit(m.Run())
+	os.Exit(h.Run(m))
 }
 
 type processInput struct {

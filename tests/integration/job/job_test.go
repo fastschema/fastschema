@@ -4,8 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -316,6 +316,18 @@ func testTimesWithoutAnInstance(t *testing.T, d *database) {
 	w.until(t, func() bool { return len(job.all()) == 2 }, "run after the wrong clock")
 }
 
+// stopContext tells when Stop waits for the runs. Before that, a new run can begin.
+type stopContext struct {
+	context.Context
+
+	waits func()
+}
+
+func (c stopContext) Done() <-chan struct{} {
+	c.waits()
+	return c.Context.Done()
+}
+
 func testStop(t *testing.T, d *database) {
 	w, release := newWorld(), make(chan struct{})
 	quick := d.newJob("* * * * *", "quick", until(release))
@@ -325,11 +337,12 @@ func testStop(t *testing.T, d *database) {
 	w.until(t, func() bool { return len(quick.all()) == 1 && len(blocked.all()) == 1 }, "runs")
 
 	ctx, cancel := context.WithCancel(t.Context())
-	stopped := make(chan struct{})
+	stopped, waits := make(chan struct{}), make(chan struct{})
 	go func() {
-		i.Stop(ctx)
+		i.Stop(stopContext{ctx, sync.OnceFunc(func() { close(waits) })})
 		close(stopped)
 	}()
+	<-waits
 	// The runs have time until the context ends, but no more begin.
 	w.add(time.Minute)
 	w.settle()
@@ -347,7 +360,7 @@ func testStop(t *testing.T, d *database) {
 	assert.Equal(t, "failed", stored.State)
 	assert.Contains(t, stored.Error, "the app was shut down")
 	assert.Zero(t, stored.LeaseUntil)
-	assert.True(t, slices.Equal([]int{1}, quick.minutes()))
+	assert.Equal(t, []int{1}, quick.minutes())
 
 	// Another instance does not have to wait for the end of a lease.
 	startInstance(t, d.second, w.clock(0), 4, d.newJob("* * * * *", "quick", nil))
