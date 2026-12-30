@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/fastschema/fastschema"
 	"github.com/fastschema/fastschema/db"
@@ -22,6 +23,8 @@ import (
 	"github.com/fastschema/fastschema/schema"
 	toolservice "github.com/fastschema/fastschema/services/tool"
 	h "github.com/fastschema/fastschema/tests/integration/helpers"
+	"github.com/golang-jwt/jwt/v4"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -95,7 +98,7 @@ func newApp(t *testing.T, config db.Config, softDeletes bool) *testApp {
 	app, err := fastschema.New(&fs.Config{Dir: t.TempDir(), HideResourcesInfo: true, Logger: log, DBConfig: &config})
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, app.Shutdown()) })
-	require.NoError(t, toolservice.Setup(t.Context(), app.DB(), log, "admin", "admin@site.local", "password"))
+	require.NoError(t, toolservice.SetupRolesOnly(t.Context(), app.DB(), log))
 	require.NoError(t, app.UpdateCache(t.Context()))
 
 	handler := u.Must(app.HTTPAdaptor())
@@ -113,14 +116,10 @@ func newApp(t *testing.T, config db.Config, softDeletes bool) *testApp {
 		return resp.Code, result.Data
 	}
 
-	a.root = a.login("admin", "password")
+	a.root = a.newUser("admin", a.cached(fs.RoleAdmin.Name))
 	a.reader = a.createRole("reader", "api.content.user.list")
 	a.librarian = a.createRole("librarian", "api.content.file.list", "api.content.role.list")
-	_, err = db.Create[*fs.User](t.Context(), app.DB(), entity.New().Set("username", "user").Set("provider", "local").
-		Set("password", "password").Set("active", true).
-		Set("roles", []*entity.Entity{entity.New(a.reader.ID), entity.New(a.librarian.ID)}))
-	require.NoError(t, err)
-	a.user = a.login("user", "password")
+	a.user = a.newUser("user", a.reader, a.librarian)
 	status, created := a.send("POST", "/api/api-key", a.root, map[string]any{
 		"name": "key", "role_ids": []any{a.reader.ID, a.librarian.ID},
 	})
@@ -130,11 +129,21 @@ func newApp(t *testing.T, config db.Config, softDeletes bool) *testApp {
 	return a
 }
 
-func (a *testApp) login(name, password string) string {
+// newUser returns a token of a new user. A login needs the hash of a password, which would
+// take more time than most of the tests.
+func (a *testApp) newUser(name string, roles ...*fs.Role) string {
 	a.t.Helper()
-	status, data := a.send("POST", "/api/auth/local/login", "", map[string]any{"login": name, "password": password})
-	require.Equal(a.t, 200, status)
-	token, _ := data["token"].(string)
+	user, err := db.Create[*fs.User](a.t.Context(), a.DB(), entity.New().Set("username", name).Set("provider", "local").
+		Set("active", true).Set("roles", u.Map(roles, func(role *fs.Role) *entity.Entity { return entity.New(role.ID) })))
+	require.NoError(a.t, err)
+	user.RoleIDs = u.Map(roles, func(role *fs.Role) uuid.UUID { return role.ID })
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, &fs.UserJwtClaims{
+		RegisteredClaims: jwt.RegisteredClaims{
+			IssuedAt: jwt.NewNumericDate(time.Now()), ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+		},
+		User: user,
+	}).SignedString([]byte(a.Key()))
+	require.NoError(a.t, err)
 	return token
 }
 
