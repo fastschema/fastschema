@@ -221,3 +221,39 @@ func TestOnlyRootSharesTables(t *testing.T) {
 	resp := sendJSON(root, http.MethodPost, "schema", probe("users"))
 	assert.Equal(t, http.StatusOK, resp.Code, "root: %s", resp.Body.String())
 }
+
+// The table of a schema must not be handled like the junction table of a relation.
+func TestJunctionTableWithTheNameOfASchema(t *testing.T) {
+	type object = map[string]any
+	app, login, sendJSON, importFile := newSchemaManagers(t)
+	root := login("boss", true)
+	count := func() int {
+		return utils.Must(db.Builder[*fs.Permission](app.DB()).Count(t.Context()))
+	}
+	schema := func(name string, fields ...object) object {
+		return object{"name": name, "namespace": name + "s", "label_field": "name", "fields": append([]object{
+			{"type": "string", "name": "name", "label": "Name"},
+		}, fields...)}
+	}
+	tags := object{"type": "relation", "name": "tags", "label": "Tags", "optional": true, "relation": object{
+		"schema": "tag", "field": "posts", "type": "m2m", "owner": true, "optional": true, "junction_table": "permission",
+	}}
+	require.Equal(t, 200, sendJSON(root, http.MethodPost, "schema", schema("tag")).Code)
+	require.Equal(t, 200, sendJSON(root, http.MethodPost, "schema", schema("post")).Code)
+	before := count()
+	require.NotZero(t, before)
+
+	update := object{"schema": schema("post", tags)}
+	for name, resp := range map[string]*httptest.ResponseRecorder{
+		"create":                 sendJSON(root, http.MethodPost, "schema", schema("article", tags)),
+		"import":                 importFile(root, schema("article", tags)),
+		"update":                 sendJSON(root, http.MethodPut, "schema/post", update),
+		"schema like a junction": sendJSON(root, http.MethodPost, "schema", schema("roles_users")),
+	} {
+		assert.Equal(t, http.StatusBadRequest, resp.Code, "%s: %s", name, resp.Body.String())
+		assert.Contains(t, resp.Body.String(), "junction table", name)
+	}
+
+	assert.Equal(t, 200, sendJSON(root, http.MethodPut, "schema/post", object{"schema": schema("post")}).Code)
+	assert.Equal(t, before, count())
+}

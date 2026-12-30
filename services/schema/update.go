@@ -195,7 +195,9 @@ func (su *SchemaUpdate) findRemovedJunctions() []string {
 			continue
 		}
 
-		if table := f.Relation.JunctionSchema.Namespace; !used[table] {
+		// In an app that has a junction table with the name of a schema, the table of that
+		// schema has its content.
+		if table := f.Relation.JunctionSchema.Namespace; f.Relation.JunctionSchema.IsJunctionSchema && !used[table] {
 			removed = append(removed, table)
 		}
 	}
