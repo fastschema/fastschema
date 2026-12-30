@@ -364,15 +364,10 @@ func (su *SchemaUpdate) formerOtherSide(field *schema.Field) *schema.Field {
 		return nil
 	}
 	former := su.currentSchema.Field(rename.From)
-	if former == nil || former.Relation == nil {
+	if former == nil || former.Relation == nil || former.Relation.TargetSchemaName != field.Relation.TargetSchemaName {
 		return nil
 	}
-	target := former.Relation.TargetSchemaName
-	if target != field.Relation.TargetSchemaName &&
-		(target != su.currentSchema.Name || field.Relation.TargetSchemaName != su.updateData.Data.Name) {
-		return nil
-	}
-	targetSchema, err := su.currentSchemaBuilder.Schema(target)
+	targetSchema, err := su.currentSchemaBuilder.Schema(former.Relation.TargetSchemaName)
 	if err != nil {
 		return nil
 	}
