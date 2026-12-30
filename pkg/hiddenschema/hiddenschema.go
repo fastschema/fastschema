@@ -21,6 +21,7 @@ var tables = map[string]string{
 	fs.AuthIssuerSchema:      fs.AuthIssuerTable,
 	fs.SchemaVersionSchema:   fs.SchemaVersionTable,
 	fs.BackupSchema:          fs.BackupTable,
+	fs.ContentVersionSchema:  fs.ContentVersionTable,
 }
 
 // Is reports whether the schema is hidden.

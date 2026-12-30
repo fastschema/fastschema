@@ -39,6 +39,7 @@ type SystemSchema struct {
 //			- IsJunctionSchema
 //			- DB
 //			- Settings
+//			- Versions
 //		- Customize all field information, except `IsSystemField`:
 //			- Adding `Fields` ([]*Field) property to the returned schema to customize the fields.
 //			- Each field item contains data to customize schema field (partially or fully).
@@ -131,6 +132,8 @@ func (s *Schema) Customize() (_ *Schema, err error) {
 				s.DisableTimestamp = true
 			case "is_junction_schema":
 				s.IsJunctionSchema = true
+			case "versions":
+				s.Versions = &SchemaVersions{}
 			}
 		}
 
@@ -139,6 +142,12 @@ func (s *Schema) Customize() (_ *Schema, err error) {
 		if dbTag != "" {
 			if s.DB, err = utils.ParseHJSON[*SchemaDB]([]byte(dbTag)); err != nil {
 				return nil, fmt.Errorf("%s._=%s: invalid db format: %w", s.Name, dbTag, err)
+			}
+		}
+
+		if versionsTag := sf.Tag.Get("fs.versions"); versionsTag != "" {
+			if s.Versions, err = utils.ParseHJSON[*SchemaVersions]([]byte(versionsTag)); err != nil {
+				return nil, fmt.Errorf("%s._=%s: invalid versions format: %w", s.Name, versionsTag, err)
 			}
 		}
 
@@ -186,6 +195,10 @@ func (s *Schema) Customize() (_ *Schema, err error) {
 
 		if customizedSchema.Settings != nil {
 			s.Settings = customizedSchema.Settings
+		}
+
+		if customizedSchema.Versions != nil {
+			s.Versions = customizedSchema.Versions
 		}
 
 		// loop through the customizedSchema.Fields and update the matched schema field

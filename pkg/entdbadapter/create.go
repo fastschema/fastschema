@@ -116,7 +116,7 @@ func (m *Mutation) Create(ctx context.Context, e *entity.Entity) (_ any, err err
 	}
 
 	mutation := &db.RecordedMutation{Action: db.MutationCreate, Data: e}
-	_, err = m.record(ctx, m.recorders(db.MutationCreate), mutation, func(driver dialect.Driver) (int, error) {
+	_, err = m.record(ctx, m.recorders(db.MutationCreate), mutation, nil, func(driver dialect.Driver) (int, error) {
 		if err := sqlgraph.CreateNode(ctx, driver, createSpec); err != nil {
 			return 0, err
 		}

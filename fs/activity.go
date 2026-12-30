@@ -12,6 +12,8 @@ const (
 	ActivityActionCreate = "create"
 	ActivityActionUpdate = "update"
 	ActivityActionDelete = "delete"
+	// ActivityActionRestore is an update with the values of an older version.
+	ActivityActionRestore = "restore"
 )
 
 // Activity actor types: a real authenticated user, an API key, an anonymous guest, or

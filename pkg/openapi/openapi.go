@@ -155,6 +155,7 @@ func (oas *OpenAPISpec) CreateResourcesForSchemas() {
 		return // no api resource
 	}
 
+	removeVersionResources(api.Find("api.content"), schemas)
 	contentGroup := api.Group("content")
 	contentFilterArg := fs.Arg{
 		Type:        fs.TypeJSON,
@@ -243,6 +244,9 @@ func (oas *OpenAPISpec) CreateResourcesForSchemas() {
 			Args:       fs.Args{"filter": contentFilterArg},
 			Signatures: []any{nil, 0},
 		})
+		if s.Versions != nil {
+			addVersionResources(schemaGroup, contentIDArg, contentCreateSchema, contentDetailSchema)
+		}
 	}
 }
 

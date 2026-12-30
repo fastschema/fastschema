@@ -46,6 +46,10 @@ func (m *managedObjects) finishEarlier(
 			mixed = mixed || isBetween(g.items, i)
 		}
 	}
+	moves, err := m.versionMoves(ctx, changes.Earlier.Planned)
+	if err != nil {
+		return false, nil, err
+	}
 	switch names := db.DescribeRenames(unclear); {
 	case len(unclear) > 0 && !changes.Undo:
 		return false, nil, fmt.Errorf("it is not clear which of its renames were done, or what an older version of the app "+
@@ -53,16 +57,29 @@ func (m *managedObjects) finishEarlier(
 	case len(unclear) > 0:
 		m.warnf("a change that did not end has planned these renames, and it is not clear whether they were done, or both "+
 			"names have content: %s. Nothing of them is renamed, and the old names are used. If the content is under the "+
-			"other names, stop the app and exchange them in the database", names)
+			"other names, stop the app and exchange them in the database%s", names, moves.describe())
 	case complete && mixed:
 		m.warnf("the renames of a change that did not end are kept: %s. If an older version of the app was used after "+
 			"them, what it has written is under other names", db.DescribeRenames(changes.Earlier.Planned))
 	}
 	if complete {
-		return true, nil, nil
+		left, err := moves.left(changes.Earlier.Planned, func(from, to string) (bool, error) {
+			table := reader.table(from)
+			if table == nil || reader.key(from) == reader.key(to) {
+				return false, nil
+			}
+			empty, err := reader.isEmpty(table, nil)
+			return !empty, err
+		})
+		if len(left) > 0 {
+			_, err = execInTx(ctx, m.driver, commandsOf(left))
+		}
+		return err == nil, nil, err
 	}
 
-	undo := &undoPlan{renameReader: reader, groups: groups, used: map[string]bool{}}
+	undo := &undoPlan{
+		renameReader: reader, groups: groups, used: map[string]bool{}, moves: moves, undoes: map[atlasSchema.Change]*db.RenameItem{},
+	}
 	if err := undo.run(changes, unclear); err != nil {
 		return false, nil, fmt.Errorf("undoing the renames of a change that did not end: %w", err)
 	}
@@ -83,6 +100,8 @@ type undoPlan struct {
 	groups  []*renameGroup
 	changes []atlasSchema.Change
 	used    map[string]bool // names of tables that are set aside
+	moves   *versionMoves
+	undoes  map[atlasSchema.Change]*db.RenameItem // the renames of tables by the changes that undo them
 }
 
 func (u *undoPlan) run(changes *db.Changes, unclear []*db.RenameItem) error {
@@ -93,6 +112,18 @@ func (u *undoPlan) run(changes *db.Changes, unclear []*db.RenameItem) error {
 	}
 	if _, err := u.execute(); err != nil {
 		return err
+	}
+	// The groups do not have the tables whose names are the same for this server.
+	same := []*atlasMigrate.Change{}
+	for _, item := range changes.Earlier.Planned {
+		if item.Type == "table" && u.key(item.From) == u.key(item.To) {
+			same = append(same, u.moves.moveOnly(item.To, item.From)...)
+		}
+	}
+	if len(same) > 0 {
+		if _, err := execInTx(u.ctx, u.managed.driver, commandsOf(same)); err != nil {
+			return err
+		}
 	}
 
 	undone := u.rename(changes.Earlier.Planned)
@@ -135,7 +166,8 @@ func (u *undoPlan) execute() (untouched bool, err error) {
 	if err != nil {
 		return true, err
 	}
-	driver, statements := u.managed.driver, utils.Map(plan.Changes, func(c *atlasMigrate.Change) string { return c.Cmd })
+	u.moves.back(plan, u.undoes)
+	driver, statements := u.managed.driver, commandsOf(plan.Changes)
 	done, err := execInTx(u.ctx, driver, statements)
 	if err == nil {
 		return false, nil
@@ -160,7 +192,9 @@ func (u *undoPlan) setAsideCreated() error {
 					return err
 				}
 				u.managed.warnf("table %s was created by a change that did not end and is renamed to %s", table.Name, aside)
-				u.changes = append(u.changes, setAsideTable(u.managed.driver.Dialect(), table, aside)...)
+				changes := setAsideTable(u.managed.driver.Dialect(), table, aside)
+				u.changes = append(u.changes, changes...)
+				u.ownVersions(g, name, aside, changes)
 				delete(u.tables, u.key(name))
 				continue
 			}
@@ -183,6 +217,21 @@ func (u *undoPlan) setAsideCreated() error {
 	return nil
 }
 
+// ownVersions takes the versions of a created table along, if the ones of the table that had its
+// name before are under the new name.
+func (u *undoPlan) ownVersions(g *renameGroup, name, aside string, changes []atlasSchema.Change) {
+	for _, item := range g.items {
+		if u.moves == nil || item.From != name || !u.moves.tables[item.To] {
+			continue
+		}
+		for _, change := range changes {
+			if _, ok := change.(*atlasSchema.RenameTable); ok {
+				u.undoes[change] = &db.RenameItem{Type: "table", From: aside, To: name}
+			}
+		}
+	}
+}
+
 // rename undoes the last rename first, so the tables have their old names before the columns.
 func (u *undoPlan) rename(planned []*db.RenameItem) (undone []*db.RenameItem) {
 	for _, item := range slices.Backward(planned) {
@@ -200,7 +249,11 @@ func (u *undoPlan) rename(planned []*db.RenameItem) (undone []*db.RenameItem) {
 		}
 		table := u.table(item.To)
 		back := cloneMigrateTableWithNewName(table, item.From)
-		u.changes = append(u.changes, &atlasSchema.RenameTable{From: table, To: back})
+		change := &atlasSchema.RenameTable{From: table, To: back}
+		u.changes = append(u.changes, change)
+		if u.moves != nil {
+			u.undoes[change] = item
+		}
 		delete(u.tables, u.key(item.To))
 		u.tables[u.key(item.From)] = back
 	}

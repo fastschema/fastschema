@@ -71,7 +71,6 @@ func (cs *ContentService) Update(c fs.Context, _ any) (*entity.Entity, error) {
 		return nil, errors.NotFound(err.Error())
 	}
 
-	pkName := model.Schema().PrimaryKeyName()
 	entity, err := c.Payload()
 	if err != nil {
 		return nil, errors.InvalidBody(err)
@@ -87,31 +86,15 @@ func (cs *ContentService) Update(c fs.Context, _ any) (*entity.Entity, error) {
 		return nil, err
 	}
 
-	if err := cs.checkUpdate(c, model, entity, db.EQ(pkName, idValue)); err != nil {
+	request, err := cs.expectVersion(c, model.Schema(), idValue, entity)
+	if err != nil {
 		return nil, err
 	}
-
-	entity.SetIDField(pkName)
-	updatedCount, err := model.Mutation().Where(db.EQ(pkName, idValue)).Update(c, entity)
-	if err != nil {
-		if invalid := schema.AsValidationError(err); invalid != nil {
-			return nil, invalid
-		}
-		if isValidationError(err) {
-			return nil, errors.BadRequest().Wrap(err)
-		}
-		return nil, errors.InternalServerError().Wrap(err)
+	if err := cs.updateRecord(c, model, idValue, entity); err != nil {
+		return nil, err
 	}
-
-	// MySQL does not count records that already have the new values.
-	if updatedCount == 0 {
-		count, err := model.Query(db.EQ(pkName, idValue)).Count(c, nil)
-		if err != nil {
-			return nil, errors.InternalServerError().Wrap(err)
-		}
-		if count == 0 {
-			return nil, errors.NotFound("The record does not exist")
-		}
+	if request != nil {
+		setVersionHeader(c, request.Number)
 	}
 
 	if err := entity.SetID(idValue); err != nil {
@@ -119,6 +102,33 @@ func (cs *ContentService) Update(c fs.Context, _ any) (*entity.Entity, error) {
 	}
 
 	return withoutPassword(entity), nil
+}
+
+// updateRecord changes one record with the checks for the user of the request.
+func (cs *ContentService) updateRecord(c fs.Context, model db.Model, id any, data *entity.Entity) error {
+	pkName := model.Schema().PrimaryKeyName()
+	if err := cs.checkUpdate(c, model, data, db.EQ(pkName, id)); err != nil {
+		return err
+	}
+
+	data.SetIDField(pkName)
+	updatedCount, err := model.Mutation().Where(db.EQ(pkName, id)).Update(c, data)
+	if err != nil {
+		return cs.updateError(c, model.Schema(), err)
+	}
+
+	// MySQL does not count records that already have the new values.
+	if updatedCount == 0 {
+		count, err := model.Query(db.EQ(pkName, id)).Count(c, nil)
+		if err != nil {
+			return errors.InternalServerError().Wrap(err)
+		}
+		if count == 0 {
+			return errors.NotFound("The record does not exist")
+		}
+	}
+
+	return nil
 }
 
 // withoutPassword returns the data of an update for the answer.
@@ -151,6 +161,9 @@ func (cs *ContentService) BulkUpdate(c fs.Context, _ any) (int, error) {
 		return 0, err
 	}
 
+	if err := cs.refuseBase(c, model.Schema()); err != nil {
+		return 0, err
+	}
 	entity, err := c.Payload()
 	if err != nil {
 		return 0, errors.InvalidBody(err)
@@ -174,13 +187,7 @@ func (cs *ContentService) BulkUpdate(c fs.Context, _ any) (int, error) {
 
 	updatedCount, err := model.Mutation().Where(predicates...).Update(c, entity)
 	if err != nil {
-		if invalid := schema.AsValidationError(err); invalid != nil {
-			return 0, invalid
-		}
-		if isValidationError(err) {
-			return 0, errors.BadRequest().Wrap(err)
-		}
-		return 0, errors.InternalServerError().Wrap(err)
+		return 0, cs.updateError(c, model.Schema(), err)
 	}
 
 	return updatedCount, nil

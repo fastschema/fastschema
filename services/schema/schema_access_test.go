@@ -79,3 +79,75 @@ func TestSchemaAccess(t *testing.T) {
 		})
 	}
 }
+
+// A request for a schema also changes the other sides of its relations.
+func TestFieldsOfRelatedSchemas(t *testing.T) {
+	const (
+		name   = `{"type":"string","name":"name","label":"Name"}`
+		getter = `"getter":"$args.Value",`
+	)
+	field := func(name, more, relation string) string {
+		return `{"type":"relation","name":"` + name + `","label":"R",` + more + `"optional":true,"relation":{` + relation + `,"optional":true}}`
+	}
+	schemaOf := func(name string, fields ...string) string {
+		return `{"name":"` + name + `","namespace":"` + name + `s","label_field":"name","fields":[` + strings.Join(fields, ",") + `]}`
+	}
+	column := `{"type":"uuid","name":"shelf_id","label":"S",` + getter + `"optional":true}`
+	tagsOf := func(name, other string) string {
+		return field(name, "", `"schema":"book","field":"`+other+`","type":"m2m","owner":true`)
+	}
+	booksOf := func(name, other string) string {
+		return field(name, "", `"schema":"book","field":"`+other+`","type":"o2m","owner":true`)
+	}
+	parent := field("parent", getter, `"schema":"node","field":"children","type":"o2m"`)
+	children := func(name, other string) string {
+		return field(name, "", `"schema":"node","field":"`+other+`","type":"o2m","owner":true`)
+	}
+	schemas := map[string]string{
+		"book": schemaOf("book", name, column,
+			field("tags", getter, `"schema":"tag","field":"books","type":"m2m"`),
+			field("topics", "", `"schema":"tag","field":"works","type":"m2m"`),
+			field("shelf", "", `"schema":"shelf","field":"books","type":"o2m"`),
+			field("room", "", `"schema":"room","field":"books","type":"o2m"`)),
+		"tag":   schemaOf("tag", name, tagsOf("books", "tags"), tagsOf("works", "topics")),
+		"shelf": schemaOf("shelf", name, booksOf("books", "shelf")),
+		"room":  schemaOf("room", name, booksOf("books", "room")),
+		"node":  schemaOf("node", name, parent, children("children", "parent")),
+	}
+	app, _, server := createSchemaService(t, &testSchemaSeviceConfig{extraSchemas: schemas})
+	before := readDir(t, app.schemaDir)
+	update := func(schema, more string) string { return `{"schema":` + schema + more + `}` }
+	const renamed = `,"rename_fields":[{"from":"books","to":"papers"}]`
+
+	for _, tt := range []struct{ name, method, path, body string }{
+		{"both sides renamed", "PUT", "/schema/tag", update(schemaOf("tag", name, tagsOf("papers", "labels"), tagsOf("works", "topics")), renamed)},
+		{"own side renamed", "PUT", "/schema/tag", update(schemaOf("tag", name, tagsOf("papers", "tags"), tagsOf("works", "topics")), renamed)},
+		{"removed", "PUT", "/schema/tag", update(schemaOf("tag", name, tagsOf("works", "topics")), "")},
+		{"deleted schema", "DELETE", "/schema/tag", ""},
+		{"column of the other side", "PUT", "/schema/shelf", update(schemaOf("shelf", name, booksOf("papers", "place")), renamed)},
+		{"new relation with the name", "PUT", "/schema/shelf", update(schemaOf("shelf", name,
+			field("papers", "", `"schema":"book","field":"shelf","type":"m2m","owner":true`)), "")},
+		{"deleted schema with the column", "DELETE", "/schema/shelf", ""},
+		{"same schema", "PUT", "/schema/node", update(schemaOf("node", name, parent), "")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			status, body := send(t, server, tt.method, tt.path, tt.body)
+			assert.Equal(t, 403, status, body)
+			assert.Equal(t, before, readDir(t, app.schemaDir))
+		})
+	}
+
+	for _, tt := range []struct{ name, method, path, body string }{
+		{"new name of the schema", "PUT", "/schema/tag", update(schemaOf("label", name, tagsOf("books", "tags"), tagsOf("works", "topics")), "")},
+		{"relation without a getter", "PUT", "/schema/label", update(schemaOf("label", name, tagsOf("books", "tags"), tagsOf("papers", "subjects")),
+			`,"rename_fields":[{"from":"works","to":"papers"}]`)},
+		{"column without a getter", "PUT", "/schema/room", update(schemaOf("room", name, booksOf("papers", "place")), renamed)},
+		{"deleted schema without a getter", "DELETE", "/schema/room", ""},
+		{"new relation", "POST", "/schema", schemaOf("author", name, tagsOf("books", "authors"))},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			status, body := send(t, server, tt.method, tt.path, tt.body)
+			assert.Equal(t, 200, status, body)
+		})
+	}
+}

@@ -72,7 +72,7 @@ func (ss *SchemaService) change(c fs.Context, edit func(draft schemastore.Draft)
 	if err != nil {
 		return err
 	}
-	if err = checkSchemas(c, ss.app.SchemaBuilder(), builder); err != nil {
+	if err = ss.checkSchemas(c, ss.app.SchemaBuilder(), builder, &renamedNames{}); err != nil {
 		return err
 	}
 	if err = CheckNames(ss.app.DB(), ss.app.SchemaBuilder(), builder, nil); err != nil {
@@ -150,7 +150,7 @@ func userID(c fs.Context) string {
 }
 
 // checkSchemas checks what is only known when the relations have their columns and tables.
-func checkSchemas(c fs.Context, current, updated *schema.Builder) error {
+func (ss *SchemaService) checkSchemas(c fs.Context, current, updated *schema.Builder, renames *renamedNames) error {
 	if err := hiddenschema.CheckSchemas(updated); err != nil {
 		return err
 	}
@@ -158,7 +158,11 @@ func checkSchemas(c fs.Context, current, updated *schema.Builder) error {
 		return err
 	}
 
-	return checkGeneratedColumns(c, current, updated)
+	if err := checkGeneratedColumns(c, current, updated); err != nil {
+		return err
+	}
+
+	return ss.checkFields(c, current, updated, renames)
 }
 
 // CheckJunctionTables refuses new relations that would share the junction table of
@@ -244,6 +248,7 @@ func (ss *SchemaService) addBackReferences(
 			Sortable: false,
 			Relation: backReference(relation, newSchema.Name, field.Name, isTargetRelationOwner),
 		})
+		targetSchema.NewVersionKey(relation.TargetFieldName)
 		changed[targetSchema.Name] = targetSchema
 	}
 
@@ -284,6 +289,7 @@ func (ss *SchemaService) removeRelationsTo(name string) []*schema.Schema {
 			return !field.Type.IsRelationType() || field.Relation.TargetSchemaName != name
 		})
 		if len(clone.Fields) != len(s.Fields) {
+			clone.ForgetRemoved()
 			changed = append(changed, clone)
 		}
 	}

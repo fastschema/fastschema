@@ -50,6 +50,7 @@ func (cs *ContentService) Detail(c fs.Context, _ any) (*entity.Entity, error) {
 		query = query.WithRelationOptions(relationOptions)
 	}
 
+	version, hasVersion := cs.newestVersion(c, model.Schema(), idValue)
 	entity, err := query.First(c)
 	if err != nil {
 		return nil, queryError(err)
@@ -61,6 +62,9 @@ func (cs *ContentService) Detail(c fs.Context, _ any) (*entity.Entity, error) {
 
 	if schemaName == "user" {
 		entity.Delete("password")
+	}
+	if hasVersion {
+		setVersionHeader(c, version)
 	}
 
 	return entity, nil

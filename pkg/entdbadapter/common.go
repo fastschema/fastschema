@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 
 	atlasMigrate "ariga.io/atlas/sql/migrate"
@@ -113,6 +114,16 @@ func createEntColumn(f *schema.Field) *entSchema.Column {
 	}
 
 	return entColumn
+}
+
+// columnCollation returns the collation of a field for a database. The names of MySQL stand for
+// the default collation in the other ones, which compare text by its bytes.
+func columnCollation(name string, f *schema.Field) string {
+	if f.DB == nil || name != dialect.MySQL && strings.HasPrefix(f.DB.Collation, "utf8mb4_") {
+		return ""
+	}
+
+	return f.DB.Collation
 }
 
 func CreateDebugFN(config *db.Config) func(ctx context.Context, args ...any) {

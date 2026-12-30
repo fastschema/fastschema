@@ -77,6 +77,8 @@ type Config struct {
 
 	// BackupConfig controls the backups, which are off by default.
 	BackupConfig *BackupConfig `json:"backup_config"`
+	// ContentConfig has the limits for the versions of records.
+	ContentConfig *ContentConfig `json:"content_config"`
 }
 
 func (ac *Config) Clone() *Config {
@@ -112,6 +114,7 @@ func (ac *Config) Clone() *Config {
 		MCPConfig:             ac.MCPConfig.Clone(),
 		SchemaConfig:          ac.SchemaConfig.Clone(),
 		BackupConfig:          ac.BackupConfig.Clone(),
+		ContentConfig:         ac.ContentConfig.Clone(),
 	}
 
 	if ac.DBConfig != nil {

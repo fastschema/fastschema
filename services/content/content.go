@@ -10,6 +10,7 @@ import (
 	"github.com/fastschema/fastschema/pkg/hiddenschema"
 	"github.com/fastschema/fastschema/schema"
 	fileservice "github.com/fastschema/fastschema/services/file"
+	versionservice "github.com/fastschema/fastschema/services/version"
 )
 
 type AppLike interface {
@@ -21,7 +22,8 @@ type ContentService struct {
 	DB   func() db.Client
 	Disk func(names ...string) fs.Disk
 
-	files *fileservice.FileService
+	files    *fileservice.FileService
+	versions *versionservice.VersionService
 }
 
 func New(app AppLike) *ContentService {
@@ -55,7 +57,8 @@ var schemaArgs = fs.Args{
 }
 
 func (cs *ContentService) CreateResource(api *fs.Resource) {
-	api.Group("content", &fs.Meta{Prefix: "/content/:schema", Args: schemaArgs}).
+	content := api.Group("content", &fs.Meta{Prefix: "/content/:schema", Args: schemaArgs})
+	content.
 		Add(fs.NewResource("list", cs.List, &fs.Meta{
 			Get: "/",
 		})).
@@ -78,6 +81,7 @@ func (cs *ContentService) CreateResource(api *fs.Resource) {
 			Delete: "/:id",
 			Args:   fs.Args{"id": fs.CreateArg(fs.TypeString, "The content ID")},
 		}))
+	cs.addVersionResources(content)
 }
 
 // model returns the model of a schema in the URL.

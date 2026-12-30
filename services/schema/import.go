@@ -62,10 +62,24 @@ func (ss *SchemaService) Import(c fs.Context, _ any) (fs.Map, error) {
 		if err := ss.checkWriteAccess(c, nil, s, nil, nil); err != nil {
 			return nil, err
 		}
+		if err := ss.checkVersionKeys(c, s); err != nil {
+			return nil, err
+		}
 		if exists, err := ss.store().Has(c, name); err != nil {
 			return nil, errors.InternalServerError().Wrap(err)
 		} else if exists {
 			return nil, errors.BadRequest("schema already exists in current system")
+		}
+	}
+
+	withVersions := []*schema.Schema{}
+	for _, s := range newSchemas {
+		hasVersions, err := ss.setVersionKeys(c, s)
+		if err != nil {
+			return nil, err
+		}
+		if hasVersions {
+			withVersions = append(withVersions, s)
 		}
 	}
 
@@ -92,6 +106,9 @@ func (ss *SchemaService) Import(c fs.Context, _ any) (fs.Map, error) {
 		return nil, err
 	}
 
+	for _, s := range withVersions {
+		warnAboutOldVersions(c, s)
+	}
 	WarnInvalidDefaults(c.Logger(), ss.app.DB(), slices.Collect(maps.Values(newSchemas))...)
 
 	return fs.Map{"message": "Schema imported"}, nil

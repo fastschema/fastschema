@@ -35,6 +35,8 @@ var systemTables = map[string]systemTable{
 	fs.APIKeySchema:     {}, // with the hashes of the keys
 	fs.WebhookSchema:    {}, // with the encrypted secrets
 	fs.AuthIssuerSchema: {}, // the accounts of a provider belong to it
+
+	fs.ContentVersionSchema: {}, // they refer to records by table and ID, which stay the same
 	// When a job has run, but not that an instance runs it now.
 	fs.PluginJobSchema: {reset: map[string]any{"lease": "", "lease_until": int64(0)}},
 

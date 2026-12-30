@@ -413,6 +413,7 @@ func (d *Adapter) CreateModel(s *schema.Schema, relations ...*schema.Relation) *
 		column := &Column{field: f}
 		if !f.Type.IsRelationType() {
 			entColumn := createEntColumn(f)
+			entColumn.Collation = columnCollation(d.config.Driver, f)
 			m.entTable.Columns = append(m.entTable.Columns, entColumn)
 			column.entColumn = entColumn
 

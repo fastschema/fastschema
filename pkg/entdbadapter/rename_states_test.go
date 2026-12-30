@@ -157,12 +157,15 @@ func (d memoryDriver) Dialect() string { return d.world.dialect }
 
 var quoted = regexp.MustCompile("[`\"]([^`\"]+)[`\"]")
 
-func (d memoryDriver) Query(ctx context.Context, query string, _, v any) error {
+func (d memoryDriver) Query(ctx context.Context, query string, args, v any) error {
 	return d.query(ctx, func() error {
 		rows := &memoryRows{}
 		v.(*entSql.Rows).ColumnScanner = rows
 		if strings.Contains(query, "lower_case_table_names") || strings.Contains(query, "COUNT(*)") {
 			rows.left = 1 // The value is 0. No table for backups exists.
+			return nil
+		}
+		if d.world.histories != nil && rows.find(query, args, d.world.histories) {
 			return nil
 		}
 		names := quoted.FindAllStringSubmatch(query, 2)
@@ -181,11 +184,17 @@ func (d memoryDriver) Query(ctx context.Context, query string, _, v any) error {
 
 type memoryRows struct {
 	entSql.ColumnScanner
-	left int
+	left  int
+	count int // the value, if it is scanned as a number
 }
 
-func (r *memoryRows) Next() bool                 { r.left--; return r.left >= 0 }
-func (r *memoryRows) Scan(v ...any) error        { return nil }
+func (r *memoryRows) Next() bool { r.left--; return r.left >= 0 }
+func (r *memoryRows) Scan(v ...any) error {
+	if number, ok := v[0].(*int); ok {
+		*number = r.count
+	}
+	return nil
+}
 func (r *memoryRows) Columns() ([]string, error) { return []string{"value"}, nil }
 func (r *memoryRows) Close() error               { return nil }
 func (r *memoryRows) Err() error                 { return nil }
@@ -199,19 +208,28 @@ func (d memoryDriver) Tx(ctx context.Context) (dialect.Tx, error) {
 		if d.open != nil {
 			tables = d.open.tables // PostgreSQL has only a warning for this BEGIN.
 		}
-		return &memoryTx{memoryDriver: d, ctx: ctx, tables: tables}, nil
+		found := maps.Clone(d.world.histories)
+		if d.open != nil {
+			found = d.open.histories
+		}
+		return &memoryTx{memoryDriver: d, ctx: ctx, tables: tables, histories: found}, nil
 	})
 }
 
 type memoryTx struct {
 	memoryDriver
-	ctx    context.Context
-	tables content
+	ctx       context.Context
+	tables    content
+	histories histories
 }
 
 func (tx *memoryTx) Exec(ctx context.Context, statement string, _, _ any) error {
 	return tx.query(ctx, func() error {
+		if ok, err := tx.histories.exec(statement); ok {
+			return err
+		}
 		if tx.Dialect() == dialect.MySQL {
+			tx.world.histories = maps.Clone(tx.histories) // This statement commits the ones before it.
 			return tx.world.tables.exec(statement)
 		}
 		return tx.tables.execWithShortNames(statement)
@@ -224,6 +242,7 @@ func (tx *memoryTx) Commit() error {
 		tx.open = tx
 	}
 	return tx.query(tx.ctx, func() error {
+		tx.world.histories = maps.Clone(tx.histories)
 		if tx.Dialect() != dialect.MySQL {
 			tx.world.tables = tx.tables
 		}
@@ -269,14 +288,18 @@ func (a memoryAtlas) PlanChanges(
 	_ context.Context, _ string, changes []atlasSchema.Change, _ ...atlasMigrate.PlanOption,
 ) (*atlasMigrate.Plan, error) {
 	plan := &atlasMigrate.Plan{}
-	for _, item := range renamesOf(changes) {
-		text := func(from, to string) string {
-			if item.Type == "table" {
-				return "rename table|" + from + "|" + to
+	for _, change := range changes {
+		for _, item := range renamesOf([]atlasSchema.Change{change}) {
+			text := func(from, to string) string {
+				if item.Type == "table" {
+					return "rename table|" + from + "|" + to
+				}
+				return "rename column|" + item.SchemaNamespace + "|" + from + "|" + to
 			}
-			return "rename column|" + item.SchemaNamespace + "|" + from + "|" + to
+			plan.Changes = append(plan.Changes, &atlasMigrate.Change{
+				Cmd: text(item.From, item.To), Reverse: text(item.To, item.From), Source: change,
+			})
 		}
-		plan.Changes = append(plan.Changes, &atlasMigrate.Change{Cmd: text(item.From, item.To), Reverse: text(item.To, item.From)})
 	}
 	return plan, nil
 }
@@ -299,6 +322,8 @@ type world struct {
 	server  string // mysql, mariadb or postgres
 	dialect string
 	tables  content
+	// histories is nil if the database has no table for versions.
+	histories histories
 
 	row     db.RenameState
 	ended   bool   // the row is not pending anymore
@@ -313,7 +338,7 @@ type world struct {
 }
 
 func (w *world) key() string {
-	return fmt.Sprint(w.tables, "|", describe(w.row), w.ended, "|", w.process, describe(w.memory), w.rough, w.older)
+	return fmt.Sprint(w.tables, "|", w.histories, describe(w.row), w.ended, "|", w.process, describe(w.memory), w.rough, w.older)
 }
 
 func describe(state db.RenameState) string {
@@ -323,6 +348,7 @@ func describe(state db.RenameState) string {
 func (w *world) clone(step string) *world {
 	next := *w
 	next.tables, next.log, next.path = w.tables.clone(), nil, append(slices.Clone(w.path), step)
+	next.histories = maps.Clone(w.histories)
 	return &next
 }
 

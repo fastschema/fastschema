@@ -15,6 +15,7 @@ import (
 	roleservice "github.com/fastschema/fastschema/services/role"
 	schemaservice "github.com/fastschema/fastschema/services/schema"
 	toolservice "github.com/fastschema/fastschema/services/tool"
+	versionservice "github.com/fastschema/fastschema/services/version"
 	webhookservice "github.com/fastschema/fastschema/services/webhook"
 )
 
@@ -30,6 +31,7 @@ type Webhook = webhookservice.WebhookService
 type Job = jobservice.JobService
 type MCP = mcpservice.MCPService
 type Backup = backupservice.BackupService
+type Version = versionservice.VersionService
 
 type Services struct {
 	file     *File
@@ -44,10 +46,11 @@ type Services struct {
 	job      *Job
 	mcp      *MCP
 	backup   *Backup
+	version  *Version
 }
 
 type ServiceType interface {
-	File | Role | Schema | Content | Tool | Auth | Realtime | Activity | Webhook | Job | MCP | Backup
+	File | Role | Schema | Content | Tool | Auth | Realtime | Activity | Webhook | Job | MCP | Backup | Version
 }
 
 type ServicesProvider interface {
@@ -88,6 +91,8 @@ func Get[T ServiceType](app any) (*T, error) {
 		return any(services.MCP()).(*T), nil
 	case *backupservice.BackupService:
 		return any(services.Backup()).(*T), nil
+	case *versionservice.VersionService:
+		return any(services.Version()).(*T), nil
 	}
 
 	return nil, errors.New("service not found")
@@ -95,12 +100,17 @@ func Get[T ServiceType](app any) (*T, error) {
 
 func New(app fs.App) *Services {
 	auth := authservice.New(app)
+	version := versionservice.New(app)
+	content := contentservice.New(app)
+	content.UseVersions(version)
+	schema := schemaservice.New(app)
+	schema.UseVersions(version)
 
 	return &Services{
 		file:     fileservice.New(app),
 		role:     roleservice.New(app),
-		schema:   schemaservice.New(app),
-		content:  contentservice.New(app),
+		schema:   schema,
+		content:  content,
 		tool:     toolservice.New(app),
 		auth:     auth,
 		realtime: realtimeservice.New(app),
@@ -109,6 +119,7 @@ func New(app fs.App) *Services {
 		job:      jobservice.New(app),
 		mcp:      mcpservice.New(app, auth),
 		backup:   backupservice.New(app),
+		version:  version,
 	}
 }
 
@@ -158,4 +169,8 @@ func (s *Services) MCP() *mcpservice.MCPService {
 
 func (s *Services) Backup() *backupservice.BackupService {
 	return s.backup
+}
+
+func (s *Services) Version() *versionservice.VersionService {
+	return s.version
 }

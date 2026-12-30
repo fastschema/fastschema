@@ -21,7 +21,7 @@ func (m *Mutation) Delete(ctx context.Context) (affected int, err error) {
 	recorders := m.recorders(db.MutationDelete)
 	if m.client != nil {
 		hooks = m.client.Hooks()
-		if len(hooks.PostDBDelete) > 0 || len(recorders) > 0 {
+		if len(hooks.PostDBDelete) > 0 || needOriginals(recorders) {
 			originalEntities, err = m.model.Query(*m.predicates...).Get(ctx)
 			if err != nil {
 				return 0, err
@@ -90,7 +90,7 @@ func (m *Mutation) Delete(ctx context.Context) (affected int, err error) {
 	affected, err = m.record(ctx, recorders, &db.RecordedMutation{
 		Action:    db.MutationDelete,
 		Originals: recordedOriginals,
-	}, func(driver dialect.Driver) (int, error) {
+	}, deleteSpec.Predicate, func(driver dialect.Driver) (int, error) {
 		return sqlgraph.DeleteNodes(ctx, driver, deleteSpec)
 	})
 	if err != nil {
