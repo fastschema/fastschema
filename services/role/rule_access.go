@@ -24,6 +24,13 @@ func checkRuleAccess(c fs.Context, role *fs.Role, data *entity.Entity) error {
 		return errors.Forbidden("Only root users can change the rule of a role")
 	}
 
+	// A block has the IDs of permissions, which can belong to other roles.
+	for _, name := range []string{"$set", "$add", "$clear"} {
+		if block, ok := data.Get(name).(*entity.Entity); ok && block.Get("permissions") != nil {
+			return errors.Forbidden("Only root users can use %s for the permissions of a role", name)
+		}
+	}
+
 	currentValues := make(map[string]string, len(role.Permissions))
 	for _, permission := range role.Permissions {
 		currentValues[permission.Resource] = permission.Value

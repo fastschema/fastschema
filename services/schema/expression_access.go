@@ -24,7 +24,7 @@ func checkExpressionAccess(c fs.Context, current, updated *schema.Schema, rename
 
 		currentField := &schema.Field{}
 		if current != nil {
-			if existing := findCurrentField(current, field.Name, renamed); existing != nil {
+			if existing := findCurrentField(current, updated, field.Name, renamed); existing != nil {
 				currentField = existing
 			}
 		}
@@ -38,15 +38,21 @@ func checkExpressionAccess(c fs.Context, current, updated *schema.Schema, rename
 }
 
 // findCurrentField returns the field before an update, which can have another name.
-func findCurrentField(current *schema.Schema, name string, renamed []*db.RenameItem) *schema.Field {
-	if field := current.Field(name); field != nil {
-		return field
+// Names can also be exchanged, so a rename counts before a field with the same name.
+func findCurrentField(current, updated *schema.Schema, name string, renamed []*db.RenameItem) *schema.Field {
+	for _, item := range renamed {
+		if item == nil || item.To != name || !current.HasField(item.From) {
+			continue
+		}
+
+		// The old name must be free, or used by another renamed field.
+		reused := utils.Find(renamed, func(other *db.RenameItem) bool {
+			return other != nil && other.To == item.From && current.HasField(other.From)
+		}) != nil
+		if reused || !updated.HasField(item.From) {
+			return current.Field(item.From)
+		}
 	}
 
-	rename := utils.Find(renamed, func(item *db.RenameItem) bool { return item != nil && item.To == name })
-	if rename == nil {
-		return nil
-	}
-
-	return current.Field(rename.From)
+	return current.Field(name)
 }

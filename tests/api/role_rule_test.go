@@ -37,11 +37,13 @@ func TestOnlyRootChangesRules(t *testing.T) {
 	}
 	withRules := createRole("with rules", roleRule, permissionRule)
 	plain := createRole("plain", "", "allow")
+	withRule := utils.Must(db.Builder[*fs.Permission](app.db).Where(db.EQ("value", permissionRule)).First(ctx))
+	moved := object{"permissions": []object{{"id": withRule.ID}}}
 
 	state := func() string {
 		return string(utils.Must(json.Marshal([]any{
 			utils.Must(db.Builder[*fs.Role](app.db).Select("id", "name", "rule").Order("id").Get(ctx)),
-			utils.Must(db.Builder[*fs.Permission](app.db).Select("id", "resource", "value").Order("id").Get(ctx)),
+			utils.Must(db.Builder[*fs.Permission](app.db).Select("id", "resource", "value", "role_id").Order("id").Get(ctx)),
 		})))
 	}
 	permissions := func(value any) []object { return []object{{"resource": "a", "value": value}} }
@@ -70,6 +72,10 @@ func TestOnlyRootChangesRules(t *testing.T) {
 		{"copy a rule to another permission", withRules, object{"permissions": []object{
 			{"resource": "b", "value": permissionRule},
 		}}},
+		{"move a permission in $add", plain, object{"$add": moved}},
+		{"move a permission in $set", plain, object{"$set": moved}},
+		{"remove a permission in $clear", withRules, object{"$clear": moved}},
+		{"create with the permission of another role", "", object{"name": "new", "$add": moved}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			before := state()
