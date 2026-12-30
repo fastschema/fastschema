@@ -64,11 +64,15 @@ func TestMeasure(t *testing.T) {
 			}
 		}
 		for _, name := range names {
+			total := time.Duration(0)
+			for _, duration := range single[name] {
+				total += duration
+			}
 			slices.Sort(single[name])
 			slices.Sort(bulk[name])
-			t.Logf("MEASURE %s %s: update median %s, update of %d records fastest %s median %s", d.name,
+			t.Logf("MEASURE %s %s: update median %s average %s, update of %d records fastest %s median %s", d.name,
 				map[string]string{"plain": "without versions", "note": "with versions"}[name],
-				single[name][updates/2].Round(10*time.Microsecond), measuredRecords,
+				single[name][updates/2].Round(10*time.Microsecond), (total / updates).Round(10*time.Microsecond), measuredRecords,
 				bulk[name][0].Round(time.Millisecond), bulk[name][rounds/2].Round(time.Millisecond))
 		}
 		t.Logf("MEASURE %s size: %s", d.name, a.size())
