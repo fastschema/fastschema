@@ -17,6 +17,7 @@ import (
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
+	u "github.com/fastschema/fastschema/pkg/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -247,6 +248,39 @@ func TestKilledDuringAChain(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The version has to say that the field was removed, because a restart completes the change.
+func TestKilledDuringTheRemovalOfAField(t *testing.T) {
+	onEachKind(t, func(t *testing.T, d *target) {
+		before, after := textFields("note", "a", "b"+required), textFields("note", "b")
+		dir := appDir(t, map[string]string{"note": before})
+		a, completed := d.start(t, dir, "database"), 0
+		for step := int64(1); ; step++ {
+			a.add("note", "title", "first", "a", "a", "b", "b")
+			a.stop()
+			killed := d.runUntil(t, processInput{Dir: dir, Schema: after, Fields: []string{"a", "b"}, Step: step})
+			if last := d.status(t, dir, "database").Last; last != nil && last.State == "pending" {
+				completed++
+				d.expireLease(t)
+			}
+			a = d.start(t, dir, "database")
+			if u.Must(a.SchemaBuilder().Schema("note")).HasField("a") {
+				require.Equal(t, "a=a b=b", a.content("notes"), "step %d", step)
+			} else {
+				require.Equal(t, "b=a b_old_1=b", a.content("notes"), "step %d: %s", step, a.logs())
+				require.NoError(t, a.tryToAdd("note", "second"), "step %d", step)
+			}
+			if !killed {
+				break
+			}
+			_, err := a.Services().Schema().Delete(a.request("note"), nil)
+			require.NoError(t, err)
+			d.exec(t, "DROP TABLE notes")
+			require.NoError(t, a.create(before))
+		}
+		assert.Positive(t, completed)
+	})
 }
 
 // Relations have a table of their own, which is renamed with the field and set aside when
