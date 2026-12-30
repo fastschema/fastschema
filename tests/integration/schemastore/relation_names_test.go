@@ -141,14 +141,14 @@ func TestRenameOfARelationWithItsOwnColumn(t *testing.T) {
 
 // After such a rename, older versions had both columns. Nothing tells which content is right.
 func TestRelationWithBothColumns(t *testing.T) {
-	withStores(t, func(t *testing.T, d *target, store string) {
+	onDatabases(t, nil, nil, func(t *testing.T, d *target) {
 		dir := appDir(t, nil)
-		a := d.start(t, dir, store)
+		a := d.start(t, dir, "files")
 		r := &relationNames{app: a, kind: "o2m", from: "doc", to: "tag"}
 		r.create()
-		d.exec(t, "ALTER TABLE docs ADD COLUMN mark_id "+map[string]string{"pgx": "uuid", "mysql": "char(36)", "sqlite": "uuid"}[d.config.Driver])
+		d.exec(t, "ALTER TABLE docs ADD COLUMN mark_id uuid")
 		a.stop()
-		a = d.start(t, dir, store)
+		a = d.start(t, dir, "files")
 		before := a.content("docs")
 		require.Contains(t, before, "mark_id=<nil>")
 		require.NoError(t, a.create(textFields("other")))

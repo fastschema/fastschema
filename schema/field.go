@@ -239,10 +239,14 @@ func (f *Field) mergeGenerated(generated *Field) {
 	MergeFields(f, generated)
 }
 
+// IsGenerated reports whether only the system has made the field, like the column of a relation
+// that the schema does not declare.
+func (f *Field) IsGenerated() bool { return f.IsSystemField && f.declared == nil }
+
 // KeepDeclaration prepares a field that replaces the current one. If that was merged with a
 // generated field, what came from there is not a change of the declaration.
 func (f *Field) KeepDeclaration(current *Field) {
-	f.IsSystemField = current.IsSystemField && current.declared == nil
+	f.IsSystemField = current.IsGenerated()
 	if current.declared == nil {
 		return
 	}

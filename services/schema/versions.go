@@ -65,7 +65,7 @@ func excludedFields(asked []string, current, updated *schema.Schema, renames []*
 		}) {
 			for _, name := range names {
 				// A client can send the generated column back.
-				if former := updated.Field(name); former != nil && !former.IsSystemField {
+				if former := updated.Field(name); former != nil && !former.IsGenerated() {
 					add(name)
 				}
 			}

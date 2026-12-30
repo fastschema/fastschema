@@ -257,7 +257,7 @@ func (su *SchemaUpdate) completeRepeatedRenames() {
 		}
 		// A client can send the generated column with its former name. It is not a new field.
 		data.Fields = utils.Filter(data.Fields, func(field *schema.Field) bool {
-			return !field.IsSystemField || su.currentSchema.HasField(field.Name)
+			return !field.IsGenerated() || su.currentSchema.HasField(field.Name)
 		})
 
 		// For a relation of the schema with itself, the first request can have the other side with
