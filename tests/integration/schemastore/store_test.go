@@ -3,18 +3,20 @@ package schemastore
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/fastschema/fastschema"
 	"github.com/fastschema/fastschema/fs"
+	h "github.com/fastschema/fastschema/tests/integration/helpers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 // Only the database is needed to get the schemas and the content back.
 func TestRestoreIntoAnEmptyDirectory(t *testing.T) {
-	onAllDatabases(t, func(t *testing.T, d *target) {
+	onServers(t, slices.Concat(h.MysqlConfigs, h.PostgresConfigs), h.EmptyDatabase, func(t *testing.T, d *target) {
 		userJSON := `{"name": "user", "namespace": "users", "label_field": "username", "fields": [
 			{"type": "string", "name": "nickname", "label": "Nickname", "optional": true}]}`
 		dir := appDir(t, map[string]string{"note": noteJSON, "user": userJSON})
@@ -62,7 +64,7 @@ func read(t *testing.T, dir, name string) []byte {
 
 // The default mode has a copy in the database, which only the export reads.
 func TestRestoreWithFiles(t *testing.T) {
-	onAllDatabases(t, func(t *testing.T, d *target) {
+	onEachKind(t, func(t *testing.T, d *target) {
 		dir := appDir(t, map[string]string{"note": noteJSON})
 		a := d.start(t, dir, "files")
 		a.add("note", "title", "first")
@@ -98,7 +100,7 @@ func TestRestoreWithFiles(t *testing.T) {
 }
 
 func TestChangeOfTheStore(t *testing.T) {
-	onAllDatabases(t, func(t *testing.T, d *target) {
+	onEachKind(t, func(t *testing.T, d *target) {
 		dir := appDir(t, map[string]string{"note": noteJSON})
 		d.start(t, dir, "files").stop()
 

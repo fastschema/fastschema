@@ -25,7 +25,7 @@ func (u *upload) Files() ([]*fs.File, error) {
 func TestInvalidDefaults(t *testing.T) {
 	for _, store := range []string{"files", "database"} {
 		t.Run(store, func(t *testing.T) {
-			onAllDatabases(t, func(t *testing.T, d *target) {
+			onEachKind(t, func(t *testing.T, d *target) {
 				values := map[string][3]string{ // A database refuses other values itself.
 					"sqlite": {"bool", `"yes"`, `"no"`}, "mysql": {"bool", "5", "6"}, "pgx": {"float64", `"NaN"`, `"Infinity"`},
 				}[d.config.Driver]

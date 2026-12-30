@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -26,8 +24,6 @@ import (
 	"github.com/fastschema/fastschema/schema"
 	schemaservice "github.com/fastschema/fastschema/services/schema"
 	h "github.com/fastschema/fastschema/tests/integration/helpers"
-	"github.com/google/uuid"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -41,9 +37,10 @@ const noteJSON = `{
 
 const tagJSON = `{"name": "tag", "namespace": "tags", "label_field": "name", "fields": [{"type": "string", "name": "name", "label": "Name"}]}`
 
-// target is an empty database.
+// target is a database without records.
 type target struct {
 	name   string
+	server h.DBConfig
 	config db.Config
 }
 
@@ -55,84 +52,48 @@ var (
 	running = make(chan struct{}, 16)
 )
 
-// onAllDatabases runs the test with an empty database on every server.
+type createDatabase func(t *testing.T, server h.DBConfig) db.Config
+
+// onAllDatabases runs the test on every server: a change that is a success, one that fails, two
+// servers at the same time, and what else depends on the version, see h.Newest. The database
+// has the tables of an app, but no records, see h.AppDatabase.
 func onAllDatabases(t *testing.T, test func(t *testing.T, d *target)) {
 	t.Helper()
-	onDatabases(t, h.MysqlConfigs, h.PostgresConfigs, test)
+	onServers(t, slices.Concat(h.MysqlConfigs, h.PostgresConfigs), h.AppDatabase, test)
 }
 
-// onEachKind uses one version of each kind of server, the newest. It is for the tests that
-// repeat a change for many of its statements or wait for a time: with all versions, they
-// would need more time than a package has.
+// onEachKind uses the newest version of each kind of server. It is for the tests of the logic,
+// such as those that repeat a change with a failure at each of its statements.
 func onEachKind(t *testing.T, test func(t *testing.T, d *target)) {
 	t.Helper()
-	onDatabases(t, newest(h.MysqlConfigs), newest(h.PostgresConfigs), test)
+	onServers(t, eachKind(), h.AppDatabase, test)
 }
 
-func newest(servers []h.DBConfig) []h.DBConfig {
-	kinds := map[string]h.DBConfig{}
-	for _, server := range servers {
-		kinds[strings.TrimRight(server.Name, "0123456789")] = server
-	}
-	return slices.Collect(maps.Values(kinds))
+func eachKind() []h.DBConfig {
+	return slices.Concat(h.Newest(h.MysqlConfigs), h.Newest(h.PostgresConfigs))
 }
 
-func onDatabases(t *testing.T, mysql, postgres []h.DBConfig, test func(t *testing.T, d *target)) {
+// onServers runs the test with SQLite and these servers. SQLite has an empty database.
+func onServers(t *testing.T, servers []h.DBConfig, create createDatabase, test func(t *testing.T, d *target)) {
 	t.Helper()
 	t.Parallel()
-	run := func(name string, create func(t *testing.T) db.Config) {
-		t.Run(name, func(t *testing.T) {
+	run := func(server h.DBConfig, create createDatabase) {
+		t.Run(server.Name, func(t *testing.T) {
 			t.Parallel()
-			slot, _ := slots.LoadOrStore(name, make(chan struct{}, 5))
+			slot, _ := slots.LoadOrStore(server.Name, make(chan struct{}, 5))
 			slot.(chan struct{}) <- struct{}{}
 			running <- struct{}{}
 			t.Cleanup(func() { <-running; <-slot.(chan struct{}) })
-			test(t, &target{name: name, config: create(t)})
+			test(t, &target{name: server.Name, server: server, config: create(t, server)})
 		})
 	}
 
-	run("sqlite", func(t *testing.T) db.Config {
+	run(h.DBConfig{Name: "sqlite"}, func(t *testing.T, _ h.DBConfig) db.Config {
 		return db.Config{Driver: "sqlite", Name: filepath.Join(t.TempDir(), "schemas.db")}
 	})
-	for _, server := range mysql {
-		run(server.Name, func(t *testing.T) db.Config {
-			return newDatabase(t, db.Config{
-				Driver: "mysql", Name: "mysql", User: "root", Pass: "123", Host: "127.0.0.1", Port: strconv.Itoa(server.Port),
-			}, " CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
-		})
+	for _, server := range servers {
+		run(server, create)
 	}
-	for _, server := range postgres {
-		run(server.Name, func(t *testing.T) db.Config {
-			return newDatabase(t, db.Config{
-				Driver: "pgx", Name: "postgres", User: "postgres", Pass: "123", Host: "127.0.0.1", Port: strconv.Itoa(server.Port),
-			}, "")
-		})
-	}
-}
-
-// newDatabase creates a database that no other test has, and removes it after the test. The
-// host is an address: with "localhost", every connection to PostgreSQL is much slower on
-// Windows.
-func newDatabase(t *testing.T, server db.Config, options string) db.Config {
-	t.Helper()
-	config := server
-	config.Name = "fastschema_schemastore_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	exec := func(statements ...string) {
-		admin := (&target{config: server}).connect(t)
-		defer admin.Close()
-		for _, statement := range statements {
-			_, err := admin.DB().Exec(statement)
-			assert.NoError(t, err, statement)
-		}
-	}
-	exec("CREATE DATABASE " + config.Name + options)
-	t.Cleanup(func() {
-		if config.Driver == "pgx" { // Older versions cannot do it with DROP DATABASE.
-			exec("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '" + config.Name + "'")
-		}
-		exec("DROP DATABASE " + config.Name)
-	})
-	return config
 }
 
 // appDir returns a directory for an app with these schema files.

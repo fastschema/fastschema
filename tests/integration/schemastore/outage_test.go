@@ -9,6 +9,7 @@ import (
 	"github.com/fastschema/fastschema"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/utils"
+	h "github.com/fastschema/fastschema/tests/integration/helpers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -109,7 +110,7 @@ func (a *app) waitForServer() {
 
 // A table can be missing for other reasons. The warning must not depend on a failed change.
 func TestMissingTableAtTheStart(t *testing.T) {
-	onEachKind(t, func(t *testing.T, d *target) {
+	onServers(t, eachKind(), h.EmptyDatabase, func(t *testing.T, d *target) {
 		dir := appDir(t, map[string]string{"note": noteJSON})
 		a := d.start(t, dir, "files")
 		assert.NotContains(t, a.logs(), "created empty now", "the first start")

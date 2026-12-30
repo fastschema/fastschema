@@ -1,6 +1,7 @@
 package schemastore
 
 import (
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
@@ -22,11 +23,11 @@ import (
 // them has one of the stores.
 func withStores(t *testing.T, test func(t *testing.T, d *target, store string)) {
 	for store, kind := range map[string]string{"files": "mariadb", "database": "mysql"} {
-		servers := slices.DeleteFunc(newest(h.MysqlConfigs), func(server h.DBConfig) bool {
-			return !strings.HasPrefix(server.Name, kind)
+		servers := slices.DeleteFunc(eachKind(), func(server h.DBConfig) bool {
+			return h.IsMySQLFamily(server.Name) && !strings.HasPrefix(server.Name, kind)
 		})
 		t.Run(store, func(t *testing.T) {
-			onDatabases(t, servers, newest(h.PostgresConfigs), func(t *testing.T, d *target) { test(t, d, store) })
+			onServers(t, servers, h.AppDatabase, func(t *testing.T, d *target) { test(t, d, store) })
 		})
 	}
 }
@@ -222,21 +223,20 @@ func TestUndoWithoutAConnection(t *testing.T) {
 	for i, name := range slices.Sorted(maps.Keys(undoCases)) {
 		c := undoCases[name]
 		t.Run(name, func(t *testing.T) {
-			onEachKind(t, func(t *testing.T, d *target) {
+			each := func(t *testing.T, server h.DBConfig) (none db.Config) { return none }
+			onServers(t, eachKind(), each, func(t *testing.T, d *target) {
 				if d.name == "sqlite" {
 					t.Skip("it has no server")
 				}
-				admin := d.connect(t)
-				defer admin.Close()
 				ended, at, stride := 0, int64(1+i%4), int64(4)
-				if d.config.Driver == "mysql" { // MySQL and MariaDB get the same statements.
+				if h.IsMySQLFamily(d.name) { // MySQL and MariaDB get the same statements.
 					stride = 8
 					at += utils.If[int64](strings.HasPrefix(d.name, "mariadb"), 4, 0)
 				}
-				for reached := true; reached; at += stride {
-					for _, table := range tablesOf(t, admin) {
-						dropTable(t, admin, table)
-					}
+				round := func(t *testing.T) (reached bool) {
+					d := &target{name: d.name, config: h.AppDatabase(t, d.server)}
+					admin := d.connect(t)
+					defer admin.Close()
 					log := &killer{MockLogger: logger.CreateMockLogger(true), at: at, act: func() { endOtherConnections(t, admin) }}
 					a := c.start(t, d, appDir(t, map[string]string{"tag": tagJSON}), "database", func(config *fs.Config) {
 						config.Logger, config.DBConfig.LogQueries, config.DBConfig.Logger = log, true, log
@@ -263,43 +263,16 @@ func TestUndoWithoutAConnection(t *testing.T) {
 						}
 						at += stride
 					}
-					reached = log.step.Load() >= at
 					a.stop()
+					return log.step.Load() >= at
+				}
+				for reached := true; reached; at += stride {
+					reached = false
+					t.Run(fmt.Sprint(at), func(t *testing.T) { reached = round(t) })
 				}
 				assert.Positive(t, ended)
 			})
 		})
-	}
-}
-
-func tablesOf(t *testing.T, client db.Client) []string {
-	t.Helper()
-	schema := map[string]string{"mysql": "DATABASE()", "postgres": "CURRENT_SCHEMA()"}[client.Dialect()]
-	rows, err := client.DB().Query("SELECT table_name FROM information_schema.tables WHERE table_schema = " + schema)
-	require.NoError(t, err)
-	defer rows.Close()
-	names := []string{}
-	for rows.Next() {
-		name := ""
-		require.NoError(t, rows.Scan(&name))
-		names = append(names, name)
-	}
-	require.NoError(t, rows.Err())
-	return names
-}
-
-func dropTable(t *testing.T, client db.Client, name string) {
-	t.Helper()
-	statements := []string{`DROP TABLE "` + name + `" CASCADE`}
-	if client.Dialect() == "mysql" {
-		statements = []string{"SET FOREIGN_KEY_CHECKS = 0", "DROP TABLE `" + name + "`", "SET FOREIGN_KEY_CHECKS = 1"}
-	}
-	conn, err := client.DB().Conn(t.Context())
-	require.NoError(t, err)
-	defer conn.Close()
-	for _, statement := range statements {
-		_, err := conn.ExecContext(t.Context(), statement)
-		require.NoError(t, err)
 	}
 }
 

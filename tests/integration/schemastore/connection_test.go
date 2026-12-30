@@ -97,7 +97,7 @@ func endOtherConnections(t *testing.T, admin db.Client) {
 func TestSettingsAfterTheRequestHasEnded(t *testing.T) {
 	for _, store := range []string{"files", "database"} {
 		t.Run(store, func(t *testing.T) {
-			onDatabases(t, nil, nil, func(t *testing.T, d *target) {
+			onServers(t, nil, nil, func(t *testing.T, d *target) {
 				log := &killer{MockLogger: logger.CreateMockLogger(true)}
 				a := d.start(t, appDir(t, nil), store, func(config *fs.Config) {
 					config.Logger, config.DBConfig.LogQueries, config.DBConfig.Logger = log, true, log

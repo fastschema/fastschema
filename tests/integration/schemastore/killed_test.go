@@ -18,6 +18,7 @@ import (
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
 	u "github.com/fastschema/fastschema/pkg/utils"
+	h "github.com/fastschema/fastschema/tests/integration/helpers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -26,19 +27,16 @@ const processEnv = "SCHEMA_STORE_TEST_PROCESS"
 
 // TestMain is also the process that is killed.
 func TestMain(m *testing.M) {
-	for _, name := range []string{"MAIL", "AUTH", "STORAGE", "APP_DIR", "DB_DRIVER", "DB_MIGRATION_MODE", "SCHEMA_STORE", "SCHEMA_KEEP_VERSIONS"} {
-		_ = os.Unsetenv(name)
-	}
 	if input := os.Getenv(processEnv); input != "" {
 		testing.Init()
 		os.Exit(runProcess(input))
 	}
-	// The tests limit themselves, see onDatabases.
+	// The tests limit themselves, see onServers.
 	flag.Parse()
 	if err := flag.Set("test.parallel", "1000"); err != nil {
 		panic(err)
 	}
-	os.Exit(m.Run())
+	os.Exit(h.Run(m))
 }
 
 type processInput struct {
@@ -362,7 +360,7 @@ func (d *target) expireLease(t *testing.T) {
 
 // The first start creates all tables, so only some steps are tried.
 func TestKilledDuringTheFirstStart(t *testing.T) {
-	onEachKind(t, func(t *testing.T, d *target) {
+	onServers(t, eachKind(), h.EmptyDatabase, func(t *testing.T, d *target) {
 		dir := appDir(t, map[string]string{"note": noteJSON})
 		tries := 0
 		for step := int64(1); d.runUntil(t, processInput{Dir: dir, Step: step}); step += 5 {
