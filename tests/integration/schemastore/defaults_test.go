@@ -23,6 +23,7 @@ func (u *upload) Files() ([]*fs.File, error) {
 // New schemas with a default that cannot be read are refused, the ones that exist only get a
 // warning. That does not depend on the place of the schemas.
 func TestInvalidDefaults(t *testing.T) {
+	t.Parallel()
 	for _, store := range []string{"files", "database"} {
 		t.Run(store, func(t *testing.T) {
 			onEachKind(t, func(t *testing.T, d *target) {

@@ -188,6 +188,7 @@ func TestKilledDuringAChange(t *testing.T) {
 // Fields that get the name of another field. The names cannot show whether an exchange was
 // done, so then the app has to say it.
 func TestKilledDuringAChain(t *testing.T) {
+	t.Parallel()
 	for name, fields := range map[string][2][]string{ // the changes there and back
 		"chain": {{"title", "body", "body", "extra"}, {"body", "title", "extra", "body"}},
 		"swap":  {{"title", "body", "body", "title"}, {"title", "body", "body", "title"}},
@@ -254,7 +255,7 @@ func TestKilledDuringTheRemovalOfAField(t *testing.T) {
 		before, after := textFields("note", "a", "b"+required), textFields("note", "b")
 		dir := appDir(t, map[string]string{"note": before})
 		a, completed := d.start(t, dir, "database"), 0
-		for step := int64(1); ; step++ {
+		for step, stride := d.steps(); ; step += stride {
 			a.add("note", "title", "first", "a", "a", "b", "b")
 			a.stop()
 			killed := d.runUntil(t, processInput{Dir: dir, Schema: after, Fields: []string{"a", "b"}, Step: step})

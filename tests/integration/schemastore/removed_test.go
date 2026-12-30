@@ -25,6 +25,7 @@ func (a *app) tryToAdd(name, title string) error {
 
 // New records do not have the column of a removed field, which stays with its content.
 func TestNewRecordsAfterTheRemovalOfARequiredField(t *testing.T) {
+	t.Parallel()
 	withStores(t, func(t *testing.T, d *target, store string) {
 		a := d.start(t, appDir(t, map[string]string{"tag": tagJSON}), store)
 		number := `{"type": "int", "name": "size", "label": "Size"}`
@@ -76,6 +77,7 @@ func (a *app) record(schema, name string) *entity.Entity {
 
 // After a failed change, the field is required in the database as before.
 func TestRequiredFieldAfterAFailedRemoval(t *testing.T) {
+	t.Parallel()
 	withStores(t, func(t *testing.T, d *target, store string) {
 		a := d.start(t, appDir(t, map[string]string{"tag": tagJSON}), store)
 		require.NoError(t, a.create(textFields("note", "a", "b"+required)))
@@ -164,6 +166,7 @@ func TestNewFieldWithTheNameOfARemovedField(t *testing.T) {
 // An app can have a relation with the table of a schema from its files. The table still belongs
 // to the schema if the relation is removed.
 func TestRemovedRelationWithTheTableOfASchema(t *testing.T) {
+	t.Parallel()
 	withStores(t, func(t *testing.T, d *target, store string) {
 		dir := appDir(t, map[string]string{"cat": textFields("cat")})
 		a := d.start(t, dir, "files")

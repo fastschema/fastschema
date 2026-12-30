@@ -12,6 +12,7 @@ import (
 
 // PostgreSQL cuts names after 63 bytes, so a rename to a longer one is refused.
 func TestRenamesToLongNames(t *testing.T) {
+	t.Parallel()
 	withStores(t, func(t *testing.T, d *target, store string) {
 		dir := appDir(t, nil)
 		a := d.start(t, dir, store)
@@ -43,6 +44,7 @@ func TestRenamesToLongNames(t *testing.T) {
 
 // A new name that PostgreSQL would cut is refused before anything is changed.
 func TestNewLongNames(t *testing.T) {
+	t.Parallel()
 	withStores(t, func(t *testing.T, d *target, store string) {
 		if d.config.Driver != "pgx" {
 			t.Skip("only PostgreSQL cuts names")
@@ -90,6 +92,7 @@ func TestNewLongNames(t *testing.T) {
 }
 
 func TestNamesThatAreTheSameAfterTheyAreCut(t *testing.T) {
+	t.Parallel()
 	withStores(t, func(t *testing.T, d *target, store string) {
 		if d.config.Driver != "pgx" {
 			t.Skip("only PostgreSQL cuts names")
@@ -102,6 +105,7 @@ func TestNamesThatAreTheSameAfterTheyAreCut(t *testing.T) {
 
 // A name that is too long can be corrected in an app that has it from the files.
 func TestRenameOfALongName(t *testing.T) {
+	t.Parallel()
 	withStores(t, func(t *testing.T, d *target, store string) {
 		long := strings.Repeat("abcdefghij", 6) + "abcd"
 		dir := appDir(t, map[string]string{"note": textFields("note", long)})

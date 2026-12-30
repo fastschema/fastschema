@@ -159,6 +159,7 @@ func TestResultIsStoredLater(t *testing.T) {
 		go func() { done <- a.update("note", variants()[1], "title", "headline") }()
 		held := <-locked
 		require.NotNil(t, held)
+		d.release()
 		require.NoError(t, <-done, "the tables are changed, so the change is a success")
 		assert.Equal(t, []string{"first"}, a.values("note", "headline"))
 		assert.Equal(t, http.StatusServiceUnavailable, statusOf(a.create(tagJSON)))
@@ -171,6 +172,7 @@ func TestResultIsStoredLater(t *testing.T) {
 // The renames cannot be stored before they are done, after they are done, or before they are
 // undone. An exchange of names looks the same before and after, so only the version shows it.
 func TestRenamesThatCannotBeStored(t *testing.T) {
+	t.Parallel()
 	const later = "storing the renames"
 	optional := strings.Replace(noteJSON, `"label": "Title"`, `"label": "Title", "optional": true`, 1)
 	for name, tt := range map[string]struct {
@@ -204,6 +206,7 @@ func TestRenamesThatCannotBeStored(t *testing.T) {
 						time.AfterFunc(17*time.Second, held.release)
 					}
 				})
+				d.release()
 				log.armed.Store(true)
 				err := a.update("note", tt.after, tt.fields...)
 				require.NotNil(t, held)
@@ -370,6 +373,7 @@ func TestLeaseOfAChange(t *testing.T) {
 			return until
 		}
 		before := lease()
+		d.release()
 		assert.Eventually(t, func() bool { return lease() > before }, 12*time.Second, 100*time.Millisecond)
 		a.stop()
 		assert.Zero(t, lease())

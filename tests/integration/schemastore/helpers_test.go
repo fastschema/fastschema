@@ -42,6 +42,20 @@ type target struct {
 	name   string
 	server h.DBConfig
 	config db.Config
+	// release lets another test use the server. It is for tests that only wait from now on.
+	release func()
+}
+
+// steps returns the first statement at which the server gets a failure, and the distance to the
+// next one. MySQL and MariaDB get the same statements, so each of them has half of the steps.
+func (d *target) steps() (first, stride int64) {
+	switch {
+	case strings.HasPrefix(d.name, "mysql"):
+		return 1, 2
+	case strings.HasPrefix(d.name, "mariadb"):
+		return 2, 2
+	}
+	return 1, 1
 }
 
 // slots limits the tests that use a server at the same time, by the name of the server, and
@@ -83,8 +97,9 @@ func onServers(t *testing.T, servers []h.DBConfig, create createDatabase, test f
 			slot, _ := slots.LoadOrStore(server.Name, make(chan struct{}, 5))
 			slot.(chan struct{}) <- struct{}{}
 			running <- struct{}{}
-			t.Cleanup(func() { <-running; <-slot.(chan struct{}) })
-			test(t, &target{name: server.Name, server: server, config: create(t, server)})
+			release := sync.OnceFunc(func() { <-running; <-slot.(chan struct{}) })
+			t.Cleanup(release)
+			test(t, &target{name: server.Name, server: server, config: create(t, server), release: release})
 		})
 	}
 

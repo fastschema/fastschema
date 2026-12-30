@@ -14,6 +14,7 @@ const marksField = `{"type": "relation", "name": "marks", "label": "Marks", "opt
 
 // On most servers, Notes and Archive are other tables than notes and archive.
 func TestNamespaceInAnotherCase(t *testing.T) {
+	t.Parallel()
 	for _, store := range []string{"files", "database"} {
 		t.Run(store, func(t *testing.T) {
 			onEachKind(t, func(t *testing.T, d *target) {
@@ -78,6 +79,7 @@ func TestInterruptedNamespaceInAnotherCase(t *testing.T) {
 // and added the column with the old name again. If it has written to it, the completed change
 // would hide that.
 func TestOlderVersionAfterARenamedField(t *testing.T) {
+	t.Parallel()
 	for name, used := range map[string]bool{"empty column": false, "column with values": true} {
 		t.Run(name, func(t *testing.T) {
 			onEachKind(t, func(t *testing.T, d *target) {
@@ -127,6 +129,7 @@ func TestCorrectionOfAnotherSchema(t *testing.T) {
 // The process was killed after the renames. An older version has then used the files and
 // created the tables with the old names again.
 func TestOlderVersionAfterAnInterruptedChange(t *testing.T) {
+	t.Parallel()
 	for name, used := range map[string]bool{"empty table": false, "table with records": true} {
 		t.Run(name, func(t *testing.T) {
 			onEachKind(t, func(t *testing.T, d *target) {

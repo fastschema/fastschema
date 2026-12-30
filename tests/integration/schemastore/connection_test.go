@@ -36,7 +36,8 @@ func TestConnectionLostDuringAChange(t *testing.T) {
 
 		fields := [2]string{"title", "headline"}
 		now, failed := 0, 0
-		for log.at = 1; ; log.at++ {
+		first, stride := d.steps()
+		for log.at = first; ; log.at += stride {
 			next := 1 - now
 			log.step.Store(0)
 			log.armed.Store(true)
@@ -63,7 +64,6 @@ func TestConnectionLostDuringAChange(t *testing.T) {
 				break
 			}
 		}
-		t.Logf("%d steps, %d failed", log.at-1, failed)
 		assert.Positive(t, failed)
 		assert.NotEqual(t, http.StatusConflict, statusOf(a.create(tagJSON)))
 	})
@@ -95,6 +95,7 @@ func endOtherConnections(t *testing.T, admin db.Client) {
 // SQLite has the settings of a migration for each connection. The next queries of the app must
 // not get them, wherever the request has ended.
 func TestSettingsAfterTheRequestHasEnded(t *testing.T) {
+	t.Parallel()
 	for _, store := range []string{"files", "database"} {
 		t.Run(store, func(t *testing.T) {
 			onServers(t, nil, nil, func(t *testing.T, d *target) {

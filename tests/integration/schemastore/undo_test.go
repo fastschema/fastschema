@@ -201,6 +201,7 @@ func TestUndoOfAFailedChange(t *testing.T) {
 
 // The database fills a new required column of old records. That is not content.
 func TestUndoOfARequiredFieldWithAnOldName(t *testing.T) {
+	t.Parallel()
 	for name, more := range map[string]string{"empty": "", "default": `, "default": "none"`} {
 		t.Run(name, func(t *testing.T) {
 			onEachKind(t, func(t *testing.T, d *target) {
