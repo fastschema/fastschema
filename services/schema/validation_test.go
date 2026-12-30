@@ -41,7 +41,7 @@ func TestSchemaServiceInvalidRules(t *testing.T) {
 		},
 	} {
 		invalid := wrongRules(options)
-		other := strings.Replace(invalid, `"category"`, `"other"`, 1)
+		other := strings.NewReplacer(`"category"`, `"other"`, `"categories"`, `"others"`).Replace(invalid)
 		for _, response := range []string{
 			send("PUT", "/schema/category", "application/json", `{"schema": `+invalid+`}`),
 			send("POST", "/schema", "application/json", other),
