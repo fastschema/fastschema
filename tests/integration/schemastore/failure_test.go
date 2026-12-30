@@ -203,7 +203,8 @@ func TestRenamesThatCannotBeStored(t *testing.T) {
 				held := (*lock)(nil)
 				log.act = sync.OnceFunc(func() {
 					if held = lockPending(client, "%"); held != nil {
-						time.AfterFunc(17*time.Second, held.release)
+						// The app gives up the first time after 15 seconds, and the second time after 30.
+						time.AfterFunc(22*time.Second, held.release)
 					}
 				})
 				d.release()
