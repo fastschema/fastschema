@@ -132,7 +132,7 @@ func (s *Schema) Init(disableIDColumn bool) error {
 
 			existedTimeField := s.Field(timeField[0])
 			if existedTimeField != nil {
-				MergeFields(existedTimeField, tsField)
+				existedTimeField.mergeGenerated(tsField)
 			} else {
 				s.dbColumns = append(s.dbColumns, timeField[0])
 				s.Fields = append(s.Fields, tsField)
@@ -227,6 +227,7 @@ func (s *Schema) MarkAsSystem() {
 	s.IsSystemSchema = true
 	for _, f := range s.Fields {
 		f.IsSystemField = true
+		f.declared = nil
 	}
 }
 
@@ -295,7 +296,8 @@ func MergeSchemas(target, source *Schema) {
 	}
 }
 
-// SaveToFile saves the schema to a file.
+// SaveToFile saves the schema to a file, without the system fields. Generated fields are
+// system fields too, but those that were declared are saved.
 func (s *Schema) SaveToFile(filename string) error {
 	fileData, err := s.FileContent()
 	if err != nil {
@@ -305,8 +307,7 @@ func (s *Schema) SaveToFile(filename string) error {
 	return os.WriteFile(filename, fileData, 0600)
 }
 
-// FileContent returns the JSON for the file of the schema, which has no system fields. The
-// columns of relations are system fields too, but those that were declared are written.
+// FileContent returns the JSON for the file of the schema, see SaveToFile.
 func (s *Schema) FileContent() ([]byte, error) {
 	filteredSchema := s.Clone()
 	for i, field := range filteredSchema.Fields {
