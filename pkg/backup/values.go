@@ -39,7 +39,7 @@ func appendJSON(line []byte, value any) []byte {
 	text := &bytes.Buffer{}
 	encoder := json.NewEncoder(text)
 	encoder.SetEscapeHTML(false)
-	_ = encoder.Encode(value)
+	_ = encoder.Encode(value) //nolint:errchkjson // Only texts and special values come here.
 
 	return append(line, bytes.TrimSuffix(text.Bytes(), []byte("\n"))...)
 }

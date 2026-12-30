@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/fastschema/fastschema/db"
@@ -104,11 +105,11 @@ func (r *Restore) Check() (*Manifest, error) {
 		return nil, err
 	}
 	if len(found) > 0 {
-		text := "this database cannot store some values, nothing was written:"
+		lines := []string{"this database cannot store some values, nothing was written:"}
 		for _, problem := range found {
-			text += "\n- " + problem.String()
+			lines = append(lines, problem.String())
 		}
-		return nil, errors.New(text)
+		return nil, errors.New(strings.Join(lines, "\n- "))
 	}
 	for i, count := range manifest.Tables {
 		r.tables[i].expected = count

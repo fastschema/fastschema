@@ -63,6 +63,7 @@ func TestDatabaseIsUsedDuringTheCheck(t *testing.T) {
 			require.NoError(t, err)
 			_, err = client.DB().Exec("INSERT INTO others VALUES (1)")
 			require.NoError(t, err)
+			require.NoError(t, client.Close(), "Windows does not delete an open file")
 			select {
 			case err := <-done:
 				t.Fatal("the restore was too fast for this test", err)
@@ -72,7 +73,6 @@ func TestDatabaseIsUsedDuringTheCheck(t *testing.T) {
 			err = <-done
 			require.ErrorContains(t, err, want)
 			assert.NotContains(t, err.Error(), "elete")
-			require.NoError(t, client.Close())
 			if kind == "sqlite" {
 				assert.FileExists(t, database.Name)
 			}
