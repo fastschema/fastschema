@@ -97,19 +97,22 @@ func (s *appServer) take() *appDatabase {
 }
 
 func dropAppDatabases() {
+	drops := sync.WaitGroup{}
 	appServers.Range(func(_, value any) bool {
 		databases := value.(*appServer).free
 		if template, err := value.(*appServer).template(); err == nil {
 			databases = append(databases, template)
 		}
 		for _, d := range databases {
-			if err := dropDatabase(d.config); err != nil {
-				fmt.Println(err)
-			}
+			drops.Go(func() {
+				if err := dropDatabase(d.config); err != nil {
+					fmt.Println(err)
+				}
+			})
 		}
 		return true
 	})
-	appServers.Clear()
+	drops.Wait()
 }
 
 func createTemplate(server DBConfig) (*appDatabase, error) {
