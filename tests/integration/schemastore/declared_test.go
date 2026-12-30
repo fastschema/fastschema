@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fastschema/fastschema/fs"
 	u "github.com/fastschema/fastschema/pkg/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -36,6 +35,8 @@ func TestDeclaredColumnOfARelation(t *testing.T) {
 			"other": withFields("other", strings.Replace(tagRelation, "docs", "others", 1)),
 		})
 		a := d.start(t, dir, store)
+		root := a.user
+		a.user = nil
 		field := func(schema, name string) any {
 			var content struct{ Fields []map[string]any }
 			require.NoError(t, json.Unmarshal(u.Must(os.ReadFile(filepath.Join(schemasOf(dir), schema+".json"))), &content))
@@ -76,17 +77,17 @@ func TestDeclaredColumnOfARelation(t *testing.T) {
 		a = d.start(t, dir, store)
 		check("restart")
 
-		root := a.request("doc")
-		root.user = &fs.User{Roles: []*fs.Role{{Root: true}}}
+		a.user = root
+		require.NoError(t, a.update("doc", returned("doc")))
+		check("update by a root user")
 		data := updateData(t, returned("doc"))
 		data.Data.Field("tag_id").Label, data.Data.Field("tag_id").Getter = "Changed", `"b"`
-		_, err := a.Services().Schema().Update(root, data)
+		_, err := a.Services().Schema().Update(a.request("doc"), data)
 		require.NoError(t, err)
 		changed := field("doc", "tag_id").(map[string]any)
 		assert.Equal(t, []any{"Changed", `"b"`, "string", 40.0}, []any{changed["label"], changed["getter"], changed["type"], changed["size"]})
 
-		deleted := a.request("tag")
-		_, err = a.Services().Schema().Delete(deleted, nil)
+		_, err = a.Services().Schema().Delete(a.request("tag"), nil)
 		require.NoError(t, err)
 		assert.Equal(t, changed, field("doc", "tag_id"), "without the relation")
 	})

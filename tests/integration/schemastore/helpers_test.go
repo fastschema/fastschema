@@ -158,8 +158,9 @@ func filesOf(t *testing.T, dir string) []string {
 type app struct {
 	*fastschema.App
 
-	t   *testing.T
-	log *logger.MockLogger
+	t    *testing.T
+	log  *logger.MockLogger
+	user *fs.User // of the requests
 }
 
 func (d *target) configFor(dir, store string, change ...func(*fs.Config)) *fs.Config {
@@ -187,7 +188,7 @@ func (d *target) open(t *testing.T, dir, store string, change ...func(*fs.Config
 	}
 	t.Cleanup(func() { _ = created.Shutdown() })
 	_, err = created.HTTPAdaptor()
-	return &app{App: created, t: t, log: log}, err
+	return &app{App: created, t: t, log: log, user: &fs.User{Roles: []*fs.Role{{Root: true}}}}, err
 }
 
 func (d *target) start(t *testing.T, dir, store string, change ...func(*fs.Config)) *app {
@@ -241,7 +242,7 @@ func (r *request) Files() ([]*fs.File, error) {
 func (r *request) Deadline() (time.Time, bool) { return r.ctx.Deadline() }
 
 func (a *app) request(name string) *request {
-	return &request{ctx: a.t.Context(), name: name, log: a.log}
+	return &request{ctx: a.t.Context(), name: name, log: a.log, user: a.user}
 }
 
 func parse(t *testing.T, content string) *schema.Schema {
