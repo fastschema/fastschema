@@ -497,6 +497,15 @@ func TestVersionsTurnedOnAgain(t *testing.T) {
 		assert.Equal(t, "1 create, 2 baseline, 3 update", a.versions("people", id))
 		assert.Equal(t, "private", a.versionData(path, 2)["private_phone"])
 		assert.Equal(t, []any{"title"}, a.ok("POST", path+"/versions/2/restore", nil)["restored"])
+
+		// The table gets another name together with it, so its versions are still under the old one.
+		set("person", nil)
+		status, changed := a.change("person", nil, nil, setVersions(map[string]any{}), func(data map[string]any) { data["namespace"] = "members" })
+		require.Equal(t, 200, status, changed)
+		assert.Equal(t, "1 create, 2 baseline, 3 update, 4 restore", a.versions("members", id))
+		for number := 1; number <= 4; number++ {
+			assert.Empty(t, a.versionData(path, number))
+		}
 	})
 }
 

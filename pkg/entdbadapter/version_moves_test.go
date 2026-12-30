@@ -2,12 +2,14 @@ package entdbadapter
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	atlasMigrate "ariga.io/atlas/sql/migrate"
 	atlasSchema "ariga.io/atlas/sql/schema"
 	"entgo.io/ent/dialect"
 	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/schema"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -107,4 +109,15 @@ func TestVersionMoves(t *testing.T) {
 
 	m := &versionMoves{dialect: dialect.MySQL}
 	assert.Equal(t, `'a\\''b'`, m.text(`a\'b`))
+}
+
+// The migration knows the short names that PostgreSQL gives to tables.
+func TestTableHasVersions(t *testing.T) {
+	long := strings.Repeat("a", 70)
+	schemas := []*schema.Schema{{Namespace: long, Versions: &schema.SchemaVersions{}}, {Namespace: "notes"}}
+	assert.True(t, tableHasVersions(dialect.Postgres, schemas, long[:63]))
+	assert.False(t, tableHasVersions(dialect.Postgres, schemas, long))
+	assert.True(t, tableHasVersions(dialect.SQLite, schemas, long))
+	assert.False(t, tableHasVersions(dialect.SQLite, schemas, long[:63]))
+	assert.False(t, tableHasVersions(dialect.SQLite, schemas, "notes"), "it has no versions")
 }
