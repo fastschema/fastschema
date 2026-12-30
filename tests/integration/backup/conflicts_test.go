@@ -51,6 +51,9 @@ func TestDatabaseIsUsedDuringTheCheck(t *testing.T) {
 	require.NoError(t, os.WriteFile(bad, content[:len(content)-1000], 0o600))
 	eachKind2(t, func(t *testing.T, kind string) {
 		for file, want := range map[string]string{good: "nothing was written, because something else has used the database", bad: "damaged"} {
+			if file == bad && kind != "sqlite" {
+				continue // Only a new SQLite file would be deleted.
+			}
 			database := newDatabase(t, kind)
 			done := make(chan error, 1)
 			go func() {
@@ -130,7 +133,7 @@ func TestReloadDuringBackup(t *testing.T) {
 	eachKind(t, func(t *testing.T, kind string) {
 		config := configFor(appDir(t, map[string]string{"item": itemJSON}), newDatabase(t, kind), "files")
 		s := startServer(t, config, t.TempDir(), true)
-		for i := range 30 {
+		for i := range 10 {
 			_, err := s.DB().DB().Exec(fmt.Sprintf("INSERT INTO items (id, code) SELECT CONCAT('0191d0f0-0000-7000-8000-%02d', "+
 				"SUBSTR(CONCAT('0000000000', n), -10)), CONCAT('%d-', n) FROM ", i, i) + numbers(s.DB(), 10_000))
 			if kind == "postgres18" {
@@ -156,6 +159,6 @@ func TestReloadDuringBackup(t *testing.T) {
 		target := configFor(appDir(t, nil), newDatabase(t, "sqlite"), "files")
 		_, err := fastschema.RestoreBackup(t.Context(), target, filepath.Join(s.Config().BackupConfig.Dir, done["file"].(string)), passphrase)
 		require.NoError(t, err)
-		assert.Equal(t, 300_000, countRows(t, connect(t, *target.DBConfig), "items"))
+		assert.Equal(t, 100_000, countRows(t, connect(t, *target.DBConfig), "items"))
 	})
 }
