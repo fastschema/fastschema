@@ -124,3 +124,14 @@ func TestResultWithoutAnswer(t *testing.T) {
 		require.NoError(t, mock.ExpectationsWereMet())
 	}
 }
+
+func TestManyProblemsAreShortened(t *testing.T) {
+	problems := make([]backup.Problem, maxNames+3)
+	for i := range problems {
+		problems[i] = backup.Problem{Table: "a", Column: "b", Rows: 2}
+	}
+	assert.Len(t, shortenProblems(problems[:maxNames]), maxNames)
+	short := shortenProblems(problems)
+	require.Len(t, short, maxNames+1)
+	assert.Equal(t, backup.Problem{Table: "*", Column: "*", Reason: "has such values in 3 more columns", Rows: 6}, short[maxNames])
+}

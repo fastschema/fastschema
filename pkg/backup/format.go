@@ -32,6 +32,7 @@ const (
 	partSize = 1 << 20 // a part ends after the row that reaches it
 
 	maxInfoSize  = 64 << 20 // of backup.json and manifest.json
+	maxDenseInfo = 4 << 20  // a larger one needs a file with as many bytes, because it needs much memory
 	maxTables    = 10_000
 	maxExpansion = 500 // how many times larger than the compressed data the content can be
 )
@@ -94,7 +95,7 @@ type Manifest struct {
 	Tables     []Count `json:"tables"`
 	// Problems are values that the same kind of database would refuse at a restore. They
 	// are in the backup, and other databases can perhaps store them.
-	Problems []*Problem `json:"problems,omitempty"`
+	Problems []Problem `json:"problems,omitempty"`
 }
 
 // Count describes the lines of a table.

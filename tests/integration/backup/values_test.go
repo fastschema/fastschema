@@ -118,7 +118,7 @@ func TestProblemsAreNamed(t *testing.T) {
 			file := filepath.Join(s.Config().BackupConfig.Dir, done["file"].(string))
 			summary, err := fastschema.VerifyBackup(file, passphrase)
 			require.NoError(t, err)
-			assert.Equal(t, []*backup.Problem{{Table: "items", Column: "code", Reason: reason, Rows: 2}}, summary.Manifest.Problems)
+			assert.Equal(t, []backup.Problem{{Table: "items", Column: "code", Reason: reason, Rows: 2}}, summary.Manifest.Problems)
 			_, err = fastschema.RestoreBackup(t.Context(), configFor(appDir(t, nil), newDatabase(t, kind), "files"), file, passphrase)
 			require.ErrorContains(t, err, "nothing was written:\n- the column code of the table items "+reason+" (rows: 2)")
 			_, err = fastschema.RestoreBackup(t.Context(), configFor(appDir(t, nil), newDatabase(t, "sqlite"), "files"), file, passphrase)

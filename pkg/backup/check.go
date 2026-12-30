@@ -20,20 +20,26 @@ type Problem struct {
 	Rows   int64  `json:"rows"`
 }
 
-func (p *Problem) String() string {
+func (p Problem) String() string {
 	return fmt.Sprintf("the column %s of the table %s %s (rows: %d)", p.Column, p.Table, p.Reason, p.Rows)
 }
 
-type problems []*Problem
+type problems struct {
+	list []Problem
+	at   map[[2]string]int // by table and column
+}
 
 func (p *problems) add(table, column, reason string) {
-	for _, known := range *p {
-		if known.Table == table && known.Column == column {
-			known.Rows++
-			return
-		}
+	key := [2]string{table, column}
+	if at, ok := p.at[key]; ok {
+		p.list[at].Rows++
+		return
 	}
-	*p = append(*p, &Problem{Table: table, Column: column, Reason: reason, Rows: 1})
+	if p.at == nil {
+		p.at = map[[2]string]int{}
+	}
+	p.at[key] = len(p.list)
+	p.list = append(p.list, Problem{Table: table, Column: column, Reason: reason, Rows: 1})
 }
 
 // checkValue returns why the column of a field cannot hold a value, or an empty string. The

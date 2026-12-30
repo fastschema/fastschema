@@ -59,14 +59,14 @@ func (b *writer) addJSON(name string, content []byte) error {
 		return fmt.Errorf("%s has %d bytes, the limit is %d", name, len(content), maxInfoSize)
 	}
 
-	return b.add(name, content)
+	return b.add(name, content, len(content) > maxDenseInfo)
 }
 
 // add writes a file. Where the reader would refuse a content that is compressed too well, the
 // file gets a gzip member of its own without compression. Programs read the members as one.
-func (b *writer) add(name string, content []byte) error {
+func (b *writer) add(name string, content []byte, store bool) error {
 	after := b.content.n + int64(len(content)) + maxTarPadding
-	store := len(content) > maxRowSize || expansion(b.compressed.n, after) != nil
+	store = store || len(content) > maxRowSize || expansion(b.compressed.n, after) != nil
 	if store {
 		if err := b.nextMember(gzip.NoCompression); err != nil {
 			return err
@@ -128,7 +128,7 @@ func (b *writer) endPart() error {
 		return nil
 	}
 	b.parts++
-	err := b.add(partFile(b.table+1, b.parts), b.lines.Bytes())
+	err := b.add(partFile(b.table+1, b.parts), b.lines.Bytes(), false)
 	if b.lines.Cap() > 4*partSize {
 		b.lines = bytes.Buffer{} // of a very large row
 	}
