@@ -1,6 +1,8 @@
 package schemastore
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -196,5 +198,76 @@ func TestLongNamesFromFiles(t *testing.T) {
 		a.stop()
 		a = d.start(t, dir, "files")
 		assert.Equal(t, []string{"long"}, a.values("note", "b"))
+	})
+}
+
+// PostgreSQL cuts the names of indexes too. The table and the column can both be short enough.
+func TestLongIndexNamesFromFiles(t *testing.T) {
+	onEachKind(t, func(t *testing.T, d *target) {
+		if d.config.Driver != "pgx" {
+			t.Skip("only PostgreSQL cuts names")
+		}
+		letters := strings.Repeat("abcdefghij", 7)
+		in := func(content, table string) string { return strings.Replace(content, `"notes"`, `"`+table+`"`, 1) }
+		unique := ` , "unique": true`
+		field := map[string]string{"doc": letters[:58], "page": letters[:63], "book": letters}
+		schemas := map[string]string{"note": in(textFields("note", "a"+unique), letters[:58])}
+		for name, column := range field {
+			schemas[name] = textFields(name, "a", column+unique)
+		}
+		dir := appDir(t, schemas)
+		a := d.start(t, dir, "files")
+		a.add("note", "title", "first", "a", "content")
+		migrations := func() int {
+			files, err := os.ReadDir(filepath.Join(dir, "data", "migrations"))
+			require.NoError(t, err)
+			return len(files)
+		}
+		before := migrations()
+		require.NotZero(t, before)
+		for range 2 {
+			a.stop()
+			a = d.start(t, dir, "files")
+			assert.Equal(t, before, migrations())
+		}
+		require.NoError(t, a.create(textFields("next")))
+		for name, column := range field {
+			require.NoError(t, a.update(name, textFields(name, "a", "b", column+unique)))
+		}
+		require.NoError(t, a.update("note", in(textFields("note", "a"+unique, "b"), letters[:58])))
+		assert.Equal(t, []string{"content"}, a.values("note", "a"))
+		_, err := db.Create[*entity.Entity](t.Context(), a.DB(), entity.New().Set("title", "second").Set("a", "content"), "note")
+		require.Error(t, err)
+
+		// Older versions have recorded the long name. The index is still known as one of the app.
+		a.stop()
+		index := letters[:58] + "_a_key"
+		d.exec(t, "UPDATE fastschema_managed_objects SET name = '"+index+"' WHERE name = '"+index[:63]+"'")
+		write(t, dir, "note", in(textFields("note", "a", "b"), letters[:58]))
+		a = d.start(t, dir, "files")
+		a.add("note", "title", "second", "a", "content")
+	})
+}
+
+func TestIndexNamesThatAreTheSameAfterTheyAreCut(t *testing.T) {
+	onEachKind(t, func(t *testing.T, d *target) {
+		if d.config.Driver != "pgx" {
+			t.Skip("only PostgreSQL cuts names")
+		}
+		letters, unique := strings.Repeat("abcdefghij", 7), ` , "unique": true`
+		for table, names := range map[string][2]string{
+			letters[:62]: {letters[:62] + "_a_key", letters[:62] + "_b_key"},
+			letters[:63]: {letters[:63], letters[:63] + "_a_key"},
+		} {
+			fields := []string{"a" + unique}
+			if strings.HasSuffix(names[1], "_b_key") {
+				fields = append(fields, "b"+unique)
+			}
+			note := strings.Replace(textFields("note", fields...), `"notes"`, `"`+table+`"`, 1)
+			_, err := d.open(t, appDir(t, map[string]string{"note": note}), "files")
+			require.ErrorContains(t, err, "PostgreSQL cuts names to 63 bytes")
+			require.ErrorContains(t, err, names[0])
+			require.ErrorContains(t, err, names[1])
+		}
 	})
 }

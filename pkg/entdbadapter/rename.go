@@ -168,6 +168,28 @@ func (d *Adapter) useStoredNames() error {
 	return nil
 }
 
+// cutIndexNames gives the indexes the names that PostgreSQL stores. The one of a unique column gets
+// its name only with the migration. PostgreSQL has the same names for tables and indexes.
+func cutIndexNames(tables []*atlasSchema.Table) error {
+	names := map[string]string{}
+	for _, table := range tables {
+		names[table.Name] = table.Name
+	}
+	for _, table := range tables {
+		for _, index := range table.Indexes {
+			name := index.Name
+			index.Name = cutName(name)
+			if other, ok := names[index.Name]; ok && other != name {
+				return fmt.Errorf("PostgreSQL cuts names to %d bytes, and then the index %q of the table %q and %q are the same",
+					maxNameLength, name, table.Name, other)
+			}
+			names[index.Name] = name
+		}
+	}
+
+	return nil
+}
+
 // renameChanges refuses what the database would refuse, because MySQL cannot undo the
 // statements before that at once, and renameGroup relies on it.
 func renameChanges(
