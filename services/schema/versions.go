@@ -12,37 +12,67 @@ import (
 )
 
 // updateExcludedFields keeps the fields that versions must not store when they get another
-// name. Otherwise the next version would have their values. Removed fields are forgotten,
-// and unknown ones are left for the validation of the schema.
-func (su *SchemaUpdate) updateExcludedFields() {
-	data := su.updateData.Data
-	if data.Versions == nil {
-		return
-	}
-
-	exclude := []string{}
-	for _, name := range data.Versions.Exclude {
-		renamed := slices.IndexFunc(su.updateData.RenameFields, func(item *db.RenameItem) bool { return item.From == name })
-		switch {
-		case !data.HasField(name) && renamed >= 0:
-			name = su.updateData.RenameFields[renamed].To
-		case !data.HasField(name) && su.currentSchema.HasField(name):
-			continue
+// name, also in the schemas of the other sides of relations. Otherwise the next version would have
+// their values. The settings are the ones of the request.
+func (su *SchemaUpdate) updateExcludedFields(settings *schema.SchemaVersions, renames *renamedNames) {
+	for name, s := range su.updateSchemas {
+		current, asked := su.currentSchema, settings
+		if name != su.updateData.Data.Name {
+			current, _ = su.currentSchemaBuilder.Schema(name)
+			asked = current.Versions
 		}
+		if s.Versions != nil && asked != nil {
+			s.Versions.Exclude = excludedFields(asked.Exclude, current, s, renames.fields[name])
+		}
+	}
+}
+
+// excludedFields returns the names after a change. Removed fields are forgotten, and unknown ones
+// are left for the validation of the schema.
+func excludedFields(asked []string, current, updated *schema.Schema, renames []*db.RenameItem) []string {
+	exclude := []string{}
+	add := func(name string) {
 		if !slices.Contains(exclude, name) {
 			exclude = append(exclude, name)
 		}
 	}
-	// A new field can have the old name of a renamed one. Then both are excluded.
-	if su.currentSchema.Versions != nil {
-		for _, item := range su.updateData.RenameFields {
-			if slices.Contains(su.currentSchema.Versions.Exclude, item.From) && slices.Contains(data.Versions.Exclude, item.From) &&
-				!slices.Contains(exclude, item.To) {
-				exclude = append(exclude, item.To)
-			}
+	for _, name := range asked {
+		renamed := slices.IndexFunc(renames, func(item *db.RenameItem) bool { return item.From == name })
+		switch {
+		case !updated.HasField(name) && renamed >= 0:
+			add(renames[renamed].To)
+		case updated.HasField(name) || !current.HasField(name):
+			add(name)
 		}
 	}
-	data.Versions.Exclude = exclude
+	if current.Versions == nil {
+		return exclude
+	}
+
+	for _, item := range renames {
+		field := current.Field(item.From)
+		if field == nil {
+			continue
+		}
+		// A new field can have the old name of a renamed one. Then both are excluded. The column of
+		// a relation stands for the relation, and can stay as a field of its own.
+		names := []string{item.From}
+		if field.Relation != nil && field.Relation.HasFKs() {
+			names = append(names, field.Relation.SourceColumn)
+		}
+		if slices.ContainsFunc(names, func(name string) bool {
+			return slices.Contains(current.Versions.Exclude, name) && slices.Contains(asked, name)
+		}) {
+			for _, name := range names {
+				if updated.HasField(name) {
+					add(name)
+				}
+			}
+			add(item.To)
+		}
+	}
+
+	return exclude
 }
 
 // renamedNames returns the renames that the request asks for, with those of the other sides of

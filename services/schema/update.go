@@ -188,13 +188,14 @@ func (su *SchemaUpdate) update(c fs.Context, ss *SchemaService) (err error) {
 	if err := su.updateBasicData(); err != nil {
 		return err
 	}
-	su.updateExcludedFields()
+	exclude := su.updateData.Data.Versions.Clone()
 
 	if err := su.updateRelatedSchemasBackRefs(); err != nil {
 		return err
 	}
 
 	renames := su.renamedNames()
+	su.updateExcludedFields(exclude, renames)
 	su.keepVersionKeys(renames)
 
 	for _, s := range su.updateSchemas {

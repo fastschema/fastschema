@@ -106,22 +106,39 @@ const personSchema = `{"name": "person", "namespace": "people", "label_field": "
 	{"type": "string", "name": "office", "label": "Office", "optional": true}
 ]}`
 
+// another returns an empty database on the same server.
+func (d *target) another(t *testing.T) *target {
+	t.Helper()
+	if d.config.Driver == "sqlite" {
+		return &target{d.name, db.Config{Driver: "sqlite", Name: t.TempDir() + "/versions.db"}}
+	}
+	server := d.config
+	server.Name = map[string]string{"mysql": "mysql", "pgx": "postgres"}[server.Driver]
+	return &target{d.name, newDatabase(t, server, "")}
+}
+
 // withStores runs the test with the files and with the database as the store of the schemas.
 func withStores(t *testing.T, d *target, test func(t *testing.T, d *target, store func(*fs.Config))) {
 	t.Helper()
 	for _, name := range []string{"files", "database"} {
 		t.Run(name, func(t *testing.T) {
 			own := d
-			if d.config.Driver == "sqlite" {
-				own = &target{d.name, db.Config{Driver: "sqlite", Name: t.TempDir() + "/versions.db"}}
-			} else if name == "database" {
-				server := d.config
-				server.Name = map[string]string{"mysql": "mysql", "pgx": "postgres"}[server.Driver]
-				own = &target{d.name, newDatabase(t, server, "")}
+			if name == "database" {
+				own = d.another(t)
 			}
 			test(t, own, func(c *fs.Config) { c.SchemaConfig = &fs.SchemaConfig{Store: name} })
 		})
 	}
+}
+
+// fieldOf returns a field of the data of a schema.
+func fieldOf(data map[string]any, name string) map[string]any {
+	for _, field := range data["fields"].([]any) {
+		if field := field.(map[string]any); field["name"] == name {
+			return field
+		}
+	}
+	return nil
 }
 
 // change sends a schema with other names of the fields, and with new fields.
@@ -523,6 +540,46 @@ func TestHistoryAfterAFailureAndARestart(t *testing.T) {
 			check("members", after)
 			restart()
 			check("members", after)
+		})
+	})
+}
+
+// An excluded relation stays excluded with another name, also if exclude has its column, or if the
+// name is changed from the other side.
+func TestExcludedRelations(t *testing.T) {
+	doc := func(exclude string) string {
+		return `{"name": "doc", "namespace": "docs", "label_field": "title", "versions": {"exclude": ["` + exclude + `"]}, "fields": [
+			{"type": "string", "name": "title", "label": "Title"},
+			{"type": "uuid", "name": "label_id", "label": "Label", "optional": true},
+			{"type": "relation", "name": "label", "label": "Label", "optional": true,
+				"relation": {"schema": "label", "field": "docs", "type": "o2m", "optional": true}}]}`
+	}
+	const label = `{"name": "label", "namespace": "labels", "label_field": "name", "fields": [
+		{"type": "string", "name": "name", "label": "Name"},
+		{"type": "relation", "name": "docs", "label": "Docs", "optional": true,
+			"relation": {"schema": "doc", "field": "label", "type": "o2m", "owner": true, "optional": true}}]}`
+	onDatabases(t, func(t *testing.T, d *target) {
+		withStores(t, d, func(t *testing.T, d *target, store func(*fs.Config)) {
+			for _, exclude := range []string{"label", "label_id"} {
+				for _, side := range []string{"doc", "label"} {
+					a := d.another(t).start(t, appDir(t, map[string]string{"doc": doc(exclude), "label": label}), store)
+					id := a.create("label", map[string]any{"name": "x"})
+					path := "/api/content/doc/" + a.create("doc", map[string]any{"title": "a", "label": map[string]any{"id": id}})
+					data, from, to := a.ok("GET", "/api/schema/"+side, nil), "label", "mark"
+					if side == "label" {
+						from, to = "docs", "papers"
+						fieldOf(data, from)["relation"].(map[string]any)["field"] = "mark"
+					}
+					fieldOf(data, from)["name"] = to
+					a.ok("PUT", "/api/schema/"+side, map[string]any{"schema": data, "rename_fields": []any{map[string]any{"from": from, "to": to}}})
+					a.ok("PUT", path, map[string]any{"title": "b", "mark": map[string]any{"id": id}})
+					last := int(a.ok("GET", path+"/versions", nil)["total"].(float64))
+					for number := 1; number <= last; number++ {
+						assert.NotContains(t, fmt.Sprint(a.versionData(path, number)), id, "%s, from the schema %s", exclude, side)
+					}
+					assert.Equal(t, map[string]any{"title": "b"}, a.versionData(path, last))
+				}
+			}
 		})
 	})
 }
