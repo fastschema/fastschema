@@ -13,6 +13,7 @@ func (ss *SchemaService) Create(c fs.Context, newSchemaData *schema.Schema) (*sc
 	if err := checkSchemaName(newSchemaData.Name); err != nil {
 		return nil, err
 	}
+	newSchemaData.IsJunctionSchema = false // Only the builder creates such schemas.
 
 	ss.mu.Lock()
 	defer ss.mu.Unlock()

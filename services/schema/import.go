@@ -40,6 +40,7 @@ func (ss *SchemaService) Import(c fs.Context, _ any) (fs.Map, error) {
 		if err := json.Unmarshal(data, s); err != nil {
 			return nil, errors.BadRequest("could not read file '%s': %s", file.Name, err.Error())
 		}
+		s.IsJunctionSchema = false
 		if err := checkSchemaName(s.Name); err != nil {
 			return nil, err
 		}

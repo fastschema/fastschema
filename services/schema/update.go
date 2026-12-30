@@ -65,7 +65,8 @@ func (ss *SchemaService) Update(
 	if su.updateData.Data == nil {
 		return nil, errors.BadRequest("schema update data is required")
 	}
-	// The flag IsSystemField should not be changed from the frontend.
+	// The flags of the system should not be changed from the frontend.
+	su.updateData.Data.IsJunctionSchema = su.currentSchema.IsJunctionSchema
 	for _, field := range su.updateData.Data.Fields {
 		if field != nil && su.currentSchema.HasField(field.Name) {
 			field.KeepDeclaration(su.currentSchema.Field(field.Name))

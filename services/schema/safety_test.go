@@ -321,3 +321,41 @@ func TestRemovedRelationKeepsTheTableOfASchema(t *testing.T) {
 	assert.Equal(t, 1, reloads)
 	assert.False(t, app.Schema("blog").HasField("tags"))
 }
+
+// Only the builder makes junction schemas. The API and the content of such a schema are hidden.
+func TestRequestsCannotSetTheJunctionFlag(t *testing.T) {
+	const flag = `"is_junction_schema":true,`
+	page := func(name, more string) string {
+		return `{` + more + `"name":"` + name + `","namespace":"` + name + `s","label_field":"name","fields":[{"type":"string","name":"name","label":"Name"}]}`
+	}
+	app, _, server := createSchemaService(t, &testSchemaSeviceConfig{extraSchemas: map[string]string{
+		"tag": testTagJSON, "flagged": page("flagged", flag),
+	}})
+	check := func(name string, want bool) {
+		t.Helper()
+		assert.Equal(t, want, app.Schema(name).IsJunctionSchema)
+		assert.Equal(t, want, strings.Contains(readDir(t, app.schemaDir)[name+".json"], "is_junction_schema"))
+	}
+
+	status, body := send(t, server, "POST", "/schema", page("page", flag))
+	require.Equal(t, 200, status, body)
+	check("page", false)
+	status, body = send(t, server, "PUT", "/schema/page", `{"schema":`+page("page", flag)+`}`)
+	require.Equal(t, 200, status, body)
+	check("page", false)
+
+	form, content := createFileBody(t, "book", page("book", flag))
+	require.NoError(t, form.Close())
+	request := httptest.NewRequest("POST", "/schema/import", content)
+	request.Header.Add("Content-Type", form.FormDataContentType())
+	response, err := server.Test(request)
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	require.Equal(t, 200, response.StatusCode)
+	check("book", false)
+
+	// A file can have it, and a request does not change it.
+	status, body = send(t, server, "PUT", "/schema/flagged", `{"schema":`+page("flagged", "")+`}`)
+	require.Equal(t, 200, status, body)
+	check("flagged", true)
+}
