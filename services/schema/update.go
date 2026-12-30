@@ -58,6 +58,11 @@ func (ss *SchemaService) Update(
 		return nil, errors.NotFound("schema %s not found", su.currentSchema.Name)
 	}
 
+	if err := ss.checkWriteAccess(
+		c, su.currentSchema, updateData.Data, updateData.RenameFields, updateData.RenameTables,
+	); err != nil {
+		return nil, err
+	}
 	if err := checkRenames(c, ss.app.DB(), su.updateData); err != nil {
 		return nil, err
 	}
@@ -233,7 +238,9 @@ func (su *SchemaUpdate) findRemovedJunctions() []string {
 			continue
 		}
 
-		if table := f.Relation.JunctionSchema.Namespace; !used[table] {
+		// In an app that has a junction table with the name of a schema, the table of that
+		// schema has its content.
+		if table := f.Relation.JunctionSchema.Namespace; f.Relation.JunctionSchema.IsJunctionSchema && !used[table] {
 			removed = append(removed, table)
 		}
 	}

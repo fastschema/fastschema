@@ -28,6 +28,10 @@ func (ss *SchemaService) Delete(c fs.Context, _ any) (fs.Map, error) {
 		return nil, errors.BadRequest("system schema '%s' cannot be deleted", schemaName)
 	}
 
+	if err := checkDeleteAccess(c, currentSchema); err != nil {
+		return nil, err
+	}
+
 	if err := ss.change(c, func(draft schemastore.Draft) error {
 		for _, s := range ss.removeRelationsTo(schemaName) {
 			if err := draft.Save(s); err != nil {

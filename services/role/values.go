@@ -15,11 +15,18 @@ func checkName(data *entity.Entity) error {
 		if change.value == nil || change.block == "$clear" {
 			continue
 		}
-		name, isText := change.value.(string)
-		if !isText {
+		if _, isText := change.value.(string); !isText {
 			return errors.BadRequest("The name of a role must be a text")
 		}
-		if strings.TrimSpace(name) == "" {
+	}
+
+	return checkNameNotEmpty(data)
+}
+
+func checkNameNotEmpty(data *entity.Entity) error {
+	for _, change := range changesOf(data, "name") {
+		name, isText := change.value.(string)
+		if isText && change.block != "$clear" && strings.TrimSpace(name) == "" {
 			return errors.BadRequest("The name of a role must not be empty")
 		}
 	}

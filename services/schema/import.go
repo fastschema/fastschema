@@ -58,7 +58,10 @@ func (ss *SchemaService) Import(c fs.Context, _ any) (fs.Map, error) {
 		return nil, err
 	}
 
-	for name := range newSchemas {
+	for name, s := range newSchemas {
+		if err := ss.checkWriteAccess(c, nil, s, nil, nil); err != nil {
+			return nil, err
+		}
 		if exists, err := ss.store().Has(c, name); err != nil {
 			return nil, errors.InternalServerError().Wrap(err)
 		} else if exists {

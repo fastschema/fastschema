@@ -2,8 +2,10 @@ package expr_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"reflect"
+	"runtime"
 	"testing"
 
 	"github.com/expr-lang/expr/conf"
@@ -12,6 +14,7 @@ import (
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 type TestResult struct {
@@ -196,5 +199,27 @@ func TestProgram(t *testing.T) {
 		result, err := compiled.Run(ctx, nil)
 		assert.NoError(t, err)
 		assert.True(t, result.IsUndefined())
+	}
+}
+
+// Values that contain the same array several times count with their whole size.
+func TestMemoryBudgetOfNestedArrays(t *testing.T) {
+	arrays := "let a0 = [1, 1]; "
+	for i := 1; i <= 18; i++ {
+		arrays += fmt.Sprintf("let a%d = [a%d, a%d]; ", i, i-1, i-1)
+	}
+
+	for _, function := range []string{"flatten", "toJSON", "string"} {
+		t.Run(function, func(t *testing.T) {
+			program, err := fsexpr.Compile[any, any](arrays + "len(" + function + "(a18))")
+			require.NoError(t, err)
+
+			before, after := runtime.MemStats{}, runtime.MemStats{}
+			runtime.ReadMemStats(&before)
+			_, err = program.Run(context.Background(), nil)
+			runtime.ReadMemStats(&after)
+			assert.ErrorContains(t, err, "memory budget exceeded")
+			assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(16*1024*1024))
+		})
 	}
 }

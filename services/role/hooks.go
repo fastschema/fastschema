@@ -12,7 +12,8 @@ import (
 // The hooks below cover the changes of roles and permissions that do not use the
 // role service, such as the content API and the code of an app.
 
-// CheckCreateHook refuses invalid rules. The roles could not be loaded with them.
+// CheckCreateHook refuses empty names of roles and invalid rules. The roles could not be
+// loaded with such a rule.
 func (rs *RoleService) CheckCreateHook(_ context.Context, s *schema.Schema, data *entity.Entity) error {
 	if data == nil {
 		return nil
@@ -20,6 +21,9 @@ func (rs *RoleService) CheckCreateHook(_ context.Context, s *schema.Schema, data
 
 	switch s.Name {
 	case "role":
+		if err := checkNameNotEmpty(data); err != nil {
+			return err
+		}
 		return checkRule(data)
 	case "permission":
 		return checkRules(data, "value", func(value string) error {
