@@ -70,15 +70,15 @@ func (m *managedObjects) finishEarlier(
 
 // missing stops the migration, because it would create an empty table or column.
 func missing(dialectName string, items []*db.RenameItem) error {
-	cut := ""
+	cut := strings.Builder{}
 	for _, item := range items {
 		if dialectName == dialect.Postgres && len(item.To) > maxNameLength {
-			cut += fmt.Sprintf(" PostgreSQL cuts the new name to %q.", strings.ToValidUTF8(item.To[:maxNameLength], ""))
+			fmt.Fprintf(&cut, " PostgreSQL cuts the new name to %q.", strings.ToValidUTF8(item.To[:maxNameLength], ""))
 		}
 	}
 
 	return fmt.Errorf("a change that did not end has renamed a %s, but it has neither the old name nor the new one: %s.%s "+
-		"Look for its content in the database and give it the old name", items[0].Type, db.DescribeRenames(items), cut)
+		"Look for its content in the database and give it the old name", items[0].Type, db.DescribeRenames(items), cut.String())
 }
 
 // undoPlan does what the groups need to get their old names back.
