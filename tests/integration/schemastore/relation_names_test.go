@@ -94,6 +94,13 @@ func TestRenameOfARelationFromTheOtherSide(t *testing.T) {
 			r.check("mark", "after the change")
 			require.NoError(t, r.rename("papers", "pages", "mark"))
 			r.check("mark", "with a new name at one side")
+			if r.from == r.to {
+				// A client can name both renames.
+				content := withField(textFields(r.to), r.relation("docs", r.from, "label", true))
+				require.NoError(t, r.update(r.to, content, "pages"+r.end, "docs"+r.end, "mark"+r.end, "label"+r.end))
+				r.check("label", "with both renames")
+				require.NoError(t, r.rename("docs", "pages", "mark"))
+			}
 		})
 
 		// The renames are undone after a failure.

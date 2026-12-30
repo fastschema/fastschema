@@ -181,6 +181,9 @@ func TestLongNamesFromFiles(t *testing.T) {
 		d.exec(t, "UPDATE fastschema_managed_objects SET name = 'b"+letters+"' WHERE name = 'b"+letters[:62]+"'")
 		a = d.start(t, dir, "files")
 		check("second start")
+		long := 0
+		require.NoError(t, a.DB().DB().QueryRow("SELECT COUNT(*) FROM fastschema_managed_objects WHERE octet_length(table_name) > 63").Scan(&long))
+		assert.Zero(t, long)
 		require.NoError(t, a.create(textFields("next")))
 		require.NoError(t, a.update("note", table(note("a", "b"+letters, "c"), "notes", letters)))
 		check("changes")
