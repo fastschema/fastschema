@@ -68,6 +68,14 @@ func TestVersionsOfASchemaWithAGetter(t *testing.T) {
 		assert.NotContains(t, answerOf(), "private")
 		status, answer = editor.change("member", nil, nil, setVersions(nil))
 		require.Equal(t, 200, status, answer)
+		// A client can send any flag of a schema.
+		status, answer = editor.change("member", nil, nil, func(data map[string]any) { data["is_junction_schema"] = true })
+		require.Equal(t, 200, status, answer)
+		status, answer = editor.change("member", nil, nil, func(data map[string]any) {
+			delete(data, "is_junction_schema")
+			data["versions"] = map[string]any{"exclude": []string{"closed"}}
+		})
+		assert.Equal(t, 403, status, answer)
 		status, _ = editor.change("item", nil, nil, setVersions(map[string]any{"exclude": []string{"title"}}))
 		assert.Equal(t, 200, status, "it has no getter")
 	})

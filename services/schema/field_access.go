@@ -52,7 +52,7 @@ func (ss *SchemaService) checkFields(c fs.Context, current, updated *schema.Buil
 	changes := &fieldChanges{renamedNames: renames, current: current, updated: updated, stores: ss.versions.Stores}
 	for _, before := range current.Schemas() {
 		after, err := updated.Schema(renames.schema(before.Name))
-		if before.IsJunctionSchema || err != nil {
+		if err != nil {
 			continue // checkDeleteAccess is for a removed schema.
 		}
 		if err := changes.checkExpressions(before, after); err != nil {
