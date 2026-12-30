@@ -23,8 +23,10 @@ func checkSetsRoot(c fs.Context, data *entity.Entity) error {
 	}
 
 	values := []any{data.Get("root")}
-	if set, ok := data.Get("$set").(*entity.Entity); ok {
-		values = append(values, set.Get("root"))
+	for _, name := range []string{"$set", "$add"} {
+		if block, ok := data.Get(name).(*entity.Entity); ok {
+			values = append(values, block.Get("root"))
+		}
 	}
 
 	for _, value := range values {

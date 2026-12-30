@@ -26,6 +26,7 @@ type TestApp struct {
 	roleModel   db.Model
 	server      *rr.Server
 	roleIDMap   map[string]uuid.UUID
+	user        *fs.User // The user of all requests.
 }
 
 func (s TestApp) DB() db.Client {
@@ -110,6 +111,8 @@ func createTestApp() *TestApp {
 		db:        db,
 		roleModel: roleModel,
 		roleIDMap: roleIDMap,
+		// Only root users can change all parts of a role.
+		user: &fs.User{Roles: []*fs.Role{fs.RoleAdmin}},
 	}
 
 	testApp.roleService = rs.New(testApp)
@@ -132,10 +135,9 @@ func createTestApp() *TestApp {
 			Delete: "/:id",
 		}))
 
-	// Only root users can change all parts of a role.
 	testApp.resources.Hooks = func() *fs.Hooks {
 		return &fs.Hooks{PreResolve: []fs.Middleware{func(c fs.Context) error {
-			c.Local("user", &fs.User{Roles: []*fs.Role{fs.RoleAdmin}})
+			c.Local("user", testApp.user)
 			return nil
 		}}}
 	}
