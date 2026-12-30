@@ -23,8 +23,12 @@ func CheckDelete(system bool) error {
 // or that takes the flag "system" or "root" from it. "root" can be taken from the roles that
 // do not begin with it, so that giving it to them can be undone. The function withFlag
 // returns the names of the default roles in the update that have the flag. It is only
-// called if the update can be refused.
+// called if the update can be refused. No role can get an empty name.
 func CheckDefaultRoles(data *entity.Entity, withFlag func(flag string) ([]string, error)) error {
+	if err := checkNameNotEmpty(data); err != nil {
+		return err
+	}
+
 	if changesDeletionTime(data) {
 		names, err := withFlag("system")
 		if err != nil {

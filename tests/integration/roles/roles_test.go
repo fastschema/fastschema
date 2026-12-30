@@ -61,6 +61,7 @@ func runTests(t *testing.T, create createClient) {
 	t.Run("root of default roles", func(t *testing.T) { testDefaultRoleRoot(t, newApp(t, create, false)) })
 	t.Run("values of roles", func(t *testing.T) { testRoleValues(t, newApp(t, create, false)) })
 	t.Run("values of roles with soft delete", func(t *testing.T) { testRoleValues(t, newApp(t, create, true)) })
+	t.Run("names of roles", func(t *testing.T) { testRoleNames(t, newApp(t, create, false)) })
 	t.Run("deletes at the same time", func(t *testing.T) { testConcurrentDeletes(t, newApp(t, create, false)) })
 	t.Run("new permission at the same time", func(t *testing.T) { testNewPermission(t, newApp(t, create, false)) })
 	t.Run("failed update of the cache", func(t *testing.T) { testFailedCacheUpdate(t, newApp(t, create, false)) })
