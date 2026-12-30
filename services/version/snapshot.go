@@ -105,14 +105,19 @@ func (r *reader) snapshots(ctx context.Context, ids []any) (map[string]*snapshot
 			names = append(names, table.C(field.Name))
 		}
 	}
-	records, err := entdbadapter.QueryStored(ctx, r.store.Client, r.schema,
-		r.store.current(r.store.build().Select(names...).From(table).Where(sql.In(table.C(key), ids...))))
-	if err != nil {
+	records := make([]*entity.Entity, 0, len(ids))
+	if err := r.store.each(ids, func(has func(string) *sql.Predicate) *sql.Selector {
+		return r.store.build().Select(names...).From(table).Where(has(table.C(key)))
+	}, func(query sql.Querier) error {
+		found, err := entdbadapter.QueryStored(ctx, r.store.Client, r.schema, query)
+		records = append(records, found...)
+		return err
+	}); err != nil {
 		return nil, 0, err
 	}
 	links := map[string]map[string][]any{} // the IDs by the relation and the record
 	for _, field := range r.relations {
-		found, err := entdbadapter.StoredLinks(ctx, r.store.Client, field.Relation, ids, r.store.current)
+		found, err := entdbadapter.StoredLinks(ctx, r.store.Client, field.Relation, ids, r.store.locks())
 		if err != nil {
 			return nil, 0, err
 		}

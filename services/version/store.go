@@ -21,6 +21,7 @@ import (
 
 const (
 	readSize      = 500 // records or versions at once
+	lockSize      = 100 // the same for a locking read, see entdbadapter.LockEach
 	pruneSize     = 100 // records of a statement that looks for old versions
 	maxInsertRows = 100
 	maxInsertSize = 1 << 20 // bytes of data in a statement
@@ -35,28 +36,49 @@ var infoColumns = []string{
 type store struct {
 	db.Client
 
-	// lock makes every read a locking one on MySQL. In a transaction that has read something
-	// before the records were locked, a plain read does not see what was stored since then.
-	// Elsewhere it is not needed, and there it would block the versions of other records.
+	// lock makes the reads of the versions of some records locking ones on MySQL. In a transaction
+	// that has read something before the records were locked, a plain read does not see what was
+	// stored since then. Elsewhere it is not needed.
 	lock bool
 }
 
 func (st store) build() *sql.DialectBuilder { return sql.Dialect(st.Dialect()) }
 
-func (st store) current(selector *sql.Selector) *sql.Selector {
-	if st.lock && st.Dialect() == dialect.MySQL {
-		selector.ForUpdate()
+func (st store) locks() bool { return st.lock && st.Dialect() == dialect.MySQL }
+
+// each runs the query of build for some values. The predicate says that a column has one of them.
+func (st store) each(
+	values []any,
+	build func(has func(column string) *sql.Predicate) *sql.Selector,
+	run func(query sql.Querier) error,
+) error {
+	size := readSize
+	if st.locks() {
+		size = lockSize
+	}
+	for chunk := range slices.Chunk(values, size) {
+		var query sql.Querier
+		if st.locks() {
+			query = entdbadapter.LockEach(chunk, func(value any) *sql.Selector {
+				return build(func(column string) *sql.Predicate { return sql.EQ(column, value) })
+			})
+		} else {
+			query = build(func(column string) *sql.Predicate { return sql.In(column, chunk...) })
+		}
+		if err := run(query); err != nil {
+			return err
+		}
 	}
 
-	return selector
+	return nil
 }
 
-func (st store) query(ctx context.Context, selector *sql.Selector) ([]*fs.ContentVersion, error) {
+func (st store) query(ctx context.Context, query sql.Querier) ([]*fs.ContentVersion, error) {
 	s, err := st.SchemaBuilder().Schema(fs.ContentVersionSchema)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := entdbadapter.QueryStored(ctx, st.Client, s, st.current(selector))
+	rows, err := entdbadapter.QueryStored(ctx, st.Client, s, query)
 	if err != nil {
 		return nil, err
 	}
@@ -93,56 +115,61 @@ func versionOf(row *entity.Entity) *fs.ContentVersion {
 
 // newest returns the newest version of each record that has one, without the data.
 func (st store) newest(ctx context.Context, table string, records []string) (map[string]*fs.ContentVersion, error) {
-	result := make(map[string]*fs.ContentVersion, len(records))
-	for chunk := range slices.Chunk(records, readSize) {
-		build := st.build()
-		versions, inner := build.Table(fs.ContentVersionTable), build.Table(fs.ContentVersionTable)
-		last := build.Select(inner.C("record_id"), sql.As(sql.Max(inner.C("number")), "last_number")).From(inner).
-			Where(sql.And(sql.EQ(inner.C("table_name"), table), sql.In(inner.C("record_id"), anySlice(chunk)...))).
-			GroupBy(inner.C("record_id")).As("last_versions")
+	result, build := make(map[string]*fs.ContentVersion, len(records)), st.build()
+	err := st.each(anySlice(records), func(has func(string) *sql.Predicate) *sql.Selector {
+		versions := build.Table(fs.ContentVersionTable)
 		columns := make([]string, 0, len(infoColumns))
 		for _, column := range infoColumns {
 			columns = append(columns, versions.C(column))
 		}
-		selector := build.Select(columns...).From(versions).Join(last).
-			On(versions.C("record_id"), last.C("record_id")).
-			Where(sql.And(
-				sql.EQ(versions.C("table_name"), table),
-				sql.ColumnsEQ(versions.C("number"), last.C("last_number")),
-			))
-		st.current(last)
-
-		found, err := st.query(ctx, selector)
-		if err != nil {
-			return nil, err
+		selector := build.Select(columns...).From(versions)
+		ofTable := sql.EQ(versions.C("table_name"), table)
+		if st.locks() {
+			return selector.Where(sql.And(ofTable, has(versions.C("record_id")))).OrderBy(sql.Desc(versions.C("number"))).Limit(1)
 		}
+
+		inner := build.Table(fs.ContentVersionTable)
+		last := build.Select(inner.C("record_id"), sql.As(sql.Max(inner.C("number")), "last_number")).From(inner).
+			Where(sql.And(sql.EQ(inner.C("table_name"), table), has(inner.C("record_id")))).
+			GroupBy(inner.C("record_id")).As("last_versions")
+
+		return selector.Join(last).On(versions.C("record_id"), last.C("record_id")).
+			Where(sql.And(ofTable, sql.ColumnsEQ(versions.C("number"), last.C("last_number"))))
+	}, func(query sql.Querier) error {
+		found, err := st.query(ctx, query)
 		for _, version := range found {
 			result[version.RecordID] = version
 		}
-	}
+		return err
+	})
 
-	return result, nil
+	return result, err
 }
 
 // data returns the data of versions by their IDs.
 func (st store) data(ctx context.Context, versions []*fs.ContentVersion) (map[uuid.UUID]string, error) {
 	result := make(map[uuid.UUID]string, len(versions))
-	for chunk := range slices.Chunk(versions, readSize) {
-		ids := make([]any, 0, len(chunk))
-		for _, version := range chunk {
-			ids = append(ids, version.ID)
-		}
+	err := st.each(idsOf(versions), func(has func(string) *sql.Predicate) *sql.Selector {
 		table := st.build().Table(fs.ContentVersionTable)
-		found, err := st.query(ctx, st.build().Select(table.C("id"), table.C("data")).From(table).Where(sql.In(table.C("id"), ids...)))
-		if err != nil {
-			return nil, err
-		}
+		return st.build().Select(table.C("id"), table.C("data")).From(table).Where(has(table.C("id")))
+	}, func(query sql.Querier) error {
+		found, err := st.query(ctx, query)
 		for _, version := range found {
 			result[version.ID] = version.Data
 		}
+		return err
+	})
+
+	return result, err
+}
+
+func idsOf(versions []*fs.ContentVersion) []any {
+	ids := make([]any, 0, len(versions))
+	for _, version := range versions {
+		ids = append(ids, version.ID)
 	}
 
-	return result, nil
+	return ids
 }
 
 func (st store) insert(ctx context.Context, versions []*fs.ContentVersion) error {
@@ -202,12 +229,8 @@ func (st store) removeSelected(ctx context.Context, ids func() *sql.Selector) (t
 }
 
 func (st store) removeVersions(ctx context.Context, versions []*fs.ContentVersion) (total int, err error) {
-	for chunk := range slices.Chunk(versions, readSize) {
-		ids := make([]any, 0, len(chunk))
-		for _, version := range chunk {
-			ids = append(ids, version.ID)
-		}
-		count, err := entdbadapter.ExecStored(ctx, st.Client, st.build().Delete(fs.ContentVersionTable).Where(sql.In("id", ids...)))
+	for chunk := range slices.Chunk(idsOf(versions), readSize) {
+		count, err := entdbadapter.DeleteStored(ctx, st.Client, fs.ContentVersionTable, "id", chunk)
 		if err != nil {
 			return total, err
 		}
@@ -224,6 +247,20 @@ func ofRecords(table string, records []string) *sql.Predicate {
 
 // forget removes the history of records.
 func (st store) forget(ctx context.Context, table string, records []string) error {
+	if st.locks() {
+		return st.each(anySlice(records), func(has func(string) *sql.Predicate) *sql.Selector {
+			versions := st.build().Table(fs.ContentVersionTable)
+			return st.build().Select(versions.C("id")).From(versions).
+				Where(sql.And(sql.EQ(versions.C("table_name"), table), has(versions.C("record_id"))))
+		}, func(query sql.Querier) error {
+			found, err := st.query(ctx, query)
+			if err == nil {
+				_, err = st.removeVersions(ctx, found)
+			}
+			return err
+		})
+	}
+
 	for chunk := range slices.Chunk(records, readSize) {
 		if _, err := st.remove(ctx, func() *sql.Predicate { return ofRecords(table, chunk) }); err != nil {
 			return err
