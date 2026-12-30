@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -139,9 +138,6 @@ func BlocksWriters(ctx context.Context, client db.Client) (bool, error) {
 	if client.Dialect() != dialect.SQLite {
 		return false, nil
 	}
-	if client.DB() == nil {
-		return false, errors.New("the client has no connections")
-	}
 	var mode string
 	err := client.DB().QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode)
 
@@ -150,7 +146,7 @@ func BlocksWriters(ctx context.Context, client db.Client) (bool, error) {
 
 // Verify reads a whole backup and checks that it is complete, unchanged and readable.
 func Verify(r io.Reader, passphrase string) (*Info, *Manifest, error) {
-	rows := newRowParser()
+	rows := &rowParser{}
 	return read(r, passphrase, visitor{
 		info: rows.setInfo,
 		row:  func(table int, line []byte) error { return rows.parse(table, line) },

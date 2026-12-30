@@ -88,16 +88,13 @@ func parseRow(line []byte, types []schema.FieldType, values []any, isSpecial []b
 
 // rowParser parses the rows of all tables of a backup.
 type rowParser struct {
-	info      *Info
 	types     [][]schema.FieldType
 	values    []any
 	isSpecial []bool
 }
 
-func newRowParser() *rowParser { return &rowParser{} }
-
 func (p *rowParser) setInfo(info *Info) error {
-	p.info, p.types = info, make([][]schema.FieldType, len(info.Tables))
+	p.types = make([][]schema.FieldType, len(info.Tables))
 	for i, table := range info.Tables {
 		for _, column := range table.Columns {
 			if !column.Type.Valid() || column.Type.IsRelationType() {

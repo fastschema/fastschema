@@ -8,6 +8,7 @@ require (
 	ariga.io/atlas v0.36.1
 	cloud.google.com/go/auth v0.24.1-0.20261001053825-dbc26066f70a
 	entgo.io/ent v0.14.5
+	filippo.io/age v1.4.0
 	github.com/DATA-DOG/go-sqlmock v1.5.2
 	github.com/buger/jsonparser v1.7.0
 	github.com/coreos/go-oidc/v3 v3.22.0
@@ -53,7 +54,8 @@ require (
 
 require (
 	cloud.google.com/go/compute/metadata v0.10.0 // indirect
-	filippo.io/edwards25519 v1.1.1 // indirect
+	filippo.io/edwards25519 v1.2.0 // indirect
+	filippo.io/hpke v0.4.0 // indirect
 	github.com/IBM/go-sdk-core/v5 v5.25.1 // indirect
 	github.com/Max-Sum/base32768 v0.0.0-20230304063302-18e6ce5945fd // indirect
 	github.com/adrg/xdg v0.5.3 // indirect

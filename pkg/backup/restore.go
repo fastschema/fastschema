@@ -64,7 +64,7 @@ func (r *Restore) Check() (*Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
-	dialectName, rows := r.Client.Dialect(), newRowParser()
+	dialectName, rows := r.Client.Dialect(), &rowParser{}
 	problems, lostTimes := map[string]int{}, 0
 
 	file, err := r.Open()

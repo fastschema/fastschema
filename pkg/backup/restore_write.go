@@ -64,7 +64,7 @@ func (r *Restore) writeRows(ctx context.Context, conn *sql.Conn) error {
 	}
 	defer file.Close()
 
-	rows := newRowParser()
+	rows := &rowParser{}
 	batch := &batch{conn: conn, dialect: r.Client.Dialect(), table: -1}
 	defer batch.rollback()
 	_, manifest, err := read(file, r.Passphrase, visitor{

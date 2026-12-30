@@ -3,7 +3,6 @@ package backupservice
 import (
 	stderrors "errors"
 	"net/http"
-	"strconv"
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/backup"
@@ -13,7 +12,6 @@ import (
 )
 
 const missingTable = `The table of the backups does not exist. Create it with "fastschema migration generate" and ` +
-
 	`"fastschema migration up"`
 
 var conflict = errors.CreateErrorFn(http.StatusConflict)
@@ -86,8 +84,7 @@ func (s *BackupService) Create(c fs.Context, input *CreateInput) (*BackupInfo, e
 		input = &CreateInput{}
 	}
 	if err := backup.CheckPassphrase(input.Passphrase); err != nil {
-		return nil, errors.UnprocessableEntity("The passphrase must have at least " + strconv.Itoa(backup.MinPassphrase) +
-			" characters and at most 1024 bytes")
+		return nil, errors.UnprocessableEntity(err.Error())
 	}
 	if err := CheckServer(c, s.app.DB()); err != nil {
 		return nil, conflict(err.Error())

@@ -11,6 +11,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/entdbadapter"
+	"github.com/fastschema/fastschema/schema"
 )
 
 // systemTable says what a backup does with the rows of a system schema.
@@ -167,11 +168,5 @@ func compareTables(tables []*entdbadapter.StoredTable, existing map[string]*data
 }
 
 func hasField(table *entdbadapter.StoredTable, column string) bool {
-	for _, field := range table.Fields {
-		if strings.EqualFold(field.Name, column) {
-			return true
-		}
-	}
-
-	return false
+	return slices.ContainsFunc(table.Fields, func(field *schema.Field) bool { return strings.EqualFold(field.Name, column) })
 }

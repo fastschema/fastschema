@@ -25,14 +25,8 @@ func RunCommand(ctx context.Context, client db.Client, run func(ctx context.Cont
 	}
 
 	store := newStore(client)
-	expired, err := store.find(ctx, store.expired())
-	if err != nil {
+	if _, err := store.giveUpExpired(ctx); err != nil {
 		return err
-	}
-	for _, b := range expired {
-		if _, err := store.giveUp(ctx, b.ID); err != nil {
-			return err
-		}
 	}
 	id, err := uuid.NewV7()
 	if err != nil {

@@ -10,24 +10,13 @@ import (
 
 // sweep marks the backups of instances that have stopped as failed and removes their files.
 func (s *BackupService) sweep(ctx context.Context) error {
-	store := s.store()
-	expired, err := store.find(ctx, store.expired())
-	if err != nil {
-		return err
-	}
-	for _, b := range expired {
-		given, err := store.giveUp(ctx, b.ID)
-		if err != nil {
-			return err
-		}
-		if !given {
-			continue
-		}
+	backups, err := s.store().giveUpExpired(ctx)
+	for _, b := range backups {
 		s.app.Logger().Warn("backups: " + b.File + " was interrupted")
 		s.removeFile(b)
 	}
 
-	return nil
+	return err
 }
 
 // removeFile returns false if the file is still there.
