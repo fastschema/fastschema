@@ -45,6 +45,7 @@ type storedChanges struct {
 	RenameTables     []*db.RenameItem `json:"rename_tables,omitempty"`
 	RenameFields     []*db.RenameItem `json:"rename_fields,omitempty"`
 	RemovedJunctions []string         `json:"removed_junctions,omitempty"`
+	RemovedColumns   []*db.RenameItem `json:"removed_columns,omitempty"`
 }
 
 // databaseDraft is a draft in memory.
@@ -155,6 +156,7 @@ func (d *databaseDraft) Commit(ctx context.Context, changes *db.Changes) error {
 	}
 	stored := storedChanges{
 		RenameTables: changes.RenameTables, RenameFields: changes.RenameFields, RemovedJunctions: changes.RemovedJunctions,
+		RemovedColumns: changes.RemovedColumns,
 	}
 	text, err := json.Marshal(stored)
 	if err != nil {

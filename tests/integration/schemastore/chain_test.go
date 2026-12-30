@@ -2,9 +2,6 @@ package schemastore
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -193,12 +190,8 @@ func TestMigrationFileOfAChain(t *testing.T) {
 		a.add("note", "title", "first", "a", "a", "b", "b")
 		require.NoError(t, a.update("note", textFields("note", "b", "c"), "a", "b", "b", "c"))
 		assert.Equal(t, []string{"a"}, a.values("note", "b"))
-		files, err := filepath.Glob(filepath.Join(dir, "data", "migrations", "*.sql"))
-		require.NoError(t, err)
-		slices.Sort(files)
-		content, err := os.ReadFile(files[len(files)-1])
-		require.NoError(t, err)
-		first, second := strings.Index(string(content), "COLUMN"), strings.LastIndex(string(content), "COLUMN")
-		assert.Contains(t, strings.ReplaceAll(string(content[first:second]), `"`, "`"), "TO `c`", string(content))
+		content := lastMigration(t, dir)
+		first, second := strings.Index(content, "COLUMN"), strings.LastIndex(content, "COLUMN")
+		assert.Contains(t, strings.ReplaceAll(string(content[first:second]), `"`, "`"), "TO `c`", content)
 	})
 }

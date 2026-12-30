@@ -99,6 +99,7 @@ func (ss *SchemaService) Update(
 
 		RemovedJunctions: su.removedJunctions,
 	}
+	changes.RemovedColumns = removedColumns(su.currentSchemaBuilder, su.newSchemaBuilder, changes)
 	if err = su.draft.Commit(c, changes); err != nil {
 		su.discard(c, err)
 		return nil, err

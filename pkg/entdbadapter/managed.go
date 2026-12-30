@@ -61,6 +61,7 @@ type managedObjects struct {
 	existing map[managedKey]bool // before the migration
 	changed  map[managedKey]bool // dropped, or the type is changed
 	created  []string            // tables, and columns as "table.column"
+	removed  []managedKey        // columns that have lost their field in this migration
 }
 
 // loadManagedObjects does not fail if the table is not available: the app may use
@@ -132,6 +133,27 @@ func (m *managedObjects) forget(tables []string) {
 	maps.DeleteFunc(m.rows, func(key managedKey, _ string) bool { return slices.Contains(tables, key.table) })
 }
 
+// findRemoved keeps the columns that new records do not have anymore, by the new names.
+func (m *managedObjects) findRemoved(changes *db.Changes) {
+	for _, c := range changes.RemovedColumns {
+		table, name := c.SchemaNamespace, c.From
+		for _, rename := range changes.RenameTables {
+			if rename.From == c.SchemaNamespace {
+				table = rename.To
+			}
+		}
+		m.removed = append(m.removed, managedKey{table, managedColumn, name})
+	}
+}
+
+func nullable(column *atlasSchema.Column) *atlasSchema.Column {
+	optional, columnType := *column, *column.Type
+	columnType.Null = true
+	optional.Type = &columnType
+
+	return &optional
+}
+
 // rename follows the renames of a migration.
 func (m *managedObjects) rename(changes *db.Changes) {
 	move := func(match func(managedKey) bool, change func(*managedKey)) {
@@ -175,6 +197,9 @@ func (m *managedObjects) diff(ctx context.Context) entSchema.DiffHook {
 				}
 				for _, column := range from.Columns {
 					if _, ok := to.Column(column.Name); !ok {
+						if column.Default == nil && slices.Contains(m.removed, managedKey{to.Name, managedColumn, column.Name}) {
+							column = nullable(column)
+						}
 						to.Columns = append(to.Columns, column)
 					}
 				}

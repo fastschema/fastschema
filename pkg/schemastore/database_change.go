@@ -28,7 +28,7 @@ func (s *Database) Changes(changes *db.Changes) *db.Changes {
 	all.Renames, all.Earlier, all.Undo = renameLog{s}, c.changes.RenameState, c.abandoned
 	if c.interrupted && !c.abandoned {
 		all.RenameTables, all.RenameFields = c.changes.RenameTables, c.changes.RenameFields
-		all.RemovedJunctions = c.changes.RemovedJunctions
+		all.RemovedJunctions, all.RemovedColumns = c.changes.RemovedJunctions, c.changes.RemovedColumns
 	}
 
 	return all

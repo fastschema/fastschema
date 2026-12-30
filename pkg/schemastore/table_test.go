@@ -35,7 +35,8 @@ func TestRenamesOfAChange(t *testing.T) {
 		Version: 1, State: StatePending, Schemas: "{}", Changes: "{}", Owner: store.owner,
 	}))
 	fields := []*db.RenameItem{{Type: "column", From: "a", To: "b", SchemaNamespace: "n"}}
-	store.begin(&change{version: 1, changes: storedChanges{RenameFields: fields}, interrupted: true})
+	removed := []*db.RenameItem{{Type: "column", From: "c", SchemaNamespace: "n"}}
+	store.begin(&change{version: 1, changes: storedChanges{RenameFields: fields, RemovedColumns: removed}, interrupted: true})
 	defer store.Close()
 	stored := func() string {
 		row, err := store.table.get(t.Context(), 1)
@@ -51,6 +52,7 @@ func TestRenamesOfAChange(t *testing.T) {
 
 	changes := store.Changes(nil)
 	assert.Equal(t, fields, changes.RenameFields)
+	assert.Equal(t, removed, changes.RemovedColumns)
 	assert.Empty(t, changes.Earlier)
 	require.NoError(t, changes.Renames.Before(planned))
 	assert.NotContains(t, stored(), "renamed")

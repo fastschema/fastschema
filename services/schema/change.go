@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/hiddenschema"
@@ -74,12 +75,14 @@ func (ss *SchemaService) change(c fs.Context, edit func(draft schemastore.Draft)
 		return err
 	}
 
-	if err = draft.Commit(c, nil); err != nil {
+	changes := &db.Changes{}
+	changes.RemovedColumns = removedColumns(ss.app.SchemaBuilder(), builder, changes)
+	if err = draft.Commit(c, changes); err != nil {
 		return err
 	}
 
 	reloading = true
-	if err = ss.app.Reload(c, nil); err != nil {
+	if err = ss.app.Reload(c, changes); err != nil {
 		c.Logger().Errorf("could not reload app: %s", err.Error())
 		return errors.InternalServerError().Wrap(fmt.Errorf("could not reload app: %w", err))
 	}

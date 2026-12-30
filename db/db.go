@@ -140,6 +140,9 @@ type Changes struct {
 	// RemovedJunctions are the junction tables of removed relations. They are renamed,
 	// so that a new relation with the same name does not get the old links.
 	RemovedJunctions []string
+	// RemovedColumns are the columns that lose their field in this change. They stay, but they
+	// become nullable, because nothing writes to them anymore.
+	RemovedColumns []*RenameItem
 	// Earlier is what a migration has left that did not end. This one completes these
 	// changes, or it first goes back to the names from before if Undo is set.
 	Earlier RenameState

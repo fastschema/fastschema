@@ -175,11 +175,9 @@ func (u *undoPlan) setAsideCreated() error {
 			u.managed.warnf("column %s of table %s was added by a change that did not end and is renamed to %s", name, table.Name, aside)
 			if u.managed.driver.Dialect() != dialect.SQLite && !created.Type.Null {
 				// Nothing writes to it anymore.
-				optional, columnType := *created, *created.Type
-				columnType.Null = true
-				optional.Type = &columnType
-				u.modify(table, &atlasSchema.ModifyColumn{From: created, To: &optional, Change: atlasSchema.ChangeNull})
-				created = u.replace(table, created, &optional)
+				optional := nullable(created)
+				u.modify(table, &atlasSchema.ModifyColumn{From: created, To: optional, Change: atlasSchema.ChangeNull})
+				created = u.replace(table, created, optional)
 			}
 			u.renameColumn(table, created, aside)
 		}
