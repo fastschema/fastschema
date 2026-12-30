@@ -36,7 +36,7 @@ func read(r io.Reader, passphrase string, visit visitor) (*Info, *Manifest, erro
 		return nil, nil, contentError(err)
 	}
 	content := &limitedReader{r: unzipped, compressed: compressed}
-	b := &reader{tar: tar.NewReader(content), visit: visit}
+	b := &reader{tar: tar.NewReader(content), compressed: compressed, visit: visit}
 	if err := b.readAll(); err != nil {
 		return nil, nil, contentError(err)
 	}
@@ -76,11 +76,12 @@ func contentError(err error) error {
 }
 
 type reader struct {
-	tar      *tar.Reader
-	visit    visitor
-	info     *Info
-	manifest *Manifest
-	infoSum  [sha256.Size]byte
+	tar        *tar.Reader
+	compressed *countingReader
+	visit      visitor
+	info       *Info
+	manifest   *Manifest
+	infoSum    [sha256.Size]byte
 }
 
 func (b *reader) readAll() error {
@@ -181,7 +182,7 @@ func (b *reader) readPart(table int, count *Count, sum hash.Hash) error {
 	for {
 		line, err := lines.ReadSlice('\n')
 		if errors.Is(err, bufio.ErrBufferFull) || long.Len() > 0 {
-			if long.Len()+len(line) > maxRowSize {
+			if size := long.Len() + len(line); size > maxRowSize && int64(size) > b.compressed.n {
 				return fmt.Errorf("the row has more than %d bytes", maxRowSize)
 			}
 			long.Write(line)

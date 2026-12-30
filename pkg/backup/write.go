@@ -18,6 +18,7 @@ type writer struct {
 	encrypted  io.WriteCloser
 	compressed *countingWriter
 	gzip       *gzip.Writer
+	content    *countingWriter // the tar file, which goes to gzip
 	tar        *tar.Writer
 	createdAt  time.Time
 
@@ -27,7 +28,6 @@ type writer struct {
 	parts    int // of the current table
 	lines    bytes.Buffer
 	sum      hash.Hash
-	content  int64 // bytes of all files
 }
 
 func newWriter(w io.Writer, passphrase string, factor int, info *Info) (*writer, error) {
@@ -38,11 +38,15 @@ func newWriter(w io.Writer, passphrase string, factor int, info *Info) (*writer,
 
 	b := &writer{encrypted: encrypted, compressed: &countingWriter{w: encrypted}, createdAt: info.CreatedAt, info: info, table: -1}
 	b.gzip = gzip.NewWriter(b.compressed)
-	b.tar = tar.NewWriter(b.gzip)
+	b.content = &countingWriter{w: b.gzip}
+	b.tar = tar.NewWriter(b.content)
 
 	content, err := json.MarshalIndent(info, "", "  ")
 	if err != nil {
 		return nil, err
+	}
+	if _, err := parseInfo(content); err != nil {
+		return nil, err // The reader would refuse it, too.
 	}
 	sum := sha256.Sum256(content)
 	b.manifest.InfoSHA256 = hex.EncodeToString(sum[:])
@@ -58,18 +62,39 @@ func (b *writer) addJSON(name string, content []byte) error {
 	return b.add(name, content)
 }
 
+// add writes a file. Where the reader would refuse a content that is compressed too well, the
+// file gets a gzip member of its own without compression. Programs read the members as one.
 func (b *writer) add(name string, content []byte) error {
-	b.content += int64(len(content))
+	after := b.content.n + int64(len(content)) + maxTarPadding
+	store := len(content) > maxRowSize || expansion(b.compressed.n, after) != nil
+	if store {
+		if err := b.nextMember(gzip.NoCompression); err != nil {
+			return err
+		}
+	}
 	if err := b.tar.WriteHeader(&tar.Header{
 		Name: name, Mode: 0600, Size: int64(len(content)), ModTime: b.createdAt.Truncate(time.Second), Format: tar.FormatUSTAR,
 	}); err != nil {
 		return err
 	}
-	if _, err := b.tar.Write(content); err != nil {
+	if _, err := b.tar.Write(content); err != nil || !store {
+		return err
+	}
+	if err := b.tar.Flush(); err != nil {
 		return err
 	}
 
-	return expansion(b.compressed.n, b.content)
+	return b.nextMember(gzip.DefaultCompression)
+}
+
+func (b *writer) nextMember(level int) (err error) {
+	if err := b.gzip.Close(); err != nil {
+		return err
+	}
+	b.gzip, err = gzip.NewWriterLevel(b.compressed, level)
+	b.content.w = b.gzip
+
+	return err
 }
 
 // nextTable begins the next table of the info.
@@ -86,9 +111,6 @@ func (b *writer) nextTable() error {
 
 // addRow adds a line, which ends with a line feed.
 func (b *writer) addRow(line []byte) error {
-	if len(line) > maxRowSize {
-		return fmt.Errorf("a row has %d bytes, the limit is %d", len(line), maxRowSize)
-	}
 	count := &b.manifest.Tables[b.table]
 	count.Rows++
 	count.Bytes += int64(len(line))

@@ -46,8 +46,9 @@ var systemTables = map[string]systemTable{
 
 // source is a table of the backup with what is needed to read it.
 type source struct {
-	table *entdbadapter.StoredTable
-	reset map[string]any
+	table    *entdbadapter.StoredTable
+	reset    map[string]any
+	problems problems
 }
 
 type tablesClient interface {

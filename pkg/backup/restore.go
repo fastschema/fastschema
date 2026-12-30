@@ -4,9 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/fastschema/fastschema/db"
@@ -15,8 +13,6 @@ import (
 )
 
 const (
-	// maxProblems is how many values are named that the target cannot store.
-	maxProblems = 20
 	// maxBatchRows and maxBatchValues limit a statement. SQLite accepts 32766 values.
 	maxBatchRows   = 200
 	maxBatchValues = 30_000
@@ -68,7 +64,7 @@ func (r *Restore) Check() (*Manifest, error) {
 	if err := checkNames(dialectName, stored); err != nil {
 		return nil, err
 	}
-	problems, lostTimes := map[string]int{}, 0
+	found, lostTimes := problems{}, 0
 
 	file, err := r.Open()
 	if err != nil {
@@ -95,10 +91,7 @@ func (r *Restore) Check() (*Manifest, error) {
 					problem = "has a value that does not fit to its type " + field.Type.String()
 				}
 				if problem != "" {
-					problem = fmt.Sprintf("the column %s of the table %s %s", field.Name, r.info.Tables[table].Name, problem)
-					if len(problems) < maxProblems || problems[problem] > 0 {
-						problems[problem]++
-					}
+					found.add(r.info.Tables[table].Name, field.Name, problem)
 				}
 				if t, ok := rows.values[i].(time.Time); ok && !storedTime(dialectName, t).Equal(t) {
 					lostTimes++
@@ -110,12 +103,12 @@ func (r *Restore) Check() (*Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(problems) > 0 {
-		lines := []string{}
-		for _, problem := range slices.Sorted(maps.Keys(problems)) {
-			lines = append(lines, fmt.Sprintf("- %s (rows: %d)", problem, problems[problem]))
+	if len(found) > 0 {
+		text := "this database cannot store some values, nothing was written:"
+		for _, problem := range found {
+			text += "\n- " + problem.String()
 		}
-		return nil, fmt.Errorf("this database cannot store some values, nothing was written:\n%s", strings.Join(lines, "\n"))
+		return nil, errors.New(text)
 	}
 	for i, count := range manifest.Tables {
 		r.tables[i].expected = count

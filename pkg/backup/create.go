@@ -125,6 +125,7 @@ func Create(ctx context.Context, w io.Writer, client db.Client, options Options)
 		}); err != nil {
 			return nil, nil, fmt.Errorf("table %s: %w", from.table.Name, err)
 		}
+		out.manifest.Problems = append(out.manifest.Problems, from.problems...)
 		progress.Tables++
 		report()
 	}

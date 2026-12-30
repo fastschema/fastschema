@@ -1,10 +1,13 @@
 package backup
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 
 	dialectsql "entgo.io/ent/dialect/sql"
 	"github.com/fastschema/fastschema/schema"
@@ -38,9 +41,7 @@ func (s *source) copyRows(ctx context.Context, tx *sql.Tx, dialectName string, a
 		if err := rows.Scan(targets...); err != nil {
 			return err
 		}
-		if line, err = appendRow(line[:0], dialectName, s, values); err != nil {
-			return err
-		}
+		line = s.appendRow(line[:0], dialectName, values)
 		if err := add(line); err != nil {
 			return err
 		}
@@ -49,7 +50,8 @@ func (s *source) copyRows(ctx context.Context, tx *sql.Tx, dialectName string, a
 	return rows.Err()
 }
 
-func appendRow(line []byte, dialectName string, s *source, values []any) (_ []byte, err error) {
+// appendRow also looks whether the same kind of database would accept the values again.
+func (s *source) appendRow(line []byte, dialectName string, values []any) []byte {
 	line = append(line, '[')
 	for i, field := range s.table.Fields {
 		if i > 0 {
@@ -59,28 +61,48 @@ func appendRow(line []byte, dialectName string, s *source, values []any) (_ []by
 		if other, ok := s.reset[field.Name]; ok {
 			value = other
 		}
-		if line, err = appendValue(line, dialectName, field.Type, value); err != nil {
-			return nil, fmt.Errorf("column %s: %w", field.Name, err)
+		start := len(line)
+		line = appendValue(line, dialectName, field.Type, value)
+		if isSpecial := line[start] == '{'; isSpecial || field.Type == schema.TypeBool {
+			continue // The restore takes them as they are.
+		}
+		if reason := checkValue(dialectName, field, textOf(dialectName, field.Type, value)); reason != "" {
+			s.problems.add(s.table.Name, field.Name, reason)
 		}
 	}
 
-	return append(line, "]\n"...), nil
+	return append(line, "]\n"...)
 }
 
 // parseRow is the reverse of appendRow.
+//
+// It reads one value after the other: a row of a hostile file can have millions of them.
 func parseRow(line []byte, types []schema.FieldType, values []any, isSpecial []bool) error {
-	row := []json.RawMessage{}
-	if err := json.Unmarshal(line, &row); err != nil {
-		return err
+	decoder := json.NewDecoder(bytes.NewReader(line))
+	if start, err := decoder.Token(); err != nil || start != json.Delim('[') {
+		return errors.New("the row is not a JSON array")
 	}
-	if len(row) != len(types) {
-		return fmt.Errorf("the row has %d values, but the table has %d columns", len(row), len(types))
-	}
-	for i, content := range row {
-		var err error
-		if values[i], isSpecial[i], err = parseValue(types[i], content); err != nil {
+	var content json.RawMessage
+	for i := range types {
+		if !decoder.More() {
+			return fmt.Errorf("the row has %d values, but the table has %d columns", i, len(types))
+		}
+		err := decoder.Decode(&content)
+		if err == nil {
+			values[i], isSpecial[i], err = parseValue(types[i], content)
+		}
+		if err != nil {
 			return fmt.Errorf("column %d: %w", i+1, err)
 		}
+	}
+	if decoder.More() {
+		return fmt.Errorf("the row has more than %d values", len(types))
+	}
+	if _, err := decoder.Token(); err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("the row has more data after its end")
 	}
 
 	return nil

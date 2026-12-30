@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -160,6 +162,7 @@ func TestReadRefusesHostileArchives(t *testing.T) {
 		"another file":       {rename(2, "notes.txt"), "instead of the file manifest.json"},
 		"a path":             {rename(2, "../../etc/passwd"), "instead of the file manifest.json"},
 		"an absolute path":   {rename(0, "/backup.json"), "instead of the file backup.json"},
+		"more after it":      {nil, "more data after its end"},
 		"a file after it":    {func(e []entry) []entry { return append(e, e[1]) }, "a file after its end"},
 		"a link": {func(e []entry) []entry {
 			e[1].header.Typeflag = tar.TypeSymlink
@@ -171,11 +174,61 @@ func TestReadRefusesHostileArchives(t *testing.T) {
 		"a manifest of zeros": {func(e []entry) []entry { e[3].content = make([]byte, 100); return e }, "manifest.json"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, _, err := readForTest(repack(t, file, test.edit))
+			changed := []byte{}
+			if test.edit != nil {
+				changed = repack(t, file, test.edit)
+			} else {
+				plain, err := decryptForTest(file, testPassphrase)
+				require.NoError(t, err)
+				more := &bytes.Buffer{}
+				zipped := gzip.NewWriter(more)
+				_, _ = zipped.Write(make([]byte, maxTarPadding+1))
+				require.NoError(t, zipped.Close())
+				changed = encryptForTest(t, append(plain, more.Bytes()...))
+			}
+			_, _, err := readForTest(changed)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), test.want)
 		})
 	}
+}
+
+// What the writer writes can be read, however well it is compressed and however large a row is.
+func TestReadDenseContent(t *testing.T) {
+	before, beforeRow := minExpansion, maxRowSize
+	minExpansion, maxRowSize = 4<<20, 2<<20
+	t.Cleanup(func() { minExpansion, maxRowSize = before, beforeRow })
+	small, large := `["`+strings.Repeat("a", 1<<19)+`"]`, `["`+strings.Repeat("b", 9<<20)+`"]`
+	rows := []string{}
+	for range 100 {
+		rows = append(rows, small)
+	}
+	want := map[string][]string{"first": append(append([]string{large}, rows...), large, "[1]"), "second": rows}
+	file := writeForTest(t, testInfo("first", "second"), want)
+	got, manifest, err := readForTest(file)
+	require.NoError(t, err)
+	assert.True(t, maps.EqualFunc(want, got, slices.Equal))
+	assert.EqualValues(t, 203, manifest.Rows())
+	assert.Less(t, len(file), 25<<20, "only some parts are not compressed")
+
+	// Others can make such files, too.
+	dense := repack(t, file, func(entries []entry) []entry { return entries })
+	maxRowSize = beforeRow
+	_, _, err = readForTest(dense)
+	require.ErrorIs(t, err, errTooDense)
+	minExpansion, maxRowSize = before, 2<<20
+	_, _, err = readForTest(dense)
+	require.ErrorContains(t, err, "the row has more than")
+}
+
+// A backup that the reader would refuse is an error at once.
+func TestWriteTooManyTables(t *testing.T) {
+	names := make([]string, maxTables+1)
+	for i := range names {
+		names[i] = fmt.Sprint(i)
+	}
+	_, err := newWriter(io.Discard, testPassphrase, 10, testInfo(names...))
+	require.ErrorContains(t, err, "the backup has 10001 tables, the limit is 10000")
 }
 
 // zeros is a source of data that is compressed very well.

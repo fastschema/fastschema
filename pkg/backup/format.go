@@ -27,18 +27,20 @@ const (
 )
 
 // The limits protect the reader from a file that was made to use all memory or disk space.
-// The writer has them, too, so that it makes no backup that cannot be read.
+// The writer makes no file that goes over them.
 const (
 	partSize = 1 << 20 // a part ends after the row that reaches it
 
 	maxInfoSize  = 64 << 20 // of backup.json and manifest.json
 	maxTables    = 10_000
 	maxExpansion = 500 // how many times larger than the compressed data the content can be
-	minExpansion = 1 << 30
 )
 
 var (
-	maxRowSize = 256 << 20 // of the JSON of a row
+	// maxRowSize is for the JSON of a row. A larger one needs a file with as many bytes.
+	maxRowSize = 256 << 20
+	// minExpansion is the size of the content from which on maxExpansion counts.
+	minExpansion int64 = 1 << 30
 
 	errTooDense = errors.New("the content is more than 500 times larger than the compressed file")
 )
@@ -90,6 +92,9 @@ type LeftOut struct {
 type Manifest struct {
 	InfoSHA256 string  `json:"info_sha256"`
 	Tables     []Count `json:"tables"`
+	// Problems are values that the same kind of database would refuse at a restore. They
+	// are in the backup, and other databases can perhaps store them.
+	Problems []*Problem `json:"problems,omitempty"`
 }
 
 // Count describes the lines of a table.

@@ -12,6 +12,30 @@ import (
 	"github.com/fastschema/fastschema/schema"
 )
 
+// Problem names a column with values that a database cannot store.
+type Problem struct {
+	Table  string `json:"table"`
+	Column string `json:"column"`
+	Reason string `json:"reason"` // for the first of the values
+	Rows   int64  `json:"rows"`
+}
+
+func (p *Problem) String() string {
+	return fmt.Sprintf("the column %s of the table %s %s (rows: %d)", p.Column, p.Table, p.Reason, p.Rows)
+}
+
+type problems []*Problem
+
+func (p *problems) add(table, column, reason string) {
+	for _, known := range *p {
+		if known.Table == table && known.Column == column {
+			known.Rows++
+			return
+		}
+	}
+	*p = append(*p, &Problem{Table: table, Column: column, Reason: reason, Rows: 1})
+}
+
 // checkValue returns why the column of a field cannot hold a value, or an empty string. The
 // databases would refuse most of these values, but only after others were written.
 func checkValue(dialectName string, field *schema.Field, value any) string {
@@ -29,8 +53,8 @@ func checkValue(dialectName string, field *schema.Field, value any) string {
 			return fmt.Sprintf("has a number that is too large for the type %s", field.Type)
 		}
 	case time.Time:
-		if dialectName == dialect.MySQL && v.IsZero() {
-			return "has the time 0001-01-01, which MySQL does not store"
+		if dialectName == dialect.MySQL && v.Year() < 1 {
+			return "has a time in the year 0, which cannot be written to MySQL"
 		}
 	case []byte:
 		if limit := maxBytes(field.Size); dialectName == dialect.MySQL && int64(len(v)) > limit {
@@ -46,8 +70,8 @@ func checkValue(dialectName string, field *schema.Field, value any) string {
 func checkText(dialectName string, field *schema.Field, text string) string {
 	switch {
 	case field.Type == schema.TypeJSON:
-		if dialectName == dialect.Postgres && !isPostgresJSON(text) {
-			return `has JSON with the character \u0000 or half of a character, which PostgreSQL does not store`
+		if dialectName != dialect.SQLite {
+			return checkJSON(dialectName, text)
 		}
 	case dialectName == dialect.Postgres:
 		for i := range len(text) {
@@ -107,36 +131,57 @@ func maxCharacters(field *schema.Field) int64 {
 	}
 }
 
-// isPostgresJSON is false for escapes that are no character.
-func isPostgresJSON(text string) bool {
-	escape := func(i int) uint64 {
+// maxMySQLDepth is how deep a JSON document can be. MariaDB only stores 31 levels, but it
+// has the same dialect.
+const maxMySQLDepth = 100
+
+// checkJSON returns what a database does not store of a valid document. It is not complete:
+// MySQL also refuses numbers that are too large for a float.
+func checkJSON(dialectName, text string) string {
+	escape := func(i int) (code uint64, ok bool) {
 		if i+6 > len(text) || text[i] != '\\' || text[i+1] != 'u' {
-			return 0
+			return 0, false
 		}
-		code, _ := strconv.ParseUint(text[i+2:i+6], 16, 32)
-		return code
+		code, _ = strconv.ParseUint(text[i+2:i+6], 16, 32)
+		return code, true
 	}
+	depth, inText := 0, false
 	for i := 0; i < len(text); i++ {
-		if text[i] != '\\' {
-			continue
-		}
-		if i+1 < len(text) && text[i+1] != 'u' {
-			i++
-			continue
-		}
-		switch code := escape(i); {
-		case code == 0 || code >= 0xdc00 && code <= 0xdfff:
-			return false
-		case code >= 0xd800 && code <= 0xdbff:
-			if next := escape(i + 6); next < 0xdc00 || next > 0xdfff {
-				return false
+		switch text[i] {
+		case '"':
+			inText = !inText
+		case '[', '{':
+			if inText {
+				continue
 			}
-			i += 6
+			if depth++; dialectName == dialect.MySQL && depth > maxMySQLDepth {
+				return fmt.Sprintf("has JSON with more than %d levels, which MySQL does not store", maxMySQLDepth)
+			}
+		case ']', '}':
+			if !inText {
+				depth--
+			}
+		case '\\':
+			code, isEscape := escape(i)
+			if !isEscape {
+				i++ // such as \" or \\
+				continue
+			}
+			if code == 0 && dialectName == dialect.Postgres {
+				return `has JSON with the character \u0000, which PostgreSQL does not store`
+			}
+			if code >= 0xd800 && code <= 0xdfff {
+				next, _ := escape(i + 6)
+				if code >= 0xdc00 || next < 0xdc00 || next > 0xdfff {
+					return "has JSON with half of a character, which only SQLite stores"
+				}
+				i += 6
+			}
+			i += 5
 		}
-		i += 5
 	}
 
-	return true
+	return ""
 }
 
 // storedTime returns the time that the column can have, which can have less digits for the

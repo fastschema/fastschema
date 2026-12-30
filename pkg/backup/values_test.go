@@ -2,6 +2,7 @@ package backup
 
 import (
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,26 +44,29 @@ func TestValues(t *testing.T) {
 		"empty bytes":          {dialect.MySQL, schema.TypeBytes, []byte{}, `""`, []byte{}, false},
 		"text":                 {dialect.MySQL, schema.TypeText, []byte("<a>\n\"\u2028\U0001f600"), `"<a>\n\"\u2028` + "\U0001f600\"", "<a>\n\"\u2028\U0001f600", false},
 		"bytes in text":        {dialect.SQLite, schema.TypeText, []byte("a"), `{"base64":"YQ=="}`, []byte("a"), true},
-		"text without meaning": {dialect.SQLite, schema.TypeText, "a\xff", `{"base64":"Yf8="}`, []byte("a\xff"), true},
+		"text without meaning": {dialect.SQLite, schema.TypeText, "a\xff", `{"raw_text":"Yf8="}`, "a\xff", true},
 		"json":                 {dialect.SQLite, schema.TypeJSON, []byte(`{"a": 1}`), `"{\"a\": 1}"`, `{"a": 1}`, false},
 		"json null":            {dialect.Postgres, schema.TypeJSON, "null", `"null"`, "null", false},
 		"invalid json":         {dialect.SQLite, schema.TypeJSON, `{`, `{"text":"{"}`, `{`, true},
+		"invalid json bytes":   {dialect.SQLite, schema.TypeJSON, []byte(`{`), `{"base64":"ew=="}`, []byte(`{`), true},
+		"not a number":         {dialect.Postgres, schema.TypeFloat32, math.NaN(), `{"float":"NaN"}`, nil, true},
+		"year 0":               {dialect.Postgres, schema.TypeTime, time.Date(0, 6, 1, 0, 0, 0, 0, time.UTC), `"0000-06-01T00:00:00Z"`, time.Date(0, 6, 1, 0, 0, 0, 0, time.UTC), false},
+		"before year 0":        {dialect.Postgres, schema.TypeTime, time.Date(-4, 2, 29, 1, 2, 3, 5e8, time.UTC), `{"text":"0005-02-29 01:02:03.5Z BC"}`, "0005-02-29 01:02:03.5Z BC", true},
+		"year 10000 in UTC":    {dialect.Postgres, schema.TypeTime, time.Date(9999, 12, 31, 23, 59, 59, 0, time.FixedZone("", -5*3600)), `{"text":"9999-12-31 23:59:59-05:00"}`, "9999-12-31 23:59:59-05:00", true},
+		"large number in text": {dialect.MySQL, schema.TypeText, uint64(math.MaxUint64), `{"int":"18446744073709551615"}`, uint64(math.MaxUint64), true},
+		"unknown type":         {dialect.Postgres, schema.TypeText, []int{1}, `{"text":"[1]"}`, "[1]", true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			line, err := appendValue(nil, tt.dialect, tt.field, tt.stored)
-			require.NoError(t, err)
+			line := appendValue(nil, tt.dialect, tt.field, tt.stored)
 			assert.Equal(t, tt.line, string(line))
 			value, isSpecial, err := parseValue(tt.field, line)
 			require.NoError(t, err)
-			assert.Equal(t, tt.want, value)
+			if number, ok := value.(float64); !ok || !math.IsNaN(number) {
+				assert.Equal(t, tt.want, value)
+			}
 			assert.Equal(t, tt.special, isSpecial)
 		})
 	}
-
-	_, err := appendValue(nil, dialect.Postgres, schema.TypeTime, time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC))
-	require.ErrorContains(t, err, "the year 10000")
-	_, err = appendValue(nil, dialect.SQLite, schema.TypeText, struct{}{})
-	require.Error(t, err)
 }
 
 // The row of an archive can have anything.
@@ -75,7 +79,7 @@ func TestParseWrongValues(t *testing.T) {
 		{schema.TypeUint64, `18446744073709551616`}, {schema.TypeFloat64, `1e999`}, {schema.TypeFloat64, `"1"`},
 		{schema.TypeTime, `"2024"`}, {schema.TypeTime, `1`}, {schema.TypeUUID, `"x"`}, {schema.TypeUUID, `"urn:uuid:00112233-4455-6677-8899-aabbccddeeff"`},
 		{schema.TypeBytes, `"%"`}, {schema.TypeJSON, `"{"`}, {schema.TypeText, `[1]`}, {schema.TypeText, `{}`}, {schema.TypeText, `{"int":"x"}`},
-		{schema.TypeText, `{"base64":"%"}`}, {schema.TypeText, `{"int":1}`},
+		{schema.TypeText, `{"base64":"%"}`}, {schema.TypeText, `{"int":1}`}, {schema.TypeText, `{"raw_text":"%"}`},
 	} {
 		_, _, err := parseValue(tt.field, []byte(tt.content))
 		assert.Error(t, err, "%s %s", tt.field, tt.content)
@@ -83,10 +87,20 @@ func TestParseWrongValues(t *testing.T) {
 
 	types := []schema.FieldType{schema.TypeInt, schema.TypeText}
 	for line, message := range map[string]string{
-		`[1]`: "1 values, but the table has 2 columns", `[1,"a",2]`: "3 values", `{"a":1}`: "cannot unmarshal", `["a","a"]`: "column 1",
+		`[1]`: "1 values, but the table has 2 columns", `[1,"a",2]`: "more than 2 values", `{"a":1}`: "not a JSON array", `["a","a"]`: "column 1",
+		`[1,"a"`: "EOF", `[1,"a"] 2`: "more data", ``: "not a JSON array", `[1 "a"]`: "column 2",
 	} {
-		require.ErrorContains(t, parseRow([]byte(line), types, make([]any, 2), make([]bool, 2)), message)
+		require.ErrorContains(t, parseRow([]byte(line), types, make([]any, 2), make([]bool, 2)), message, line)
 	}
+}
+
+// A row of a small file can have millions of values.
+func TestParseRowWithManyValues(t *testing.T) {
+	line := []byte("[" + strings.Repeat("1,", 1<<22) + "1]")
+	allocated := testing.AllocsPerRun(1, func() {
+		require.ErrorContains(t, parseRow(line, []schema.FieldType{schema.TypeInt}, make([]any, 1), make([]bool, 1)), "more than 1 values")
+	})
+	assert.Less(t, allocated, 1000.0)
 }
 
 func TestCheckValue(t *testing.T) {
@@ -116,7 +130,9 @@ func TestCheckValue(t *testing.T) {
 		"uint64":                  {my, field(schema.TypeUint64), uint64(math.MaxUint64), ""},
 		"uint64 in postgres":      {pg, field(schema.TypeUint64), uint64(math.MaxUint64), "too large for the type uint64"},
 		"negative unsigned":       {my, field(schema.TypeUint), int64(-1), "too large"},
-		"zero time":               {my, field(schema.TypeTime), time.Time{}, "0001-01-01"},
+		"zero time":               {my, field(schema.TypeTime), time.Time{}, ""},
+		"year 0":                  {my, field(schema.TypeTime), time.Date(0, 12, 31, 0, 0, 0, 0, time.UTC), "year 0"},
+		"year 0 in postgres":      {pg, field(schema.TypeTime), time.Date(0, 12, 31, 0, 0, 0, 0, time.UTC), ""},
 		"zero time in postgres":   {pg, field(schema.TypeTime), time.Time{}, ""},
 		"bytes":                   {my, field(schema.TypeBytes), make([]byte, 65535), ""},
 		"too many bytes":          {my, field(schema.TypeBytes), make([]byte, 65536), "can only have 65535"},
@@ -137,6 +153,11 @@ func TestCheckValue(t *testing.T) {
 		"json with a low half":    {pg, field(schema.TypeJSON), `["\ude00"]`, "half of a character"},
 		"json with 0 in mysql":    {my, field(schema.TypeJSON), `{"a":"\u0000"}`, ""},
 		"json with half at end":   {pg, field(schema.TypeJSON), `["\ud83da"]`, "half of a character"},
+		"json with half in mysql": {my, field(schema.TypeJSON), `["\ud83d"]`, "half of a character"},
+		"json with half in lite":  {lite, field(schema.TypeJSON), `["\ud83d"]`, ""},
+		"json with levels":        {my, field(schema.TypeJSON), strings.Repeat("[", 99) + `{"a":"[[\"[["}` + strings.Repeat("]", 99), ""},
+		"json with many levels":   {my, field(schema.TypeJSON), strings.Repeat("[", 101) + strings.Repeat("]", 101), "more than 100 levels"},
+		"json side by side":       {my, field(schema.TypeJSON), "[" + strings.Repeat("[],", 200) + "[]]", ""},
 		"json with escaped slash": {pg, field(schema.TypeJSON), `["\\\u0000"]`, "u0000"},
 	} {
 		t.Run(name, func(t *testing.T) {
