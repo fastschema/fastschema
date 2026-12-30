@@ -306,5 +306,12 @@ func (i *schemaImport) open(ctx context.Context, a *App, store *schemastore.Data
 		}
 	}
 
-	return schemaservice.CheckJunctionTables(current, a.schemaBuilder)
+	if err := schemaservice.CheckJunctionTables(current, a.schemaBuilder); err != nil {
+		return err
+	}
+	if !store.HasCurrent() {
+		return nil // The app can have the names already, with its schemas in files.
+	}
+
+	return schemaservice.CheckNames(client, current, a.schemaBuilder, nil)
 }

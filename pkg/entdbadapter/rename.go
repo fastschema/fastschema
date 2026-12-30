@@ -87,6 +87,11 @@ func storedNames(changes *db.Changes) *db.Changes {
 
 func cutName(name string) string { return shortName(name, "") }
 
+// IsCut reports whether the database stores a table or a column with a shorter name.
+func IsCut(dialectName, name string) bool {
+	return dialectName == dialect.Postgres && cutName(name) != name
+}
+
 // checkNames refuses names of the schemas that are the same after PostgreSQL has cut them.
 func checkNames(tables []*entSchema.Table) error {
 	names := map[string]string{}

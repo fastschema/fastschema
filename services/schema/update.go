@@ -97,6 +97,10 @@ func (ss *SchemaService) Update(
 		su.discard(c, err)
 		return nil, err
 	}
+	if err = CheckNames(ss.app.DB(), su.currentSchemaBuilder, su.newSchemaBuilder, su.updateData.RenameTables); err != nil {
+		su.discard(c, err)
+		return nil, err
+	}
 
 	changes := &db.Changes{
 		RenameTables: su.updateData.RenameTables,

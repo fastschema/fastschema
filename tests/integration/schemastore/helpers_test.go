@@ -221,6 +221,7 @@ type request struct {
 
 	ctx  context.Context
 	name string
+	file string // for an import
 	log  logger.Logger
 }
 
@@ -231,6 +232,10 @@ func (r *request) TraceID() string              { return "" }
 func (r *request) Logger() logger.Logger        { return r.log }
 func (r *request) User() *fs.User               { return nil }
 func (r *request) Arg(string, ...string) string { return r.name }
+
+func (r *request) Files() ([]*fs.File, error) {
+	return []*fs.File{{Name: "a.json", Reader: strings.NewReader(r.file)}}, nil
+}
 
 func (r *request) Deadline() (time.Time, bool) { return r.ctx.Deadline() }
 
@@ -248,6 +253,14 @@ func parse(t *testing.T, content string) *schema.Schema {
 func (a *app) create(content string) error {
 	a.t.Helper()
 	_, err := a.Services().Schema().Create(a.request(""), parse(a.t, content))
+	return err
+}
+
+func (a *app) importSchema(content string) error {
+	a.t.Helper()
+	r := a.request("")
+	r.file = content
+	_, err := a.Services().Schema().Import(r, nil)
 	return err
 }
 

@@ -72,6 +72,9 @@ func (ss *SchemaService) change(c fs.Context, edit func(draft schemastore.Draft)
 	if err = checkSchemas(c, ss.app.SchemaBuilder(), builder); err != nil {
 		return err
 	}
+	if err = CheckNames(ss.app.DB(), ss.app.SchemaBuilder(), builder, nil); err != nil {
+		return err
+	}
 
 	changes := &db.Changes{}
 	changes.RemovedColumns = removedColumns(ss.app.SchemaBuilder(), builder, changes)
