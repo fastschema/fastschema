@@ -8,6 +8,7 @@ import (
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/schemastore"
 	"github.com/fastschema/fastschema/schema"
+	versionservice "github.com/fastschema/fastschema/services/version"
 )
 
 type AppLike interface {
@@ -19,14 +20,18 @@ type AppLike interface {
 }
 
 type SchemaService struct {
-	app AppLike
-	mu  sync.Mutex // held while the schemas are changed
+	app      AppLike
+	mu       sync.Mutex // held while the schemas are changed
+	versions *versionservice.VersionService
 }
 
 func New(app AppLike) *SchemaService {
-	ss := &SchemaService{app: app}
+	return &SchemaService{app: app, versions: versionservice.New(nil)}
+}
 
-	return ss
+// UseVersions sets the service that knows which fields versions store.
+func (ss *SchemaService) UseVersions(versions *versionservice.VersionService) {
+	ss.versions = versions
 }
 
 // store returns the store of the app. An app without one has its schemas in files.

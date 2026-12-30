@@ -98,11 +98,13 @@ func New(app fs.App) *Services {
 	version := versionservice.New(app)
 	content := contentservice.New(app)
 	content.UseVersions(version)
+	schema := schemaservice.New(app)
+	schema.UseVersions(version)
 
 	return &Services{
 		file:     fileservice.New(app),
 		role:     roleservice.New(app),
-		schema:   schemaservice.New(app),
+		schema:   schema,
 		content:  content,
 		tool:     toolservice.New(app),
 		auth:     auth,

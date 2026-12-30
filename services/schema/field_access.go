@@ -1,6 +1,8 @@
 package schemaservice
 
 import (
+	"slices"
+	"strings"
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
@@ -37,6 +39,7 @@ type fieldChanges struct {
 	*renamedNames
 
 	current, updated *schema.Builder
+	stores           func(s *schema.Schema, field *schema.Field) bool // whether versions have the field
 }
 
 // checkFields refuses the changes of fields that only root users may do. A request can also change
@@ -46,13 +49,16 @@ func (ss *SchemaService) checkFields(c fs.Context, current, updated *schema.Buil
 		return nil
 	}
 
-	changes := &fieldChanges{renamedNames: renames, current: current, updated: updated}
+	changes := &fieldChanges{renamedNames: renames, current: current, updated: updated, stores: ss.versions.Stores}
 	for _, before := range current.Schemas() {
 		after, err := updated.Schema(renames.schema(before.Name))
 		if before.IsJunctionSchema || err != nil {
 			continue // checkDeleteAccess is for a removed schema.
 		}
 		if err := changes.checkExpressions(before, after); err != nil {
+			return err
+		}
+		if err := changes.checkVersions(before, after); err != nil {
 			return err
 		}
 	}
@@ -75,6 +81,43 @@ func (fc *fieldChanges) checkExpressions(before, after *schema.Schema) error {
 	}
 
 	return nil
+}
+
+// checkVersions protects the fields that versions store, if a field of the schema has a getter.
+// For a field without a value in a version, the getter gets the value of today. Nobody knows which
+// fields it needs, so it can be any of them.
+func (fc *fieldChanges) checkVersions(before, after *schema.Schema) error {
+	getter := slices.IndexFunc(before.Fields, func(field *schema.Field) bool { return field.Getter != "" })
+	if getter < 0 || after.Versions == nil {
+		return nil
+	}
+	if before.Versions == nil {
+		return errors.Forbidden("Only root users can turn on versions, because the field %s has a getter", before.Fields[getter].Name)
+	}
+
+	for _, field := range before.Fields {
+		if !fc.isStored(before, field) {
+			continue
+		}
+		next := after.Field(field.Name)
+		if next == nil || !fc.isSame(field, next) || !fc.isStored(after, next) || fc.isRenamed(before, after, field.Name) {
+			return errors.Forbidden("Only root users can rename, remove or exclude the field %s of the schema %s, change its type or "+
+				"give another field its name, because versions store it and the field %s has a getter",
+				field.Name, before.Name, before.Fields[getter].Name)
+		}
+	}
+
+	return nil
+}
+
+// isStored reports whether versions have the value of a field, which is the column for a relation
+// to a single record.
+func (fc *fieldChanges) isStored(s *schema.Schema, field *schema.Field) bool {
+	if field.Relation != nil && field.Relation.HasFKs() {
+		field = s.Field(field.Relation.SourceColumn)
+	}
+
+	return field != nil && fc.stores(s, field)
 }
 
 // isSame reports whether a field has the same type, and the same relation.
@@ -127,4 +170,25 @@ func (fc *fieldChanges) open(before, after *schema.Schema) map[string]string {
 	}
 
 	return after.OpenRenames(before, names)
+}
+
+// isRenamed reports whether a rename concerns the name of a field, or a new field has it in another
+// case. Not every database distinguishes upper and lower case in the names of columns.
+func (fc *fieldChanges) isRenamed(before, after *schema.Schema, name string) bool {
+	if schema.TakesName(name, fc.formerNames(after.Name), before.Field, after.Field) {
+		return true
+	}
+	open := fc.open(before, after)
+	for _, item := range fc.fields[after.Name] {
+		if !strings.EqualFold(item.From, name) && !strings.EqualFold(item.To, name) || strings.EqualFold(item.From, item.To) {
+			continue
+		}
+		if _, isOpen := open[item.To]; isOpen || item.From != name && item.To != name {
+			return true
+		}
+	}
+
+	return slices.ContainsFunc(after.Fields, func(field *schema.Field) bool {
+		return field.Name != name && strings.EqualFold(field.Name, name) && before.Field(field.Name) == nil
+	})
 }

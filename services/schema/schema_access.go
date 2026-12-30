@@ -55,9 +55,6 @@ func (ss *SchemaService) checkWriteAccess(
 	if err := ss.checkRelationColumns(current, updated); err != nil {
 		return err
 	}
-	if err := checkVersionAccess(current, updated, renameFields); err != nil {
-		return err
-	}
 
 	return ss.checkTables(current, updated, renameTables)
 }
