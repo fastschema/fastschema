@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -120,4 +123,22 @@ func TestBackupCommandsWithWrongArguments(t *testing.T) {
 	}
 	_, err := runBackup("create", "--passphrase", "secret")
 	require.Error(t, err, "the passphrase must not be an argument")
+}
+
+func TestRestoreWithARunningServer(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data": {}}`))
+	}))
+	defer server.Close()
+	address, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	t.Setenv("APP_API_BASE_NAME", "")
+	t.Setenv("APP_PORT", address.Port())
+	t.Setenv("BACKUP_PASSPHRASE", "a passphrase in a file")
+	dir := t.TempDir()
+
+	_, err = runBackup("restore", "missing.age", dir)
+	require.ErrorContains(t, err, "a FastSchema server is running at")
+	_, err = runBackup("restore", "--force", "missing.age", dir)
+	require.ErrorIs(t, err, os.ErrNotExist)
 }
