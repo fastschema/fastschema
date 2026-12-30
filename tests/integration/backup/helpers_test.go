@@ -99,11 +99,10 @@ func newDatabase(t *testing.T, kind string) db.Config {
 	}
 	exec("CREATE DATABASE " + config.Name + options)
 	t.Cleanup(func() {
-		suffix := ""
-		if config.Driver == "pgx" {
-			suffix = " WITH (FORCE)"
+		if config.Driver == "pgx" { // Older versions cannot drop a database that is used.
+			exec("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '" + config.Name + "'")
 		}
-		exec("DROP DATABASE " + config.Name + suffix)
+		exec("DROP DATABASE " + config.Name)
 	})
 	return config
 }
