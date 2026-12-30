@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/metrics"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -95,15 +96,15 @@ func eachKind(t *testing.T, test func(t *testing.T, kind string)) {
 	}
 }
 
-// numbers returns a query for the numbers from 1.
+// numbers returns a query for the numbers from 1 to n, which is 10000 at most.
 func numbers(client db.Client, n int) string {
 	if client.Dialect() == dialect.Postgres {
 		return fmt.Sprintf("(SELECT generate_series(1, %d) AS n) numbers", n)
 	}
 	digits := "(SELECT 0 d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 " +
 		"UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)"
-	return fmt.Sprintf("(SELECT 1 + a.d + 10*b.d + 100*c.d + 1000*d.d + 10000*e.d + 100000*f.d AS n FROM %s a, %s b, %s c, %s d, %s e, %s f) numbers WHERE n <= %d",
-		digits, digits, digits, digits, digits, digits, n)
+	return fmt.Sprintf("(SELECT 1 + a.d + 10*b.d + 100*c.d + 1000*d.d AS n FROM %s a, %s b, %s c, %s d) numbers WHERE n <= %d",
+		digits, digits, digits, digits, n)
 }
 
 // The two tables get their rows together, so a backup has as many rows of one as of the
@@ -179,11 +180,11 @@ func TestTwoInstancesBeginTogether(t *testing.T) {
 		dir, backups, database := appDir(t, nil), t.TempDir(), newDatabase(t, kind)
 		first := startServer(t, configFor(dir, database, "files"), backups, true)
 		second := startServer(t, configFor(dir, database, "files"), backups, false)
-		for range 3 {
+		for range 5 {
 			var group sync.WaitGroup
 			var mu sync.Mutex
 			started, refused := []string{}, 0
-			for i := range 8 {
+			for i := range 16 {
 				group.Go(func() {
 					status, id := []*server{first, second}[i%2].begin()
 					mu.Lock()
@@ -202,7 +203,7 @@ func TestTwoInstancesBeginTogether(t *testing.T) {
 				assert.Equal(t, "success", second.wait(id)["state"], "both instances see it")
 			}
 			// More than one is only possible after the end of another one.
-			assert.Equal(t, 8, len(started)+refused)
+			assert.Equal(t, 16, len(started)+refused)
 		}
 		assert.Zero(t, countRows(t, first.DB(), "_backups WHERE state = 'running'"))
 	})
@@ -280,7 +281,7 @@ func TestSchemaChangeGivesUp(t *testing.T) {
 
 // The memory does not grow with the table: its content is many times larger than the limit.
 func TestLargeTable(t *testing.T) {
-	const rows, limit = 300_000, 60 << 20
+	const rows, size, limit = 100_000, 4096, 40 << 20
 	for _, kind := range kinds { // One after the other, because they share the memory.
 		t.Run(kind, func(t *testing.T) {
 			config := configFor(appDir(t, map[string]string{
@@ -289,33 +290,39 @@ func TestLargeTable(t *testing.T) {
 					{"type": "text", "name": "name", "label": "Name"}]}`,
 			}), newDatabase(t, kind), "files")
 			app := start(t, config)
-			hash := map[string]string{
-				dialect.SQLite: "hex(randomblob(512))", dialect.MySQL: "REPEAT(MD5(n), 32)", dialect.Postgres: "REPEAT(MD5(n::text), 32)",
+			text := map[string]string{
+				dialect.SQLite: "hex(randomblob(2048))", dialect.MySQL: "REPEAT(MD5(n), 128)", dialect.Postgres: "REPEAT(MD5(n::text), 128)",
 			}[app.DB().Dialect()]
-			_, err := app.DB().DB().Exec("INSERT INTO bigs (name) SELECT " + hash + " FROM " + numbers(app.DB(), rows))
-			require.NoError(t, err)
+			for range rows / 10_000 {
+				_, err := app.DB().DB().Exec("INSERT INTO bigs (name) SELECT " + text + " FROM " + numbers(app.DB(), 10_000))
+				require.NoError(t, err)
+			}
 
+			// What is still in use after a garbage collection. HeapAlloc also has the garbage.
+			used := func() uint64 {
+				sample := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+				metrics.Read(sample)
+				return sample[0].Value.Uint64()
+			}
 			measure := func(name string, run func()) {
 				runtime.GC()
-				var stats runtime.MemStats
-				runtime.ReadMemStats(&stats)
-				before, highest := stats.HeapAlloc, uint64(0)
+				before, highest := used(), uint64(0)
 				ctx, cancel := context.WithCancel(t.Context())
 				var sampler sync.WaitGroup
 				sampler.Go(func() {
 					for ctx.Err() == nil {
-						runtime.ReadMemStats(&stats)
-						highest = max(highest, stats.HeapAlloc)
-						time.Sleep(20 * time.Millisecond)
+						highest = max(highest, used())
+						time.Sleep(5 * time.Millisecond)
 					}
 				})
 				begin := time.Now()
 				run()
 				cancel()
 				sampler.Wait()
-				t.Logf("%s: %s of %d MiB in %.1f s with %d MiB of memory", kind, name, rows>>10, time.Since(begin).Seconds(), (highest-before)>>20)
-				// The key needs 128 MiB, which are free when the rows are read.
-				assert.Less(t, highest-before, uint64(2*128<<20+limit))
+				highest -= min(highest, before)
+				t.Logf("%s: %s of %d MiB in %.1f s with %d MiB of memory", kind, name, rows*size>>20, time.Since(begin).Seconds(), highest>>20)
+				// The key alone needs 128 MiB for a moment.
+				assert.Less(t, highest, uint64(128<<20+limit))
 			}
 			var file string
 			measure("backup", func() { file = create(t, config) })

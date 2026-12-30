@@ -8,15 +8,19 @@ import (
 	"time"
 
 	"entgo.io/ent/dialect/sql"
+	"entgo.io/ent/dialect/sql/sqlgraph"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/entdbadapter"
+	"github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 )
 
 // slotRunning is in the column slot of the backup that runs. The column is unique, so the
 // database refuses a second one.
 const slotRunning = "running"
+
+const mysqlDeadlock = 1213
 
 const (
 	queryTimeout = 15 * time.Second
@@ -115,11 +119,9 @@ func (s store) insert(ctx context.Context, id uuid.UUID, file, createdBy string)
 		Columns("id", "file", "state", "slot", "lease_until", "error", "created_by", "started_at", "finished_at",
 			"size", "records", "tables", "tables_total", "not_included").
 		Values(id.String(), file, fs.BackupRunning, slotRunning, s.lease(), "", createdBy, sql.Raw(s.now()), 0, 0, 0, 0, 0, ""))
-	if err == nil {
-		return nil
-	}
-	// The databases have different errors for a value that is not unique.
-	if backups, e := s.find(ctx, sql.EQ("slot", slotRunning)); e == nil && len(backups) > 0 {
+	// MySQL answers with a deadlock to some of the inserts that want the slot together.
+	var mysqlError *mysql.MySQLError
+	if sqlgraph.IsUniqueConstraintError(err) || errors.As(err, &mysqlError) && mysqlError.Number == mysqlDeadlock {
 		return errRunning
 	}
 
@@ -153,6 +155,26 @@ func (s store) giveUp(ctx context.Context, id uuid.UUID) (bool, error) {
 	update := sql.Dialect(s.dialect).Update(fs.BackupTable).Where(sql.And(sql.EQ("id", id.String()), s.expired()))
 
 	return s.exec(ctx, s.end(update, id, fs.BackupFailed, errors.New("the app was stopped during the backup")))
+}
+
+// giveUpExpired marks all backups whose instances have stopped, and returns them.
+func (s store) giveUpExpired(ctx context.Context) ([]*fs.Backup, error) {
+	expired, err := s.find(ctx, s.expired())
+	if err != nil {
+		return nil, err
+	}
+	backups := []*fs.Backup{}
+	for _, b := range expired {
+		given, err := s.giveUp(ctx, b.ID)
+		if err != nil {
+			return backups, err
+		}
+		if given {
+			backups = append(backups, b)
+		}
+	}
+
+	return backups, nil
 }
 
 func (s store) delete(ctx context.Context, id uuid.UUID) error {
