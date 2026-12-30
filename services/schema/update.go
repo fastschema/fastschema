@@ -3,6 +3,7 @@ package schemaservice
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/fastschema/fastschema/db"
@@ -254,14 +255,17 @@ func (su *SchemaUpdate) findRemovedJunctions() []string {
 		}
 	}
 
+	// Both sides of a relation of the schema with itself have the same table.
+	for _, rename := range su.updateData.RenameFields {
+		if f := su.currentSchema.Field(rename.From); f != nil && f.Type.IsRelationType() && f.Relation.JunctionSchema != nil &&
+			su.updateData.Data.HasField(rename.To) {
+			used[strings.ToLower(f.Relation.JunctionSchema.Namespace)] = true
+		}
+	}
+
 	removed := []string{}
 	for _, f := range su.currentSchema.Fields {
 		if !f.Type.IsRelationType() || f.Relation.JunctionSchema == nil || su.updateData.Data.HasField(f.Name) {
-			continue
-		}
-
-		renamed := utils.Find(su.updateData.RenameFields, func(rf *db.RenameItem) bool { return rf.From == f.Name })
-		if renamed != nil && su.updateData.Data.HasField(renamed.To) {
 			continue
 		}
 
@@ -328,6 +332,13 @@ func (su *SchemaUpdate) applyAddNewRelationFields() error {
 			backRefOptional = true
 		}
 
+		backRef := backReference(f.Relation, su.currentSchema.Name, f.Name, backRefOptional)
+		if former := su.formerOtherSide(f); former != nil {
+			if err := backRef.KeepNames(former.Relation); err != nil {
+				return errors.BadRequest(err.Error())
+			}
+		}
+
 		su.updateSchemas[f.Relation.TargetSchemaName].Fields = append(
 			su.updateSchemas[f.Relation.TargetSchemaName].Fields,
 			&schema.Field{
@@ -336,7 +347,7 @@ func (su *SchemaUpdate) applyAddNewRelationFields() error {
 				Label:    cases.Title(language.Und, cases.NoLower).String(f.Relation.TargetFieldName),
 				Optional: backRefOptional,
 				Sortable: false,
-				Relation: backReference(f.Relation, su.currentSchema.Name, f.Name, backRefOptional),
+				Relation: backRef,
 			},
 		)
 	}
@@ -344,20 +355,55 @@ func (su *SchemaUpdate) applyAddNewRelationFields() error {
 	return nil
 }
 
-func (su *SchemaUpdate) applyRenameRelationField(newField *schema.Field) (err error) {
-	// filter from RenameFields to find the original field name (old field name)
-	matchedFields := utils.Filter(su.updateData.RenameFields, func(f *db.RenameItem) bool {
-		return f.To == newField.Name
-	})
-
-	// if the field is not renamed, then we don't need to rename the foreign key column
-	if len(matchedFields) == 0 {
+// formerOtherSide returns the current field at the other side of a relation that gets another
+// name, or nil if the relation is a new one or has another target now.
+func (su *SchemaUpdate) formerOtherSide(field *schema.Field) *schema.Field {
+	rename := su.renameTo(field.Name)
+	if rename == nil {
+		return nil
+	}
+	former := su.currentSchema.Field(rename.From)
+	if former == nil || former.Relation == nil {
+		return nil
+	}
+	target := former.Relation.TargetSchemaName
+	if target != field.Relation.TargetSchemaName &&
+		(target != su.currentSchema.Name || field.Relation.TargetSchemaName != su.updateData.Data.Name) {
+		return nil
+	}
+	targetSchema, err := su.currentSchemaBuilder.Schema(target)
+	if err != nil {
 		return nil
 	}
 
-	originalField := su.currentSchema.Field(matchedFields[0].From)
+	return targetSchema.Field(former.Relation.TargetFieldName)
+}
+
+// renameTo returns the rename that gives a field of the schema this name.
+func (su *SchemaUpdate) renameTo(name string) *db.RenameItem {
+	return utils.Find(su.updateData.RenameFields, func(rename *db.RenameItem) bool {
+		return rename.SchemaName == su.currentSchema.Name && rename.To == name
+	})
+}
+
+// addColumnRename adds a rename. A relation of a schema with itself can ask for it twice.
+func (su *SchemaUpdate) addColumnRename(from, to string, s *schema.Schema) {
+	rename := db.RenameItem{Type: "column", From: from, To: to, SchemaName: s.Name, SchemaNamespace: s.Namespace}
+	if !slices.ContainsFunc(su.updateData.RenameFields, func(other *db.RenameItem) bool { return *other == rename }) {
+		su.updateData.RenameFields = append(su.updateData.RenameFields, &rename)
+	}
+}
+
+func (su *SchemaUpdate) applyRenameRelationField(newField *schema.Field) (err error) {
+	// if the field is not renamed, then we don't need to rename the foreign key column
+	rename := su.renameTo(newField.Name)
+	if rename == nil {
+		return nil
+	}
+
+	originalField := su.currentSchema.Field(rename.From)
 	if originalField == nil {
-		return schema.ErrFieldNotFound(su.currentSchema.Name, matchedFields[0].From)
+		return schema.ErrFieldNotFound(su.currentSchema.Name, rename.From)
 	}
 
 	defer func() {
@@ -400,45 +446,35 @@ func (su *SchemaUpdate) applyRenameRelationField(newField *schema.Field) (err er
 		// Ent do not perform the rename table operation, so we have to do it manually.
 		// - Rename the junction table columns: Add the rename columns to the RenameFields so DiffHook can rename the columns.
 		// - Rename the junction table: Add the rename table to the RenameTables and manually rename the table in ApplyHook.
-		su.updateData.RenameTables = append(su.updateData.RenameTables, &db.RenameItem{
-			Type:            "table",
-			From:            originalJunctionSchema.Namespace,
-			To:              newJunctionSchema.Namespace,
-			IsJunctionTable: true,
-		})
-
-		su.updateData.RenameFields = append(su.updateData.RenameFields, &db.RenameItem{
-			Type:            "column",
-			From:            originalFieldRelation.TargetColumn,
-			To:              newFieldRelation.TargetColumn,
-			SchemaName:      originalJunctionSchema.Name,      // newJunctionSchema.Name
-			SchemaNamespace: originalJunctionSchema.Namespace, // newJunctionSchema.Namespace
-		})
-
-		su.updateData.RenameFields = append(su.updateData.RenameFields, &db.RenameItem{
-			Type:            "column",
-			From:            originalFieldRelation.SourceColumn,
-			To:              newFieldRelation.SourceColumn,
-			SchemaName:      originalJunctionSchema.Name,      // newJunctionSchema.Name
-			SchemaNamespace: originalJunctionSchema.Namespace, // newJunctionSchema.Namespace
-		})
+		if !slices.ContainsFunc(su.updateData.RenameTables, func(other *db.RenameItem) bool {
+			return other.IsJunctionTable && other.From == originalJunctionSchema.Namespace
+		}) {
+			su.updateData.RenameTables = append(su.updateData.RenameTables, &db.RenameItem{
+				Type:            "table",
+				From:            originalJunctionSchema.Namespace,
+				To:              newJunctionSchema.Namespace,
+				IsJunctionTable: true,
+			})
+		}
+		su.addColumnRename(originalFieldRelation.TargetColumn, newFieldRelation.TargetColumn, originalJunctionSchema)
+		su.addColumnRename(originalFieldRelation.SourceColumn, newFieldRelation.SourceColumn, originalJunctionSchema)
 
 		return nil
 	}
 
-	// Other relation types
-	// if the fields don't has foreign key, then we don't need to rename the foreign key column
-	if !originalFieldRelation.HasFKs() || !newFieldRelation.HasFKs() {
-		return nil
+	// Other relation types have one column, at this side or at the other one.
+	if originalFieldRelation.HasFKs() && newFieldRelation.HasFKs() {
+		su.addColumnRename(originalFieldRelation.SourceColumn, newFieldRelation.SourceColumn, su.currentSchema)
 	}
-
-	su.updateData.RenameFields = append(su.updateData.RenameFields, &db.RenameItem{
-		Type:            "column",
-		From:            originalFieldRelation.SourceColumn,
-		To:              newFieldRelation.SourceColumn,
-		SchemaName:      su.currentSchema.Name,
-		SchemaNamespace: su.currentSchema.Namespace,
-	})
+	former, updated := su.formerOtherSide(newField), relationSchema.Field(newField.Relation.TargetFieldName)
+	if former != nil && former.Relation != nil && former.Relation.HasFKs() &&
+		updated != nil && updated.Relation != nil && updated.Relation.HasFKs() {
+		target, err := su.currentSchemaBuilder.Schema(originalFieldRelation.TargetSchemaName)
+		if err != nil {
+			return err
+		}
+		su.addColumnRename(former.Relation.SourceColumn, updated.Relation.SourceColumn, target)
+	}
 
 	return nil
 }

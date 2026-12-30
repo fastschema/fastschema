@@ -399,6 +399,33 @@ func TestFieldNamesOfRelations(t *testing.T) {
 	})
 }
 
+// A relation to a single record keeps its content and its history, whichever side the change is for.
+func TestHistoryOfARelationRenamedFromTheOtherSide(t *testing.T) {
+	onDatabases(t, func(t *testing.T, d *target) {
+		a := d.start(t, appDir(t, map[string]string{
+			"doc":  withRelations("doc", singleRelation("label", "mark", "docs", false)),
+			"mark": withRelations("mark", singleRelation("docs", "doc", "label", true)),
+		}))
+		mark := a.create("mark", map[string]any{"title": "x"})
+		id := a.create("doc", map[string]any{"title": "a", "label": map[string]any{"id": mark}})
+		path := "/api/content/doc/" + id
+		status, answer := a.change("mark", map[string]string{"docs": "papers"}, nil, func(data map[string]any) {
+			fieldOf(data, "papers")["relation"].(map[string]any)["field"] = "topic"
+		})
+		require.Equal(t, 200, status, answer)
+
+		topic := func() any { return a.ok("GET", path+"?select=title,topic", nil)["topic"] }
+		require.NotNil(t, topic())
+		assert.Equal(t, mark, topic().(map[string]any)["id"])
+		assert.Equal(t, mark, a.versionData(path, 1)["topic_id"])
+		a.ok("PUT", path, map[string]any{"topic": map[string]any{"$clear": true}})
+		require.Nil(t, topic())
+		a.ok("POST", path+"/versions/1/restore", nil)
+		require.NotNil(t, topic())
+		assert.Equal(t, mark, topic().(map[string]any)["id"])
+	})
+}
+
 func singleRelation(name, schema, other string, owner bool) string {
 	return fmt.Sprintf(`{"type": "relation", "name": "%s", "label": "R", "optional": true,
 		"relation": {"schema": "%s", "field": "%s", "type": "o2m", "owner": %t, "optional": true}}`, name, schema, other, owner)
