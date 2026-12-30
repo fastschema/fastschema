@@ -371,7 +371,9 @@ func (w *world) migrate(c *changeCase, stored bool, found map[int]fault) (r *run
 		changes, columns = db.Changes{Renames: changes.Renames, Earlier: changes.Earlier, Undo: true}, c.old
 	}
 	driver := memoryDriver{run: r}
-	managed := &managedObjects{config: &db.Config{Logger: log}, driver: driver, atlas: memoryAtlas{memoryDriver: driver}}
+	managed := &managedObjects{
+		config: &db.Config{Logger: log}, driver: driver, atlas: memoryAtlas{memoryDriver: driver}, rows: c.rows(),
+	}
 	tables := []*entSchema.Table{}
 	for name := range columns {
 		table := entSchema.NewTable(name)
@@ -481,6 +483,20 @@ func (c *changeCase) remove(column string) {
 	if !slices.ContainsFunc(c.changes.RemovedColumns, func(item *db.RenameItem) bool { return item.From == column }) {
 		c.changes.RemovedColumns = append(c.changes.RemovedColumns, &db.RenameItem{Type: "column", From: column, SchemaNamespace: "n"})
 	}
+}
+
+// rows are written at the end of a migration, so they are the ones from before the change.
+func (c *changeCase) rows() map[managedKey]string {
+	rows := map[managedKey]string{}
+	for table, columns := range c.old {
+		for _, column := range columns {
+			rows[managedKey{table, managedColumn, column}] = ""
+		}
+	}
+	for _, column := range c.left {
+		rows[managedKey{"n", managedColumn, column}] = ""
+	}
+	return rows
 }
 
 func (c *changeCase) has(place string) bool {

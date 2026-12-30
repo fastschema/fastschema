@@ -5,8 +5,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -44,7 +46,7 @@ func TestRenamesToTheNameOfARemovedField(t *testing.T) {
 				a := d.start(t, appDir(t, nil), store)
 				for name, tt := range cases {
 					t.Run(name, func(t *testing.T) {
-						a := &app{App: a.App, t: t, log: a.log}
+						a := &app{App: a.App, t: t, log: a.log, user: a.user}
 						require.NoError(t, a.create(textFields(name, tt.before...)))
 						values := []any{"title", "first"}
 						for _, field := range tt.before {
@@ -134,5 +136,77 @@ func TestMigrationFileOfARenameToARemovedField(t *testing.T) {
 		file := strings.ReplaceAll(lastMigration(t, dir), `"`, "`")
 		aside, renamed := strings.Index(file, "RENAME COLUMN `b` TO `b_old_1`"), strings.Index(file, "RENAME COLUMN `a` TO `b`")
 		assert.True(t, aside >= 0 && aside < renamed, file)
+	})
+}
+
+// The column has its new name already, because it was renamed by hand, or by a change with
+// files that has failed. It is not the one of a removed field.
+func TestRequestAfterTheColumnWasRenamed(t *testing.T) {
+	before, after := textFields("note", "a"), textFields("note", "z")
+	for name, restart := range map[string]bool{"at once": false, "after a restart": true} {
+		t.Run(name, func(t *testing.T) {
+			check := func(t *testing.T, d *target, a *app, dir, store string) {
+				if restart {
+					a.stop()
+					a = d.start(t, dir, store) // It adds an empty column a.
+				}
+				require.NoError(t, a.update("note", after, "a", "z"))
+				assert.Equal(t, []string{"content"}, a.values("note", "z"), a.content("notes"))
+				require.NoError(t, a.update("note", after, "a", "z"))
+				assert.Equal(t, []string{"content"}, a.values("note", "z"), a.content("notes"))
+			}
+			t.Run("by hand", func(t *testing.T) {
+				withStores(t, func(t *testing.T, d *target, store string) {
+					dir := appDir(t, map[string]string{"note": before})
+					a := d.start(t, dir, store)
+					a.add("note", "title", "first", "a", "content")
+					d.exec(t, "ALTER TABLE notes RENAME COLUMN a TO z")
+					check(t, d, a, dir, store)
+				})
+			})
+			t.Run("by a failed change", func(t *testing.T) {
+				onEachKind(t, func(t *testing.T, d *target) {
+					if d.name == "sqlite" {
+						t.Skip("it has no server")
+					}
+					dir := appDir(t, map[string]string{"note": before})
+					server := newProxy(t, d.config.Host+":"+d.config.Port, 3*time.Second)
+					a := d.start(t, dir, "files", func(config *fs.Config) { config.DBConfig.Port = server.port() })
+					a.add("note", "title", "first", "a", "content")
+					server.cutAfter(utils.If(d.config.Driver == "mysql", "(?i)RENAME COLUMN", "(?i)^.{0,12}commit"))
+					require.Error(t, a.update("note", after, "a", "z"))
+					assert.Contains(t, a.logs(), "not known whether its renames were undone: column z of notes (before: a)")
+					a.waitForServer()
+					check(t, d, a, dir, "files")
+				})
+			})
+		})
+	}
+}
+
+// Version 0.19 did not record the columns of removed fields, so nothing tells them from
+// renamed ones.
+func TestRenameToAColumnThatWasLeftOverEarlier(t *testing.T) {
+	withStores(t, func(t *testing.T, d *target, store string) {
+		a := d.start(t, appDir(t, nil), store)
+		for _, name := range []string{"note", "page"} {
+			require.NoError(t, a.create(textFields(name, "a", "b")))
+			a.add(name, "title", "first", "a", "a", "b", "b")
+			require.NoError(t, a.update(name, textFields(name, "a")))
+		}
+		d.exec(t, "DELETE FROM fastschema_managed_objects WHERE name = 'b'")
+
+		// The docs name both ways to correct it: before and after the rename.
+		require.NoError(t, a.update("note", textFields("note", "a", "b")))
+		require.NoError(t, a.update("note", textFields("note", "a")))
+		require.NoError(t, a.update("note", textFields("note", "b"), "a", "b"))
+		assert.Equal(t, "b=a b_old_1=b", a.content("notes"))
+
+		require.NoError(t, a.update("page", textFields("page", "b"), "a", "b"))
+		assert.Equal(t, "a=a b=b", a.content("pages"), "the rename is skipped")
+		require.NoError(t, a.update("page", textFields("page", "c"), "b", "c"))
+		require.NoError(t, a.update("page", textFields("page", "a", "c")))
+		require.NoError(t, a.update("page", textFields("page", "b", "c"), "a", "b"))
+		assert.Equal(t, "b=a c=b", a.content("pages"))
 	})
 }

@@ -156,8 +156,8 @@ func renameChanges(
 
 		from, ok := table.Column(c.From)
 		if slices.Contains(changes.RemovedColumns, c) {
-			if !ok {
-				continue
+			if _, known := managed.rows[managedKey{table.Name, managedColumn, c.From}]; !ok || !known {
+				continue // It never was the column of a field, so it can be the renamed one.
 			}
 			aside := *c
 			aside.To = unusedColumnName(table, c.From, used)
