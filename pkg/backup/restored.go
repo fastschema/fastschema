@@ -13,13 +13,16 @@ import (
 	"github.com/fastschema/fastschema/pkg/entdbadapter"
 )
 
-// CheckEmpty returns an error if the database has a table.
-func CheckEmpty(ctx context.Context, client db.Client) error {
+// CheckEmpty returns an error if the database has a table. That of a restore does not count
+// if it is marked by the caller.
+func CheckEmpty(ctx context.Context, client db.Client, marked bool) error {
 	tables, err := databaseTables(ctx, client.DB(), client.Dialect())
 	if err != nil {
 		return err
 	}
-	if tables[entdbadapter.RestoreTable] != nil {
+	if marked {
+		delete(tables, entdbadapter.RestoreTable)
+	} else if tables[entdbadapter.RestoreTable] != nil {
 		return entdbadapter.ErrIncompleteRestore
 	}
 	if len(tables) > 0 {

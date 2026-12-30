@@ -10,8 +10,21 @@ import (
 
 	"entgo.io/ent/dialect"
 	dialectsql "entgo.io/ent/dialect/sql"
+	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/schema"
 )
+
+// Prepare changes the connection of a client that has only one. By itself, MySQL would count
+// for the ID 0 and cut values that are too long. It would refuse the date 0, which MariaDB
+// stores for the time 0001-01-01, also when a foreign key is added to a table that has it.
+func Prepare(ctx context.Context, client db.Client) error {
+	if client.Dialect() != dialect.MySQL {
+		return nil
+	}
+	_, err := client.DB().ExecContext(ctx, "SET SESSION sql_mode = 'NO_AUTO_VALUE_ON_ZERO,STRICT_ALL_TABLES'")
+
+	return err
+}
 
 // Write writes the rows. Check must have returned no error, and the tables must exist
 // without foreign keys. SQLite cannot add foreign keys later, so they are not checked here.
@@ -22,22 +35,12 @@ func (r *Restore) Write(ctx context.Context) (err error) {
 	}
 	defer func() { err = errors.Join(err, conn.Close()) }()
 
-	switch r.Client.Dialect() {
-	case dialect.SQLite:
+	if r.Client.Dialect() == dialect.SQLite {
 		if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = off"); err != nil {
 			return err
 		}
 		defer func() {
 			_, e := conn.ExecContext(context.WithoutCancel(ctx), "PRAGMA foreign_keys = on")
-			err = errors.Join(err, e)
-		}()
-	case dialect.MySQL:
-		// MySQL would count for the ID 0, and cut values that are too long.
-		if _, err := conn.ExecContext(ctx, "SET SESSION sql_mode = CONCAT(@@sql_mode, ',NO_AUTO_VALUE_ON_ZERO,STRICT_ALL_TABLES')"); err != nil {
-			return err
-		}
-		defer func() {
-			_, e := conn.ExecContext(context.WithoutCancel(ctx), "SET SESSION sql_mode = DEFAULT")
 			err = errors.Join(err, e)
 		}()
 	}
@@ -71,8 +74,8 @@ func (r *Restore) writeRows(ctx context.Context, conn *sql.Conn) error {
 		info: rows.setInfo,
 		row: func(table int, line []byte) error {
 			if table != batch.table {
-				if err := batch.end(ctx); err != nil {
-					return err
+				if batch.err = batch.end(ctx); batch.err != nil {
+					return batch.err
 				}
 				batch.begin(table, r.tables[table])
 			}
@@ -81,13 +84,18 @@ func (r *Restore) writeRows(ctx context.Context, conn *sql.Conn) error {
 			}
 			values := rows.values[:len(rows.types[table])]
 			convert(batch.dialect, rows.types[table], values)
-			return batch.add(ctx, values, len(line))
+			batch.err = batch.add(ctx, values, len(line))
+			return batch.err
 		},
 	})
-	if err != nil {
-		return err
+	if err == nil {
+		batch.err = batch.end(ctx)
 	}
-	if err := batch.end(ctx); err != nil {
+	if batch.err != nil {
+		// The reader is already at another table.
+		return fmt.Errorf("table %s, %w", batch.name, batch.err)
+	}
+	if err != nil {
 		return err
 	}
 	for i, count := range manifest.Tables {

@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"database/sql"
+	"fmt"
 
 	dialectsql "entgo.io/ent/dialect/sql"
 )
@@ -21,10 +22,12 @@ type batch struct {
 	rows    int
 	bytes   int
 	inTx    int // rows of the transaction
+	written int // rows of the table
+	err     error
 }
 
 func (b *batch) begin(table int, to *target) {
-	b.table, b.name, b.columns = table, to.stored.Name, make([]string, len(to.fields))
+	b.table, b.name, b.written, b.columns = table, to.stored.Name, 0, make([]string, len(to.fields))
 	for i, field := range to.fields {
 		b.columns[i] = field.Name
 	}
@@ -56,8 +59,9 @@ func (b *batch) flush(ctx context.Context) (err error) {
 	}
 	query, args := insert.Query()
 	if _, err := b.tx.ExecContext(ctx, query, args...); err != nil {
-		return err
+		return fmt.Errorf("rows %d to %d: %w", b.written+1, b.written+b.rows, err)
 	}
+	b.written += b.rows
 	b.inTx += b.rows
 	clear(b.args)
 	b.args, b.rows, b.bytes = b.args[:0], 0, 0
@@ -74,8 +78,11 @@ func (b *batch) commit() error {
 	}
 	tx := b.tx
 	b.tx, b.inTx = nil, 0
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("the end of a transaction: %w", err)
+	}
 
-	return tx.Commit()
+	return nil
 }
 
 func (b *batch) end(ctx context.Context) error {

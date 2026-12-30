@@ -46,7 +46,8 @@ type BackupRestore struct {
 // of another kind than the one of the backup. No server of the app may run.
 //
 // The backup is read completely before anything is written. If there is an error after that,
-// the database cannot be used by the app, and the error says so.
+// the database cannot be used by the app, and the error says so. What others write to the
+// database meanwhile is never deleted.
 func RestoreBackup(ctx context.Context, config *fs.Config, file, passphrase string) (_ *BackupRestore, err error) {
 	a, err := readForBackup(config)
 	if err != nil {
@@ -70,13 +71,15 @@ func RestoreBackup(ctx context.Context, config *fs.Config, file, passphrase stri
 		Open:       func() (io.ReadCloser, error) { return os.Open(file) },
 		Passphrase: passphrase, Client: client,
 	}
-	started := false
+	claimed := false
 	defer func() {
+		// Another app can use the file since it exists.
+		remove := err != nil && created && !claimed && a.claimDatabase(ctx, client) == nil
 		// It is another client after the migration.
 		err = errors.Join(err, restore.Client.Close())
-		if name := a.config.DBConfig.Name; err != nil && !started && created {
-			for _, suffix := range []string{"", "-wal", "-shm"} {
-				_ = os.Remove(name + suffix)
+		if remove {
+			for _, suffix := range []string{"-wal", "-shm", ""} {
+				_ = os.Remove(a.config.DBConfig.Name + suffix)
 			}
 		}
 	}()
@@ -88,7 +91,7 @@ func RestoreBackup(ctx context.Context, config *fs.Config, file, passphrase stri
 	if err := errors.Join(schemaservice.CheckJunctionTables(empty, builder), schemaservice.CheckNames(client, empty, builder, nil)); err != nil {
 		return nil, err
 	}
-	if err := backup.CheckEmpty(ctx, client); err != nil {
+	if err := backup.CheckEmpty(ctx, client, false); err != nil {
 		return nil, err
 	}
 	result := &BackupRestore{BackupSummary: BackupSummary{Info: info}}
@@ -96,29 +99,53 @@ func RestoreBackup(ctx context.Context, config *fs.Config, file, passphrase stri
 		return nil, err
 	}
 
-	started = true
+	claimed = true
+	if err := a.claimDatabase(ctx, client); err != nil {
+		return nil, fmt.Errorf("nothing was written, because something else has used the database during the check of the backup: %w", err)
+	}
 	if err := a.writeBackup(ctx, restore, builder, set, result); err != nil {
 		if e := ctx.Err(); e != nil && !errors.Is(err, e) {
 			err = errors.Join(e, err) // The driver of SQLite has its own error.
 		}
 		return nil, fmt.Errorf("the restore has failed and the database is incomplete, so the app does not start with it. "+
-			"Delete the database, create an empty one and restore the backup again: %w", err)
+			"It was empty before. Restore the backup again into a new, empty database: %w", err)
 	}
 	result.Notes = restore.Notes
 
 	return result, nil
 }
 
-func (a *App) writeBackup(
-	ctx context.Context, restore *backup.Restore, builder *schema.Builder, set schemastore.Set, result *BackupRestore,
-) (err error) {
-	marker, ok := restore.Client.(interface {
+func markRestore(ctx context.Context, client db.Client, running bool) error {
+	marker, ok := client.(interface {
 		MarkRestore(ctx context.Context, running bool) error
 	})
 	if !ok {
-		return fmt.Errorf("a restore needs the client of the app and not %T", restore.Client)
+		return fmt.Errorf("a restore needs the client of the app and not %T", client)
 	}
-	if err := marker.MarkRestore(ctx, true); err != nil {
+
+	return marker.MarkRestore(ctx, running)
+}
+
+// claimDatabase makes sure that only this restore uses the database. The marker comes first:
+// no app can start and no other restore can begin with it. Without an error, there is
+// nothing but the marker.
+func (a *App) claimDatabase(ctx context.Context, client db.Client) error {
+	ctx = context.WithoutCancel(ctx) // The marker must not stay alone.
+	if err := markRestore(ctx, client, true); err != nil {
+		return err
+	}
+	err := errors.Join(a.checkDatabaseFile(), backup.CheckEmpty(ctx, client, true))
+	if err != nil {
+		err = errors.Join(err, markRestore(ctx, client, false))
+	}
+
+	return err
+}
+
+func (a *App) writeBackup(
+	ctx context.Context, restore *backup.Restore, builder *schema.Builder, set schemastore.Set, result *BackupRestore,
+) (err error) {
+	if err := backup.Prepare(ctx, restore.Client); err != nil {
 		return err
 	}
 
@@ -163,7 +190,7 @@ func (a *App) writeBackup(
 		return err
 	}
 
-	return marker.MarkRestore(ctx, false)
+	return markRestore(ctx, restore.Client, false)
 }
 
 // schemasOfBackup checks the schemas of a backup, which can have been made by anyone.
@@ -200,10 +227,11 @@ func (a *App) schemasOfBackup(info *backup.Info) (schemastore.Set, *schema.Build
 }
 
 // connectForRestore returns a client that writes no migration files: those of the old app
-// belong to its database.
+// belong to its database. It has only one connection, whose settings count until the end.
 func (a *App) connectForRestore(builder *schema.Builder) (db.Client, error) {
 	config := a.config.DBConfig.Clone()
 	config.WithoutMigrationFiles = true
+	config.MaxOpenConns, config.MaxIdleConns, config.ConnMaxIdleTime, config.ConnMaxLifetime = 1, 1, -1, 0
 	config.Hooks = func() *db.Hooks { return &db.Hooks{} }
 	if err := os.MkdirAll(config.MigrationDir, 0755); err != nil {
 		return nil, err

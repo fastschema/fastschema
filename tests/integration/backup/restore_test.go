@@ -163,10 +163,12 @@ func TestRestoreFails(t *testing.T) {
 	t.Parallel()
 	same := source(t, "INSERT INTO items (id, code) VALUES ('"+idA+"', 'a')", "INSERT INTO items (id, code) VALUES ('"+idB+"', 'A')")
 	missing := source(t, "INSERT INTO items (id, code, parent_id) VALUES ('"+idA+"', 'a', '"+idB+"')")
+	const incomplete = "the restore has failed and the database is incomplete"
 	eachKind2(t, func(t *testing.T, kind string) {
 		config := configFor(appDir(t, nil), newDatabase(t, kind), "files")
 		_, err := fastschema.RestoreBackup(t.Context(), config, missing, passphrase)
-		require.ErrorContains(t, err, "the restore has failed and the database is incomplete")
+		require.ErrorContains(t, err, incomplete)
+		assert.NotContains(t, err.Error(), "elete", "somebody else can have written to it")
 		refusesToStart(t, config, missing)
 
 		config = configFor(appDir(t, nil), newDatabase(t, kind), "files")
@@ -175,7 +177,8 @@ func TestRestoreFails(t *testing.T) {
 			require.NoError(t, err, "both texts are different for this database")
 			return
 		}
-		require.ErrorContains(t, err, "the restore has failed and the database is incomplete")
+		require.ErrorContains(t, err, incomplete+", so the app does not start with it")
+		require.ErrorContains(t, err, "table items, rows 1 to 2: ", "and not the next table, whose rows are read already")
 		refusesToStart(t, config, same)
 	})
 }
@@ -266,6 +269,22 @@ func TestLargestNumber(t *testing.T) {
 			return
 		}
 		require.ErrorContains(t, err, "the column number of the table items has a number that is too large for the type uint64 (rows: 1)")
+	})
+}
+
+// An ID of 0 stays 0. MySQL would count by itself.
+func TestRestoreIDZero(t *testing.T) {
+	t.Parallel()
+	config := configFor(appDir(t, map[string]string{"slug": appSchemas["slug"], "node": appSchemas["node"]}), newDatabase(t, "sqlite"), "files")
+	app := start(t, config)
+	_, err := app.DB().DB().Exec("INSERT INTO nodes (id, name) VALUES (0, 'zero'), (7, 'seven')")
+	require.NoError(t, err)
+	file := create(t, config)
+	eachKind2(t, func(t *testing.T, kind string) {
+		target := configFor(appDir(t, nil), newDatabase(t, kind), "files")
+		_, err := fastschema.RestoreBackup(t.Context(), target, file, passphrase)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"0 zero", "7 seven"}, column(t, start(t, target).DB(), "SELECT id, name FROM nodes ORDER BY id"))
 	})
 }
 

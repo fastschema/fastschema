@@ -168,6 +168,10 @@ func TestRoundTrip(t *testing.T) {
 					}
 					assert.Len(t, records(t, restored.DB(), "thing"), 3)
 					assert.Empty(t, column(t, restored.DB(), "SELECT id FROM sessions"))
+					hooks := records(t, restored.DB(), "_webhook")
+					require.Len(t, hooks, 1)
+					assert.Equal(t, false, hooks[0]["active"])
+					assert.Equal(t, "Turned off by the restore of a backup", hooks[0]["disabled_reason"])
 					checkIDs(t, restored.DB())
 					assert.Equal(t, column(t, app.DB(), "SELECT version FROM migrations ORDER BY version"),
 						column(t, restored.DB(), "SELECT version FROM migrations ORDER BY version"), "no new migration")
