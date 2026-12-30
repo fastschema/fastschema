@@ -23,6 +23,9 @@ func (ss *SchemaService) Create(c fs.Context, newSchemaData *schema.Schema) (*sc
 	if err := ss.checkWriteAccess(c, nil, newSchemaData, nil, nil); err != nil {
 		return nil, err
 	}
+	if err := ss.checkVersionKeys(c, newSchemaData); err != nil {
+		return nil, err
+	}
 
 	if exists, err := ss.store().Has(c, newSchemaData.Name); err != nil {
 		return nil, errors.InternalServerError().Wrap(err)
