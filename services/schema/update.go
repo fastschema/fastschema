@@ -77,7 +77,7 @@ func (ss *SchemaService) Update(
 		return nil, err
 	}
 
-	if err := su.update(); err != nil {
+	if err := su.update(c); err != nil {
 		// Nothing was changed, so the copy of the schemas is not needed as a backup.
 		if su.newSchemaBuilderDir != "" && !su.applied {
 			_ = os.RemoveAll(su.newSchemaBuilderDir)
@@ -113,7 +113,7 @@ func (ss *SchemaService) Update(
 	return ss.app.SchemaBuilder().Schema(updateData.Data.Name)
 }
 
-func (su *SchemaUpdate) update() (err error) {
+func (su *SchemaUpdate) update(c fs.Context) (err error) {
 	if err := su.createNewSchemaDir(); err != nil {
 		return errors.InternalServerError().Wrap(err)
 	}
@@ -148,6 +148,9 @@ func (su *SchemaUpdate) update() (err error) {
 	}
 
 	if err := checkJunctionTables(su.currentSchemaBuilder, su.newSchemaBuilder); err != nil {
+		return err
+	}
+	if err := checkGeneratedColumns(c, su.currentSchemaBuilder, su.newSchemaBuilder); err != nil {
 		return err
 	}
 
