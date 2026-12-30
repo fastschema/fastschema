@@ -66,7 +66,7 @@ func (s *BackupService) begin(ctx context.Context, createdBy, passphrase string)
 	if err := s.sweep(ctx); err != nil {
 		return nil, err
 	}
-	schemas, check, err := s.options.Schemas()
+	schemas, client, check, err := s.options.Schemas()
 	if err != nil {
 		return nil, &schemasError{err}
 	}
@@ -85,7 +85,7 @@ func (s *BackupService) begin(ctx context.Context, createdBy, passphrase string)
 		return nil, err
 	}
 	s.runs.Go(func() {
-		s.run(id, file, backup.Options{
+		s.run(client, id, file, backup.Options{
 			Passphrase: passphrase, AppVersion: s.options.AppVersion, Schemas: schemas, Check: check,
 		})
 	})
@@ -93,21 +93,19 @@ func (s *BackupService) begin(ctx context.Context, createdBy, passphrase string)
 	return s.store().get(ctx, id)
 }
 
-func (s *BackupService) run(id uuid.UUID, file string, options backup.Options) {
-	client, path := s.app.DB(), filepath.Join(s.options.Dir, file)
+func (s *BackupService) run(client db.Client, id uuid.UUID, file string, options backup.Options) {
+	path := filepath.Join(s.options.Dir, file)
 	var size int64
-	var notIncluded backup.NotIncluded
-	progress, err := Lease(s.runCtx, client, id, func(ctx context.Context, report func(backup.Progress)) error {
+	var info *backup.Info
+	var manifest *backup.Manifest
+	progress, err := Lease(s.runCtx, client, id, func(ctx context.Context, report func(backup.Progress)) (err error) {
 		options.Progress = report
-		info, _, written, err := backup.CreateFile(ctx, path, client, options)
-		if err == nil {
-			size, notIncluded = written, info.NotIncluded
-		}
+		info, manifest, size, err = backup.CreateFile(ctx, path, client, options)
 		return err
 	})
 
 	if err == nil {
-		err = s.succeed(id, progress, size, notIncluded)
+		err = s.succeed(id, progress, size, info, manifest)
 	}
 	if err == nil {
 		s.app.Logger().Infof("backups: %s is complete", file)
@@ -121,20 +119,25 @@ func (s *BackupService) run(id uuid.UUID, file string, options backup.Options) {
 	if e := backup.RemoveFile(path); e != nil {
 		s.app.Logger().Errorf("backups: cannot remove the file of a failed backup: %v", e)
 	}
-	s.store().finish(id, func(update *sql.UpdateBuilder) { s.store().end(update, id, fs.BackupFailed, err) }, s.app.Logger().Errorf)
+	s.store().finish(id, fs.BackupFailed, func(update *sql.UpdateBuilder) { s.store().end(update, id, fs.BackupFailed, err) }, s.app.Logger().Errorf)
 	if err := s.prune(context.Background(), fs.BackupFailed); err != nil {
 		s.app.Logger().Errorf("backups: cannot remove an old entry: %v", err)
 	}
 }
 
-func (s *BackupService) succeed(id uuid.UUID, progress backup.Progress, size int64, notIncluded backup.NotIncluded) error {
-	text, err := json.Marshal(shorten(notIncluded))
+func (s *BackupService) succeed(id uuid.UUID, progress backup.Progress, size int64, info *backup.Info, manifest *backup.Manifest) error {
+	notIncluded, err := json.Marshal(shorten(info.NotIncluded))
 	if err != nil {
 		return err
 	}
-	if !s.store().finish(id, func(update *sql.UpdateBuilder) {
+	problems, err := json.Marshal(manifest.Problems)
+	if err != nil {
+		return err
+	}
+	if !s.store().finish(id, fs.BackupSuccess, func(update *sql.UpdateBuilder) {
 		s.store().end(update, id, fs.BackupSuccess, nil).Set("size", size).Set("records", progress.Rows).
-			Set("tables", progress.Tables).Set("tables_total", progress.TablesTotal).Set("not_included", string(text))
+			Set("tables", progress.Tables).Set("tables_total", progress.TablesTotal).Set("not_included", string(notIncluded)).
+			Set("problems", string(problems))
 	}, s.app.Logger().Errorf) {
 		return errors.New("its result could not be stored")
 	}
@@ -157,10 +160,16 @@ func shorten(n backup.NotIncluded) backup.NotIncluded {
 
 // finish tries it several times: a backup without a result would prevent the next one until
 // its lease has ended.
-func (s store) finish(id uuid.UUID, set func(update *sql.UpdateBuilder), logError func(format string, args ...any)) bool {
+func (s store) finish(id uuid.UUID, state string, set func(update *sql.UpdateBuilder), logError func(format string, args ...any)) bool {
 	for try := range 3 {
 		time.Sleep(time.Duration(try) * time.Second)
 		changed, err := s.update(context.Background(), id, set)
+		if err == nil && !changed {
+			// The answer to the try before can be lost.
+			var b *fs.Backup
+			b, err = s.get(context.Background(), id)
+			changed = b != nil && b.State == state
+		}
 		if err == nil {
 			return changed
 		}

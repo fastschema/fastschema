@@ -224,7 +224,7 @@ func TestBackupsAreOffByDefault(t *testing.T) {
 func (a *webhookApp) insertBackup(id, file, state, slot string, leaseUntil int64) {
 	a.t.Helper()
 	_, err := a.DB().DB().Exec("INSERT INTO _backups (id, file, state, slot, lease_until, error, created_by, started_at, finished_at, size, records, "+
-		"tables, tables_total, not_included) VALUES (?, ?, ?, ?, ?, '', 'admin', 1, 0, 0, 0, 0, 0, '')", id, file, state, slot, leaseUntil)
+		"tables, tables_total, not_included, problems) VALUES (?, ?, ?, ?, ?, '', 'admin', 1, 0, 0, 0, 0, 0, '', '')", id, file, state, slot, leaseUntil)
 	require.NoError(a.t, err)
 }
 
@@ -304,6 +304,17 @@ func TestBackupWithAnotherFileName(t *testing.T) {
 
 	a.insertBackup(otherBackup, otherBackupFile, "success", otherBackup, 0)
 	assert.Equal(t, 404, a.send("GET", "/api/backup/"+otherBackup+"/download", a.root, nil).status, "a file of another instance")
+}
+
+// A backup whose result cannot be stored is no backup.
+func TestBackupWithoutResult(t *testing.T) {
+	a := newBackupApp(t)
+	_, err := a.DB().DB().Exec("CREATE TRIGGER refuse BEFORE UPDATE ON _backups WHEN NEW.state = 'success' BEGIN SELECT RAISE(ABORT, 'refused'); END")
+	require.NoError(t, err)
+	failed := a.makeBackup()
+	assert.Equal(t, "failed", failed.text("state"))
+	assert.Contains(t, failed.text("error"), "its result could not be stored")
+	assert.Empty(t, a.backupFiles())
 }
 
 func TestShutdownDuringBackup(t *testing.T) {

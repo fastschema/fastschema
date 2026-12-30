@@ -224,7 +224,7 @@ func runElsewhere(t *testing.T, client db.Client, lease time.Duration) {
 		size = "size, records, tables"
 	}
 	_, err := client.DB().ExecContext(t.Context(), fmt.Sprintf("INSERT INTO _backups (id, file, state, slot, lease_until, error, created_by, "+
-		"started_at, finished_at, %s, tables_total, not_included) VALUES ('%s', 'x', 'running', 'running', %s + %d, '', 'admin', 1, 0, 0, 0, 0, 0, '')",
+		"started_at, finished_at, %s, tables_total, not_included, problems) VALUES ('%s', 'x', 'running', 'running', %s + %d, '', 'admin', 1, 0, 0, 0, 0, 0, '', '')",
 		size, id, now, lease.Milliseconds()))
 	require.NoError(t, err)
 }
@@ -330,7 +330,7 @@ func TestLargeTable(t *testing.T) {
 			measure("restore", func() {
 				result, err := fastschema.RestoreBackup(t.Context(), target, file, passphrase)
 				require.NoError(t, err)
-				assert.GreaterOrEqual(t, result.Rows(), int64(rows))
+				assert.GreaterOrEqual(t, result.Manifest.Rows(), int64(rows))
 			})
 			restored := start(t, target)
 			assert.Equal(t, rows, countRows(t, restored.DB(), "bigs"))

@@ -43,6 +43,7 @@ type Backup struct {
 	Tables      int64  `json:"tables"` // that are finished
 	TablesTotal int64  `json:"tables_total"`
 	NotIncluded string `json:"not_included" fs:"type=text"` // JSON
+	Problems    string `json:"problems" fs:"type=text"`     // JSON
 }
 
 func (b Backup) Schema() *schema.Schema {

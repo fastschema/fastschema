@@ -68,7 +68,7 @@ func (s store) find(ctx context.Context, where *sql.Predicate) ([]*fs.Backup, er
 	defer cancel()
 	query, args := sql.Dialect(s.dialect).
 		Select("id", "file", "state", "error", "created_by", "started_at", "finished_at", "size", "records",
-			"tables", "tables_total", "not_included").
+			"tables", "tables_total", "not_included", "problems").
 		From(sql.Table(fs.BackupTable)).Where(where).OrderBy(sql.Desc("started_at"), sql.Desc("id")).Query()
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -80,7 +80,7 @@ func (s store) find(ctx context.Context, where *sql.Predicate) ([]*fs.Backup, er
 	for rows.Next() {
 		b := &fs.Backup{}
 		if err := rows.Scan(&b.ID, &b.File, &b.State, &b.Error, &b.CreatedBy, &b.StartedAt, &b.FinishedAt, &b.Size,
-			&b.Records, &b.Tables, &b.TablesTotal, &b.NotIncluded); err != nil {
+			&b.Records, &b.Tables, &b.TablesTotal, &b.NotIncluded, &b.Problems); err != nil {
 			return nil, err
 		}
 		backups = append(backups, b)
@@ -117,8 +117,8 @@ func (s store) lease() sql.Querier {
 func (s store) insert(ctx context.Context, id uuid.UUID, file, createdBy string) error {
 	_, err := s.exec(ctx, sql.Dialect(s.dialect).Insert(fs.BackupTable).
 		Columns("id", "file", "state", "slot", "lease_until", "error", "created_by", "started_at", "finished_at",
-			"size", "records", "tables", "tables_total", "not_included").
-		Values(id.String(), file, fs.BackupRunning, slotRunning, s.lease(), "", createdBy, sql.Raw(s.now()), 0, 0, 0, 0, 0, ""))
+			"size", "records", "tables", "tables_total", "not_included", "problems").
+		Values(id.String(), file, fs.BackupRunning, slotRunning, s.lease(), "", createdBy, sql.Raw(s.now()), 0, 0, 0, 0, 0, "", ""))
 	// MySQL answers with a deadlock to some of the inserts that want the slot together.
 	var mysqlError *mysql.MySQLError
 	if sqlgraph.IsUniqueConstraintError(err) || errors.As(err, &mysqlError) && mysqlError.Number == mysqlDeadlock {

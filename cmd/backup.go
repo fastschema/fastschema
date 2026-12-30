@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/fastschema/fastschema"
 	"github.com/fastschema/fastschema/fs"
@@ -39,14 +40,14 @@ func backupCommand() *cli.Command {
 					&cli.StringFlag{Name: "file", Aliases: []string{"f"}, Usage: "New file for the backup (default: a name with the time in the current directory)"},
 					passphrase,
 				},
-				Action: createBackup,
+				Action: withPrintableError(createBackup),
 			},
 			{
 				Name:      "verify",
 				Usage:     "Check that a backup is complete, unchanged and readable. It needs no database",
 				ArgsUsage: "<file>",
 				Flags:     []cli.Flag{passphrase},
-				Action:    verifyBackup,
+				Action:    withPrintableError(verifyBackup),
 			},
 			{
 				Name: "restore",
@@ -57,7 +58,7 @@ func backupCommand() *cli.Command {
 					passphrase,
 					&cli.BoolFlag{Name: "force", Usage: "Restore even if a server is running at the address of the app"},
 				},
-				Action: restoreBackup,
+				Action: withPrintableError(restoreBackup),
 			},
 		},
 	}
@@ -123,15 +124,52 @@ func createBackup(c *cli.Context) error {
 		return err
 	}
 
-	lines := append([]string{fmt.Sprintf("%s has %s in %s", file, contentOf(summary), sizeOf(summary.Size))}, notIncluded(summary.Info)...)
+	lines := append([]string{fmt.Sprintf("%s has %s in %s", file, contentOf(summary), sizeOf(summary.Size))}, notices(summary)...)
 	lines = append(lines, "Nobody can read the backup without the passphrase, and it cannot be found out again")
-	_, err = fmt.Fprintln(c.App.Writer, strings.Join(lines, "\n"))
+
+	return printLines(c.App.Writer, lines)
+}
+
+// printable replaces the characters of a backup that could control a terminal or look like
+// another line. The names in it can be of anyone.
+func printable(text string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n':
+			return ' '
+		case unicode.IsPrint(r):
+			return r
+		}
+		return unicode.ReplacementChar
+	}, text)
+}
+
+func printLines(w io.Writer, lines []string) error {
+	_, err := fmt.Fprintln(w, strings.Join(utils.Map(lines, printable), "\n"))
 
 	return err
 }
 
+// printableError keeps only the line feeds of a list.
+type printableError struct{ error }
+
+func (e printableError) Unwrap() error { return e.error }
+
+func (e printableError) Error() string {
+	return strings.Join(utils.Map(strings.Split(e.error.Error(), "\n- "), printable), "\n- ")
+}
+
+func withPrintableError(action cli.ActionFunc) cli.ActionFunc {
+	return func(c *cli.Context) error {
+		if err := action(c); err != nil {
+			return printableError{err}
+		}
+		return nil
+	}
+}
+
 func contentOf(summary *fastschema.BackupSummary) string {
-	return fmt.Sprintf("%d rows of %d tables and %d schemas", summary.Rows(), len(summary.Info.Tables), len(summary.Info.Schemas))
+	return fmt.Sprintf("%d rows of %d tables and %d schemas", summary.Manifest.Rows(), len(summary.Info.Tables), len(summary.Info.Schemas))
 }
 
 func sizeOf(size int64) string {
@@ -140,6 +178,19 @@ func sizeOf(size int64) string {
 	}
 
 	return fmt.Sprintf("%.1f MiB", float64(size)/(1<<20))
+}
+
+// notices returns what the user must know about a backup.
+func notices(summary *fastschema.BackupSummary) []string {
+	info, lines := summary.Info, []string{}
+	if len(summary.Manifest.Problems) > 0 {
+		lines = append(lines, fmt.Sprintf("WARNING: %s cannot restore some values of this backup. Correct them and make another one:", databaseName(info.Database)))
+	}
+	for _, problem := range summary.Manifest.Problems {
+		lines = append(lines, "- "+problem.String())
+	}
+
+	return append(lines, notIncluded(info)...)
 }
 
 func notIncluded(info *backup.Info) []string {
@@ -175,10 +226,9 @@ func verifyBackup(c *cli.Context) error {
 		"The backup is complete and unchanged",
 		fmt.Sprintf("It is of %s, from FastSchema %s with %s", info.CreatedAt.UTC().Format(time.DateTime+" UTC"), info.AppVersion, databaseName(info.Database)),
 		"It has " + contentOf(summary),
-	}, notIncluded(info)...)
-	_, err = fmt.Fprintln(c.App.Writer, strings.Join(append(lines, filesNotIncluded), "\n"))
+	}, notices(summary)...)
 
-	return err
+	return printLines(c.App.Writer, append(lines, filesNotIncluded))
 }
 
 func databaseName(dialect string) string {
@@ -237,7 +287,6 @@ func printRestore(w io.Writer, result *fastschema.BackupRestore) error {
 		lines = append(lines, line)
 	}
 	lines = append(lines, "With another APP_KEY than before, set the secrets of the webhooks again. Everybody has to sign in again")
-	_, err := fmt.Fprintln(w, strings.Join(lines, "\n"))
 
-	return err
+	return printLines(w, lines)
 }

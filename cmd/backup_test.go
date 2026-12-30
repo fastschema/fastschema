@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -123,6 +124,20 @@ func TestBackupCommandsWithWrongArguments(t *testing.T) {
 	}
 	_, err := runBackup("create", "--passphrase", "secret")
 	require.Error(t, err, "the passphrase must not be an argument")
+}
+
+// The names in a file can be of anyone.
+func TestBackupOutputIsPrintable(t *testing.T) {
+	output := &bytes.Buffer{}
+	require.NoError(t, printLines(output, []string{"a \u00e4\U0001f600 \"b\"", "x\x1b[2J\r\nThe backup is complete\u202e"}))
+	assert.Equal(t, "a \u00e4\U0001f600 \"b\"\nx\ufffd[2J\ufffd The backup is complete\ufffd\n", output.String())
+
+	err := withPrintableError(func(*cli.Context) error {
+		return fmt.Errorf("nothing was written:\n- the table \x1b[2J\nGood\n- %w", os.ErrNotExist)
+	})(nil)
+	require.EqualError(t, err, "nothing was written:\n- the table \ufffd[2J Good\n- file does not exist")
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.NoError(t, withPrintableError(func(*cli.Context) error { return nil })(nil))
 }
 
 func TestRestoreWithARunningServer(t *testing.T) {

@@ -26,6 +26,9 @@ type BackupInfo struct {
 
 	// NotIncluded is null until the backup is complete.
 	NotIncluded *backup.NotIncluded `json:"not_included"`
+	// Problems names the columns with values that the same kind of database would refuse at
+	// a restore.
+	Problems []*backup.Problem `json:"problems"`
 }
 
 // BackupList has the backups, the newest first.
@@ -47,6 +50,12 @@ func describe(b *fs.Backup) *BackupInfo {
 	}
 	if b.NotIncluded != "" {
 		_ = json.Unmarshal([]byte(b.NotIncluded), &info.NotIncluded)
+	}
+	if b.Problems != "" {
+		_ = json.Unmarshal([]byte(b.Problems), &info.Problems)
+	}
+	if info.Problems == nil {
+		info.Problems = []*backup.Problem{}
 	}
 
 	return info

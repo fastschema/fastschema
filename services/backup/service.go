@@ -26,9 +26,9 @@ type Options struct {
 	Dir        string
 	Keep       int
 	AppVersion string
-	// Schemas returns the content of the current schema files, and a check that they belong
-	// to what the transaction of the backup sees.
-	Schemas func() (map[string]json.RawMessage, func(ctx context.Context, tx *stdsql.Tx) error, error)
+	// Schemas returns the content of the current schema files, the client that has them, and
+	// a check that they belong to what the transaction of the backup sees.
+	Schemas func() (map[string]json.RawMessage, db.Client, func(ctx context.Context, tx *stdsql.Tx) error, error)
 	// Record writes to the audit log. It can be nil.
 	Record func(ctx context.Context, action, id string)
 }

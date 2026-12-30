@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"entgo.io/ent/dialect/sql"
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/backup"
@@ -104,4 +106,21 @@ func TestLeaseShowsTheProgress(t *testing.T) {
 	cancel(errShutdown)
 	_, err = Lease(ctx, client, id, func(ctx context.Context, _ func(backup.Progress)) error { return errors.New("closed") })
 	require.ErrorIs(t, err, errShutdown, "the reason and not what follows from it")
+}
+
+// The database has stored the result, but the connection breaks before the answer.
+func TestResultWithoutAnswer(t *testing.T) {
+	for _, state := range []string{fs.BackupSuccess, fs.BackupFailed} {
+		conn, mock, err := sqlmock.New()
+		require.NoError(t, err)
+		defer conn.Close()
+		id := uuid.Must(uuid.NewV7())
+		mock.ExpectExec("UPDATE").WillReturnError(errors.New("the connection is lost"))
+		mock.ExpectExec("UPDATE").WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectQuery("SELECT").WillReturnRows(sqlmock.NewRows(make([]string, 13)).AddRow(id.String(), "", state, "", "", 0, 0, 0, 0, 0, 0, "", ""))
+		s := store{db: conn, dialect: "postgres"}
+		stored := s.finish(id, fs.BackupSuccess, func(update *sql.UpdateBuilder) { s.end(update, id, fs.BackupSuccess, nil) }, t.Logf)
+		assert.Equal(t, state == fs.BackupSuccess, stored, state)
+		require.NoError(t, mock.ExpectationsWereMet())
+	}
 }

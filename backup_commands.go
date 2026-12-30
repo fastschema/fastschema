@@ -25,15 +25,6 @@ type BackupSummary struct {
 	Size     int64 // of a new file, in bytes
 }
 
-// Rows returns the number of rows of all tables.
-func (s *BackupSummary) Rows() (rows int64) {
-	for _, table := range s.Manifest.Tables {
-		rows += table.Rows
-	}
-
-	return rows
-}
-
 // CreateBackup writes a backup of the database to a new file. It does not start the app, and
 // a server of the app can run. The database must have the current schemas.
 func CreateBackup(ctx context.Context, config *fs.Config, file, passphrase string) (_ *BackupSummary, err error) {

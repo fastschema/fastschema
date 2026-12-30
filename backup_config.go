@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/schemastore"
 	"github.com/fastschema/fastschema/pkg/utils"
@@ -104,8 +105,9 @@ func (a *App) BackupRunning(ctx context.Context) bool {
 	return a.services != nil && a.services.Backup().Running(ctx)
 }
 
-// currentSchemas returns the schema files that the app uses, for a backup.
-func (a *App) currentSchemas() (map[string]json.RawMessage, func(ctx context.Context, tx *stdsql.Tx) error, error) {
+// currentSchemas returns the schema files that the app uses and the client for them, for a
+// backup.
+func (a *App) currentSchemas() (map[string]json.RawMessage, db.Client, func(ctx context.Context, tx *stdsql.Tx) error, error) {
 	a.mu.Lock() // no reload
 	defer a.mu.Unlock()
 
@@ -115,22 +117,22 @@ func (a *App) currentSchemas() (map[string]json.RawMessage, func(ctx context.Con
 	if store, ok := a.schemaStore.(*schemastore.Database); ok {
 		set, version = store.Current()
 	} else if set, err = schemastore.ReadDir(a.schemasDir); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	builder, err := set.Builder(a.SystemSchemas()...)
 	if err != nil {
-		return nil, nil, fmt.Errorf("the current schemas cannot be read: %w", err)
+		return nil, nil, nil, fmt.Errorf("the current schemas cannot be read: %w", err)
 	}
 	if same, err := sameSchemas(builder, a.SchemaBuilder()); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	} else if !same {
-		return nil, nil, errors.New("the schema files were changed after the start of the app. Restart it first")
+		return nil, nil, nil, errors.New("the schema files were changed after the start of the app. Restart it first")
 	}
 	files, err := set.JSON()
 	if err != nil || version == 0 {
-		return files, nil, err
+		return files, a.DB(), nil, err
 	}
 
-	return files, schemastore.VersionCheck(a.DB().Dialect(), version), nil
+	return files, a.DB(), schemastore.VersionCheck(a.DB().Dialect(), version), nil
 }
