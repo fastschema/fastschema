@@ -132,6 +132,13 @@ func createTestApp() *TestApp {
 			Delete: "/:id",
 		}))
 
+	// Only root users can change all parts of a role.
+	testApp.resources.Hooks = func() *fs.Hooks {
+		return &fs.Hooks{PreResolve: []fs.Middleware{func(c fs.Context) error {
+			c.Local("user", &fs.User{Roles: []*fs.Role{fs.RoleAdmin}})
+			return nil
+		}}}
+	}
 	if err := testApp.resources.Init(); err != nil {
 		panic(err)
 	}
