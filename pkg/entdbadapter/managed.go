@@ -92,8 +92,27 @@ func loadManagedObjects(
 		m.stored = map[managedKey]string{}
 	}
 	m.rows = maps.Clone(m.stored)
+	m.useStoredNames()
 
 	return m
+}
+
+// useStoredNames is for the rows of older versions, which had the names of the schemas.
+func (m *managedObjects) useStoredNames() {
+	for key, definition := range m.stored {
+		stored := key
+		stored.table = StoredName(m.driver.Dialect(), key.table)
+		if key.kind == managedColumn {
+			stored.name = StoredName(m.driver.Dialect(), key.name)
+		}
+		if stored == key {
+			continue
+		}
+		delete(m.rows, key)
+		if _, ok := m.rows[stored]; !ok {
+			m.rows[stored] = definition
+		}
+	}
 }
 
 func (m *managedObjects) read(ctx context.Context) error {

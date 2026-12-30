@@ -81,6 +81,7 @@ func storedNames(changes *db.Changes) *db.Changes {
 	stored := *changes
 	stored.RenameTables, stored.RenameFields = cut(changes.RenameTables), cut(changes.RenameFields)
 	stored.RemovedColumns = cut(changes.RemovedColumns)
+	stored.RemovedJunctions = utils.Map(changes.RemovedJunctions, cutName)
 
 	return &stored
 }
@@ -116,6 +117,51 @@ func checkNames(tables []*entSchema.Table) error {
 			if err := check(table.Name, column.Name); err != nil {
 				return err
 			}
+		}
+	}
+
+	return nil
+}
+
+// useStoredNames gives the tables of the migration the names that PostgreSQL stores, because it
+// finds the existing ones only with these. The columns are copies, so the queries do not change.
+func (d *Adapter) useStoredNames() error {
+	if d.driver.Dialect() != dialect.Postgres {
+		return nil
+	}
+	if err := checkNames(d.tables); err != nil {
+		return err
+	}
+
+	copies := map[*entSchema.Column]*entSchema.Column{}
+	cut := func(columns []*entSchema.Column) {
+		for i, column := range columns {
+			if column == nil || !IsCut(dialect.Postgres, column.Name) {
+				continue
+			}
+			if copies[column] == nil {
+				stored := *column
+				stored.Name = cutName(column.Name)
+				copies[column] = &stored
+			}
+			columns[i] = copies[column]
+		}
+	}
+	tables := slices.Clone(d.tables)
+	for _, models := range d.sharedJunctions {
+		tables = append(tables, utils.Map(models, func(m *Model) *entSchema.Table { return m.entTable })...)
+	}
+	for _, table := range tables {
+		table.Name = cutName(table.Name)
+		cut(table.Columns)
+		cut(table.PrimaryKey)
+		for _, index := range table.Indexes {
+			cut(index.Columns)
+		}
+		for _, key := range table.ForeignKeys {
+			key.RefTable.Name = cutName(key.RefTable.Name)
+			cut(key.Columns)
+			cut(key.RefColumns)
 		}
 	}
 

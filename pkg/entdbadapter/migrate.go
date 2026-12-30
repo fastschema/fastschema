@@ -25,6 +25,9 @@ func (d *Adapter) Migrate(
 	appendEntTables ...*entSchema.Table,
 ) (err error) {
 	changes = utils.If(changes == nil, &db.Changes{}, changes)
+	if err := d.useStoredNames(); err != nil {
+		return err
+	}
 	migrationDir, err := atlasMigrate.NewLocalDir(d.migrationDir)
 	if err != nil {
 		return err
@@ -108,9 +111,6 @@ func (m *managedObjects) renameAndCreate(
 	create func(renames []*atlasMigrate.Change) error,
 ) error {
 	if m.driver.Dialect() == entDialect.Postgres {
-		if err := checkNames(tables); err != nil {
-			return err
-		}
 		changes = storedNames(changes)
 	}
 	log := changes.Renames
@@ -244,6 +244,9 @@ func (d *Adapter) diff(
 	migrationDir atlasMigrate.Dir,
 	formatter *migrationFormatter,
 ) error {
+	if err := d.useStoredNames(); err != nil {
+		return err
+	}
 	driver, conn, err := d.migrationDriver(ctx)
 	if err != nil {
 		return err
