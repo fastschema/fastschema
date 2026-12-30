@@ -51,6 +51,9 @@ type managedObjects struct {
 	stored map[managedKey]string
 	rows   map[managedKey]string
 
+	// hasVersions reports whether the schema of a table has versions.
+	hasVersions func(table string) bool
+
 	// ignored are tables that get another name with the changes that the diff finds.
 	ignored []string
 

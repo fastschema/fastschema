@@ -130,7 +130,7 @@ export default {
 const (
 	contextNames = "Deadline() Done() Err() User() Value()"
 	requestNames = " Arg() ArgInt() Args() AuthToken() Files() Local() Logger() Next() Payload() Redirect() Resource() Result() TraceID()"
-	schemaNames  = "db disable_timestamp fields is_junction_schema is_system_schema label_field name namespace primary_field settings"
+	schemaNames  = "db disable_timestamp fields is_junction_schema is_system_schema label_field name namespace primary_field settings versions"
 	roleNames    = "created_at deleted_at description id name permissions root rule system updated_at users"
 	userNames    = "active avatar avatar_id bio created_at deleted_at email files first_name id last_name password provider " +
 		"provider_id provider_profile_image provider_username role_ids roles tokens_valid_after updated_at username"

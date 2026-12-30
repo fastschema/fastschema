@@ -19,6 +19,7 @@ func main() {
 		Usage: "BaaS",
 		Commands: []*cli.Command{
 			schemaCommand(),
+			contentCommand(),
 			{
 				Name:  "setup",
 				Usage: "Setup the fastschema application",

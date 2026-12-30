@@ -14,6 +14,7 @@ import (
 	roleservice "github.com/fastschema/fastschema/services/role"
 	schemaservice "github.com/fastschema/fastschema/services/schema"
 	toolservice "github.com/fastschema/fastschema/services/tool"
+	versionservice "github.com/fastschema/fastschema/services/version"
 	webhookservice "github.com/fastschema/fastschema/services/webhook"
 )
 
@@ -28,6 +29,7 @@ type Activity = activityservice.ActivityService
 type Webhook = webhookservice.WebhookService
 type Job = jobservice.JobService
 type MCP = mcpservice.MCPService
+type Version = versionservice.VersionService
 
 type Services struct {
 	file     *File
@@ -41,10 +43,11 @@ type Services struct {
 	webhook  *Webhook
 	job      *Job
 	mcp      *MCP
+	version  *Version
 }
 
 type ServiceType interface {
-	File | Role | Schema | Content | Tool | Auth | Realtime | Activity | Webhook | Job | MCP
+	File | Role | Schema | Content | Tool | Auth | Realtime | Activity | Webhook | Job | MCP | Version
 }
 
 type ServicesProvider interface {
@@ -83,6 +86,8 @@ func Get[T ServiceType](app any) (*T, error) {
 		return any(services.Job()).(*T), nil
 	case *mcpservice.MCPService:
 		return any(services.MCP()).(*T), nil
+	case *versionservice.VersionService:
+		return any(services.Version()).(*T), nil
 	}
 
 	return nil, errors.New("service not found")
@@ -90,12 +95,17 @@ func Get[T ServiceType](app any) (*T, error) {
 
 func New(app fs.App) *Services {
 	auth := authservice.New(app)
+	version := versionservice.New(app)
+	content := contentservice.New(app)
+	content.UseVersions(version)
+	schema := schemaservice.New(app)
+	schema.UseVersions(version)
 
 	return &Services{
 		file:     fileservice.New(app),
 		role:     roleservice.New(app),
-		schema:   schemaservice.New(app),
-		content:  contentservice.New(app),
+		schema:   schema,
+		content:  content,
 		tool:     toolservice.New(app),
 		auth:     auth,
 		realtime: realtimeservice.New(app),
@@ -103,6 +113,7 @@ func New(app fs.App) *Services {
 		webhook:  webhookservice.New(app),
 		job:      jobservice.New(app),
 		mcp:      mcpservice.New(app, auth),
+		version:  version,
 	}
 }
 
@@ -148,4 +159,8 @@ func (s *Services) Job() *jobservice.JobService {
 
 func (s *Services) MCP() *mcpservice.MCPService {
 	return s.mcp
+}
+
+func (s *Services) Version() *versionservice.VersionService {
+	return s.version
 }

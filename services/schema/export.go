@@ -3,12 +3,14 @@ package schemaservice
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/schema"
 )
 
 type SchemasExport struct {
@@ -42,14 +44,17 @@ func (ss *SchemaService) Export(c fs.Context, schemasExport *SchemasExport) (any
 	buffer := new(bytes.Buffer)
 	// Create a new zip archive
 	zipWriter := zip.NewWriter(buffer)
-	for _, schema := range *schemasExport.Schemas {
-		data, err := store.Read(c, schema)
+	for _, name := range *schemasExport.Schemas {
+		data, err := store.Read(c, name)
+		if err == nil {
+			data, err = ss.withVersionKeys(name, data)
+		}
 		if err != nil {
 			return nil, err
 		}
 
 		// Create a zip entry for the file
-		zipFile, err := zipWriter.Create(schema + ".json")
+		zipFile, err := zipWriter.Create(name + ".json")
 		if err != nil {
 			return nil, err
 		}
@@ -75,4 +80,20 @@ func (ss *SchemaService) Export(c fs.Context, schemasExport *SchemasExport) (any
 		Header:     header,
 		Stream:     buffer,
 	}, nil
+}
+
+// withVersionKeys returns the file of a schema with the keys of all fields in its versions. After
+// an import, the schema fits the versions that its table still has.
+func (ss *SchemaService) withVersionKeys(name string, file []byte) ([]byte, error) {
+	current, err := ss.app.SchemaBuilder().Schema(name)
+	if err != nil || current.Versions == nil {
+		return file, nil //nolint:nilerr // the file has changed since the app was started
+	}
+	exported := &schema.Schema{}
+	if err := json.Unmarshal(file, exported); err != nil {
+		return nil, err
+	}
+	exported.NameVersionKeys(current)
+
+	return exported.FileContent()
 }

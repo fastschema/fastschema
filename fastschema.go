@@ -90,6 +90,7 @@ type App struct {
 	closeLogger        func() error // set if the app created the logger
 	stopSessionCleanup func()
 	stopWebhookCleanup func()
+	stopVersionCleanup func()
 	stopping           atomic.Bool
 	readiness          *readiness
 }
@@ -539,10 +540,10 @@ func (a *App) CreateOpenAPISpec(overrides ...bool) ([]byte, error) {
 	overrides = append(overrides, false)
 
 	if a.openAPISpec == nil || overrides[0] {
-		resources := a.Resources()
+		// The document does not have all resources, and it has some of its own.
+		resources := a.Resources().Clone()
 		if a.config.MCPConfig.IsEnabled() {
 			// Its messages are described by its own protocol.
-			resources = resources.Clone()
 			resources.Find("api").Remove("mcp")
 		}
 
@@ -666,6 +667,7 @@ func (a *App) startCleanup() {
 
 	a.services.Webhook().Start()
 	a.stopWebhookCleanup = a.services.Webhook().StartCleanup()
+	a.stopVersionCleanup = a.services.Version().StartCleanup()
 	a.services.Job().Start()
 }
 
@@ -742,6 +744,9 @@ func (a *App) shutdown() (err error) {
 	}
 	if a.stopWebhookCleanup != nil {
 		a.stopWebhookCleanup()
+	}
+	if a.stopVersionCleanup != nil {
+		a.stopVersionCleanup()
 	}
 
 	ctx, cancel := context.Background(), func() {}

@@ -136,7 +136,11 @@ func (as *AuthService) authorize(c fs.Context) error {
 	// Then add the schema name to the id: content.category.create
 	// Do this to clarify the content schema because the content service is dynamic.
 	if strings.HasPrefix(resourceID, "api.content.") {
-		resourceID = fmt.Sprintf("api.content.%s.%s", c.Arg("schema"), resourceID[12:])
+		action := resourceID[12:]
+		if action == "version" {
+			action = "versions" // one permission to read the history
+		}
+		resourceID = fmt.Sprintf("api.content.%s.%s", c.Arg("schema"), action)
 	}
 
 	// If the resource id is "api.realtime.content"
@@ -169,8 +173,8 @@ func (as *AuthService) authorize(c fs.Context) error {
 		return nil
 	}
 
-	relationaccess.SetPermissionCheck(c, func(resourceID string) bool {
-		return as.AuthUserCan(c, user, resourceID)
+	relationaccess.SetPermissionCheckFor(c, func(action fs.Context, resourceID string) bool {
+		return as.AuthUserCan(action, user, resourceID)
 	})
 
 	// Allow white listed routes.

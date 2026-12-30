@@ -87,9 +87,14 @@ func storedNames(changes *db.Changes) *db.Changes {
 
 func cutName(name string) string { return shortName(name, "") }
 
+// StoredName returns the name that the database has for a table or a column of a schema.
+func StoredName(dialectName, name string) string {
+	return utils.If(dialectName == dialect.Postgres, cutName(name), name)
+}
+
 // IsCut reports whether the database stores a table or a column with a shorter name.
 func IsCut(dialectName, name string) bool {
-	return dialectName == dialect.Postgres && cutName(name) != name
+	return StoredName(dialectName, name) != name
 }
 
 // checkNames refuses names of the schemas that are the same after PostgreSQL has cut them.
@@ -235,16 +240,16 @@ func renamesOf(plan []atlasSchema.Change) []*db.RenameItem {
 }
 
 // warnLeft is for a store that does not keep the renames.
-func (m *managedObjects) warnLeft(renames []*db.RenameItem) {
+func (m *managedObjects) warnLeft(renames []*db.RenameItem, moves *versionMoves) {
 	m.warnf("a change has failed, and it is not known whether its renames were undone: %s. The content can be "+
 		"under the new names, next to empty tables and columns with the old ones. Compare them in the database, and "+
-		"rename the ones with the content back before you restart the app", db.DescribeRenames(renames))
+		"rename the ones with the content back before you restart the app%s", db.DescribeRenames(renames), moves.describeBack(renames))
 }
 
 // applyPlan executes the plan in a transaction. After an error, it reports whether a part of
 // the plan can still be in the database.
 func applyPlan(ctx context.Context, driver dialect.Driver, plan *atlasMigrate.Plan) (left bool, err error) {
-	done, err := execInTx(ctx, driver, utils.Map(plan.Changes, func(c *atlasMigrate.Change) string { return c.Cmd }))
+	done, err := execInTx(ctx, driver, commandsOf(plan.Changes))
 	if err == nil {
 		return false, nil
 	}
@@ -284,6 +289,10 @@ func isAlive(ctx context.Context, driver dialect.Driver) bool {
 	}
 
 	return rows.Close() == nil
+}
+
+func commandsOf(changes []*atlasMigrate.Change) []string {
+	return utils.Map(changes, func(c *atlasMigrate.Change) string { return c.Cmd })
 }
 
 // execInTx also returns how many statements succeeded. If these are all, the error is the one

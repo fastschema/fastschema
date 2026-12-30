@@ -16,6 +16,7 @@ const (
 	CodeSchemaLabelFieldSystemSchema = "schema.label_field.system_schema"
 	CodeSchemaPrimaryFieldNotFound   = "schema.primary_field.not_found"
 	CodeSchemaPrimaryFieldRequired   = "schema.primary_field.required"
+	CodeSchemaVersionsInvalid        = "schema.versions.invalid"
 	CodeSchemaIOReadError            = "schema.io.read_error"
 	CodeSchemaInitUnknown            = "schema.init.unknown"
 

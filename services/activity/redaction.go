@@ -119,3 +119,9 @@ func (r *redactor) redactValue(key string, value any) any {
 
 	return value
 }
+
+// SensitiveNames returns whether a field is not stored because of its name. An empty list
+// stands for the default one.
+func SensitiveNames(redactFields []string) func(name string) bool {
+	return newRedactor(redactFields).shouldRedact
+}

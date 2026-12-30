@@ -309,6 +309,11 @@ func (c *Context) Header(key string, vals ...string) string {
 	return c.ctx.Get(key)
 }
 
+// AppendHeader adds values to a response header that is a list.
+func (c *Context) AppendHeader(key string, values ...string) {
+	c.ctx.Append(key, values...)
+}
+
 // Cookie reads the named request cookie, or sets a response cookie when a value
 // is supplied. The transport-agnostic fs.Cookie keeps the cookie API on the
 // Context interface without leaking the HTTP layer.

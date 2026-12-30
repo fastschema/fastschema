@@ -32,6 +32,7 @@ type SchemaUpdate struct {
 	updateSchemas        map[string]*schema.Schema // schemas that need to be updated, includes: current schema, related schemas
 	systemSchemas        []any                     // inherited system schemas, like User, Role, etc.
 	removedJunctions     []string                  // the junction tables that no relation uses anymore
+	hasOldVersions       bool                      // versions are turned on, and there are some from before
 }
 
 func (ss *SchemaService) Update(
@@ -95,12 +96,15 @@ func (ss *SchemaService) Update(
 	if err := checkRenames(c, ss.app.DB(), su.updateData); err != nil {
 		return nil, err
 	}
+	if su.hasOldVersions, err = ss.hasOldVersions(c, su.updateData.Data, su.currentSchema); err != nil {
+		return nil, err
+	}
 
 	if su.draft, err = ss.store().NewDraft(c, schemastore.DraftOptions{Backup: true, CreatedBy: userID(c)}); err != nil {
 		return nil, errors.From(err)
 	}
 
-	if err = su.update(c); err != nil {
+	if err = su.update(c, ss); err != nil {
 		su.discard(c, err)
 		return nil, err
 	}
@@ -131,6 +135,9 @@ func (ss *SchemaService) Update(
 		}
 
 		return nil, errors.InternalServerError().Wrap(err)
+	}
+	if su.hasOldVersions {
+		warnAboutOldVersions(c, updateData.Data)
 	}
 
 	return ss.app.SchemaBuilder().Schema(updateData.Data.Name)
@@ -169,7 +176,7 @@ func (su *SchemaUpdate) checkDefaults(client db.Client) error {
 	return invalidDefaults(updated, errs)
 }
 
-func (su *SchemaUpdate) update(c fs.Context) (err error) {
+func (su *SchemaUpdate) update(c fs.Context, ss *SchemaService) (err error) {
 	// add the type and schema information to the rename fields
 	su.updateData.RenameFields = utils.Map(su.updateData.RenameFields, func(rf *db.RenameItem) *db.RenameItem {
 		rf.Type = "column"
@@ -181,10 +188,15 @@ func (su *SchemaUpdate) update(c fs.Context) (err error) {
 	if err := su.updateBasicData(); err != nil {
 		return err
 	}
+	exclude := su.updateData.Data.Versions.Clone()
 
 	if err := su.updateRelatedSchemasBackRefs(); err != nil {
 		return err
 	}
+
+	renames := su.renamedNames()
+	su.updateExcludedFields(exclude, renames)
+	su.keepVersionKeys(renames)
 
 	for _, s := range su.updateSchemas {
 		if err = su.draft.Save(s); err != nil {
@@ -197,7 +209,7 @@ func (su *SchemaUpdate) update(c fs.Context) (err error) {
 		return err
 	}
 
-	if err := checkSchemas(c, su.currentSchemaBuilder, su.newSchemaBuilder); err != nil {
+	if err := ss.checkSchemas(c, su.currentSchemaBuilder, su.newSchemaBuilder, renames); err != nil {
 		return err
 	}
 
@@ -454,6 +466,7 @@ func (su *SchemaUpdate) applyRemoveRelationFields() error {
 				return targetField.Name != f.Relation.TargetFieldName
 			},
 		)
+		su.updateSchemas[f.Relation.TargetSchemaName].ForgetRemoved()
 	}
 
 	return nil
