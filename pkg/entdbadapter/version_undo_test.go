@@ -117,3 +117,24 @@ func TestVersionsAfterAnInterruptedMigration(t *testing.T) {
 		})
 	}
 }
+
+// A server that finds Notes and notes as the same table has nothing to rename, but the versions
+// have the name in this case.
+func TestVersionsOfATableInAnotherCase(t *testing.T) {
+	client, err := NewTestClient(t.TempDir(), createSchemaBuilder())
+	require.NoError(t, err)
+	_, err = client.DB().Exec("CREATE TABLE Notes (title); CREATE TABLE _content_versions (table_name, number); INSERT INTO _content_versions VALUES ('Notes', 1)")
+	require.NoError(t, err)
+	atlas, err := getAtlasMigrateDriver(client.Dialect(), client.DB())
+	require.NoError(t, err)
+	managed := &managedObjects{config: &db.Config{}, driver: client.(*Adapter).driver, atlas: atlas}
+	planned := []*db.RenameItem{{Type: "table", From: "notes", To: "Notes"}}
+	moves, err := managed.versionMoves(t.Context(), planned)
+	require.NoError(t, err)
+
+	undo := &undoPlan{renameReader: &renameReader{ctx: t.Context(), managed: managed, anyCase: true}, moves: moves}
+	require.NoError(t, undo.run(&db.Changes{Earlier: db.RenameState{Planned: planned}}, nil))
+	name := ""
+	require.NoError(t, client.DB().QueryRow("SELECT table_name FROM _content_versions").Scan(&name))
+	assert.Equal(t, "notes", name)
+}

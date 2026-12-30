@@ -482,3 +482,47 @@ func TestVersionsTurnedOnAgain(t *testing.T) {
 		assert.Equal(t, []any{"title"}, a.ok("POST", path+"/versions/2/restore", nil)["restored"])
 	})
 }
+
+// The renames of the table and of its fields fail together. Then the app is started again.
+func TestHistoryAfterAFailureAndARestart(t *testing.T) {
+	onDatabases(t, func(t *testing.T, d *target) {
+		withStores(t, d, func(t *testing.T, d *target, store func(*fs.Config)) {
+			dir := appDir(t, map[string]string{"person": personSchema})
+			a := d.start(t, dir, store)
+			id := a.create("person", map[string]any{"title": "same", "phone": "p", "mobile": "m", "office": "o"})
+			a.create("person", map[string]any{"title": "same"})
+			path := "/api/content/person/" + id
+			change := func(unique bool) int {
+				status, _ := a.change("person", map[string]string{"phone": "mobile", "mobile": "phone", "office": "desk"}, []string{"office"},
+					func(data map[string]any) {
+						data["namespace"] = "members"
+						if unique {
+							data["db"] = map[string]any{"indexes": []any{map[string]any{"name": "one_title", "unique": true, "columns": []any{"title"}}}}
+						}
+					})
+				return status
+			}
+			restart := func() {
+				require.NoError(t, a.Shutdown())
+				a = d.start(t, dir, store)
+			}
+			check := func(table string, expected map[string]any) {
+				t.Helper()
+				assert.Equal(t, expected, a.versionData(path, 1))
+				assert.Equal(t, "1 create", a.versions(table, id))
+				assert.Empty(t, a.ok("GET", path+"/versions/1?compare=current", nil)["changed"])
+			}
+
+			before := map[string]any{"title": "same", "phone": "p", "mobile": "m", "office": "o"}
+			require.Equal(t, 500, change(true))
+			check("people", before)
+			restart()
+			check("people", before)
+			after := map[string]any{"title": "same", "phone": "m", "mobile": "p", "desk": "o"}
+			require.Equal(t, 200, change(false))
+			check("members", after)
+			restart()
+			check("members", after)
+		})
+	})
+}
