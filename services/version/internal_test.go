@@ -104,14 +104,15 @@ func TestCleanupWhileAKeyIsUsedAgain(t *testing.T) {
 	vs.Configure(&fs.ContentConfig{}, nil)
 	hooks.Preparers = []db.MutationPreparer{vs}
 
-	create := func(title string) {
+	create := func(slug, title string) {
 		model, err := client.Model("word")
 		require.NoError(t, err)
-		_, err = model.Create(t.Context(), entity.New().Set("slug", "home").Set("title", title))
+		_, err = model.Create(t.Context(), entity.New().Set("slug", slug).Set("title", title))
 		require.NoError(t, err)
 	}
-	create("old")
-	_, err = client.Exec(t.Context(), "DELETE FROM words")
+	create("other", "The cleanup does nothing in a table without records.")
+	create("home", "old")
+	_, err = client.Exec(t.Context(), "DELETE FROM words WHERE slug = 'home'")
 	require.NoError(t, err)
 
 	// The key is used again before the look for the record, and between its two looks.
@@ -120,7 +121,7 @@ func TestCleanupWhileAKeyIsUsedAgain(t *testing.T) {
 		wrapped := &interrupted{client.(entdbadapter.EntAdapter), func(query string) {
 			if strings.Contains(query, moment) && !again {
 				again = true
-				create("new")
+				create("home", "new")
 			}
 		}}
 		require.NoError(t, removeOrphans(t.Context(), wrapped, word))
@@ -128,7 +129,7 @@ func TestCleanupWhileAKeyIsUsedAgain(t *testing.T) {
 		version, err := vs.Newest(t.Context(), word, "home")
 		require.NoError(t, err)
 		require.NotNil(t, version, "the new history is deleted: %s", moment)
-		_, err = client.Exec(t.Context(), "DELETE FROM words")
+		_, err = client.Exec(t.Context(), "DELETE FROM words WHERE slug = 'home'")
 		require.NoError(t, err)
 	}
 
