@@ -163,27 +163,35 @@ func nullable(column *atlasSchema.Column) *atlasSchema.Column {
 	return &optional
 }
 
-// rename follows the renames of a migration.
-func (m *managedObjects) rename(changes *db.Changes) {
-	move := func(match func(managedKey) bool, change func(*managedKey)) {
+// rename follows the renames of a migration. The rows are saved at its end. If that may have
+// been done already, a row that has the new name stays.
+func (m *managedObjects) rename(changes *db.Changes, saved bool) {
+	move := func(isOld, isNew func(managedKey) bool, change func(*managedKey)) {
 		moved := map[managedKey]string{}
 		for key, definition := range m.rows {
-			if match(key) {
-				delete(m.rows, key)
+			if saved && isNew(key) {
+				return
+			}
+			if isOld(key) {
 				change(&key)
 				moved[key] = definition
 			}
 		}
+		maps.DeleteFunc(m.rows, func(key managedKey, _ string) bool { return isOld(key) })
 		maps.Copy(m.rows, moved)
 	}
 
 	for _, c := range changes.RenameFields {
-		move(func(key managedKey) bool {
-			return key == managedKey{c.SchemaNamespace, managedColumn, c.From}
-		}, func(key *managedKey) { key.name = c.To })
+		is := func(name string) func(managedKey) bool {
+			return func(key managedKey) bool { return key == managedKey{c.SchemaNamespace, managedColumn, name} }
+		}
+		move(is(c.From), is(c.To), func(key *managedKey) { key.name = c.To })
 	}
 	for _, c := range changes.RenameTables {
-		move(func(key managedKey) bool { return key.table == c.From }, func(key *managedKey) { key.table = c.To })
+		is := func(name string) func(managedKey) bool {
+			return func(key managedKey) bool { return key.table == name }
+		}
+		move(is(c.From), is(c.To), func(key *managedKey) { key.table = c.To })
 	}
 }
 
@@ -270,7 +278,7 @@ func (m *managedObjects) freeKeyNames(current *atlasSchema.Schema, modify *atlas
 			continue
 		}
 		aside := *index
-		aside.Name = unusedName(index.Name, func(name string) bool { _, ok := from.Index(name); return ok })
+		aside.Name = unusedName(index.Name, "_old_", func(name string) bool { _, ok := from.Index(name); return ok })
 		modify.Changes = slices.Insert(modify.Changes, 0, atlasSchema.Change(&atlasSchema.RenameIndex{From: index, To: &aside}))
 	}
 }

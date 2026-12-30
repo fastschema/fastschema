@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	atlasMigrate "ariga.io/atlas/sql/migrate"
 	atlasSchema "ariga.io/atlas/sql/schema"
@@ -36,13 +35,16 @@ func (m *managedObjects) finishEarlier(
 	complete, mixed := !changes.Undo, false
 	for _, g := range groups {
 		if g.missing {
-			return false, nil, missing(m.driver.Dialect(), g.items)
+			return false, nil, missing(g.items)
 		}
 		if g.unclear {
 			unclear = append(unclear, g.items...)
 		}
 		complete = complete && g.done == len(g.items)
-		mixed = mixed || g.mixed || slices.ContainsFunc(g.items, func(item *db.RenameItem) bool { return isBetween(item.To) })
+		mixed = mixed || g.mixed
+		for i := range g.items {
+			mixed = mixed || isBetween(g.items, i)
+		}
 	}
 	switch names := db.DescribeRenames(unclear); {
 	case len(unclear) > 0 && !changes.Undo:
@@ -60,7 +62,7 @@ func (m *managedObjects) finishEarlier(
 		return true, nil, nil
 	}
 
-	undo := &undoPlan{renameReader: reader, groups: groups}
+	undo := &undoPlan{renameReader: reader, groups: groups, used: map[string]bool{}}
 	if err := undo.run(changes, unclear); err != nil {
 		return false, nil, fmt.Errorf("undoing the renames of a change that did not end: %w", err)
 	}
@@ -69,16 +71,9 @@ func (m *managedObjects) finishEarlier(
 }
 
 // missing stops the migration, because it would create an empty table or column.
-func missing(dialectName string, items []*db.RenameItem) error {
-	cut := strings.Builder{}
-	for _, item := range items {
-		if dialectName == dialect.Postgres && len(item.To) > maxNameLength {
-			fmt.Fprintf(&cut, " PostgreSQL cuts the new name to %q.", strings.ToValidUTF8(item.To[:maxNameLength], ""))
-		}
-	}
-
-	return fmt.Errorf("a change that did not end has renamed a %s, but it has neither the old name nor the new one: %s.%s "+
-		"Look for its content in the database and give it the old name", items[0].Type, db.DescribeRenames(items), cut.String())
+func missing(items []*db.RenameItem) error {
+	return fmt.Errorf("a change that did not end has renamed a %s, but it has neither the old name nor the new one: %s. "+
+		"Look for its content in the database and give it the old name", items[0].Type, db.DescribeRenames(items))
 }
 
 // undoPlan does what the groups need to get their old names back.
@@ -87,6 +82,7 @@ type undoPlan struct {
 
 	groups  []*renameGroup
 	changes []atlasSchema.Change
+	used    map[string]bool // names of tables that are set aside
 }
 
 func (u *undoPlan) run(changes *db.Changes, unclear []*db.RenameItem) error {
@@ -114,7 +110,7 @@ func (u *undoPlan) run(changes *db.Changes, unclear []*db.RenameItem) error {
 		}
 		for _, item := range undone {
 			back := []*db.RenameItem{{From: item.To, To: item.From, SchemaNamespace: item.SchemaNamespace}}
-			u.managed.rename(utils.If(item.Type == "table", &db.Changes{RenameTables: back}, &db.Changes{RenameFields: back}))
+			u.managed.rename(utils.If(item.Type == "table", &db.Changes{RenameTables: back}, &db.Changes{RenameFields: back}), true)
 		}
 		u.managed.warnf("these renames of a change that did not end were undone: %s", db.DescribeRenames(undone))
 	}
@@ -141,9 +137,10 @@ func (u *undoPlan) execute() (untouched bool, err error) {
 	}
 	driver, statements := u.managed.driver, utils.Map(plan.Changes, func(c *atlasMigrate.Change) string { return c.Cmd })
 	done, err := execInTx(u.ctx, driver, statements)
-	if isMySQL := driver.Dialect() == dialect.MySQL; err == nil || isMySQL && done == len(statements) {
-		return false, nil // MySQL has already committed every statement.
-	} else if isMySQL {
+	if err == nil {
+		return false, nil
+	}
+	if driver.Dialect() == dialect.MySQL {
 		return done == 0 && isAlive(u.ctx, driver), err // The names show what was done.
 	}
 
@@ -158,7 +155,7 @@ func (u *undoPlan) setAsideCreated() error {
 		for _, name := range g.created {
 			if g.isTable() {
 				table := u.table(name)
-				aside, err := unusedTableName(u.ctx, u.managed.atlas, name)
+				aside, err := unusedTableName(u.ctx, u.managed.atlas, name, u.used)
 				if err != nil {
 					return err
 				}
@@ -228,15 +225,15 @@ func (u *undoPlan) replace(table *atlasSchema.Table, old, column *atlasSchema.Co
 }
 
 func unusedColumnName(table *atlasSchema.Table, name string, used map[string]bool) string {
-	return unusedName(name, func(candidate string) bool {
+	return unusedName(name, "_old_", func(candidate string) bool {
 		_, ok := table.Column(candidate)
 		return ok || used[table.Name+"."+candidate]
 	})
 }
 
-func unusedName(name string, isUsed func(string) bool) string {
+func unusedName(name, suffix string, isUsed func(string) bool) string {
 	for i := 1; ; i++ {
-		if candidate := shortName(name, fmt.Sprintf("_old_%d", i)); !isUsed(candidate) {
+		if candidate := shortName(name, fmt.Sprintf("%s%d", suffix, i)); !isUsed(candidate) {
 			return candidate
 		}
 	}

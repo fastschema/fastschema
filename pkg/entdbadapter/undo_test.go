@@ -2,11 +2,14 @@ package entdbadapter
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
+	atlasMigrate "ariga.io/atlas/sql/migrate"
 	atlasSchema "ariga.io/atlas/sql/schema"
-	"entgo.io/ent/dialect"
+	entSchema "entgo.io/ent/dialect/sql/schema"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/logger"
 	"github.com/fastschema/fastschema/pkg/utils"
@@ -21,7 +24,7 @@ func TestUndoRenames(t *testing.T) {
 		return &db.RenameItem{Type: "column", SchemaNamespace: table, From: from, To: to}
 	}
 	chain := []*db.RenameItem{column("n", "b", "c"), column("n", "a", "b")}
-	circle := []*db.RenameItem{column("n", "a", "a__renaming"), column("n", "b", "a"), column("n", "a__renaming", "b")}
+	circle := []*db.RenameItem{column("n", "a", "a__renaming_1"), column("n", "b", "a"), column("n", "a__renaming_1", "b")}
 	noteToMemo := []*db.RenameItem{column("notes", "title", "headline"), table("notes", "memos")}
 
 	for _, tt := range []struct {
@@ -118,19 +121,19 @@ func TestUndoRenames(t *testing.T) {
 			expected: []string{"ALTER TABLE `n` RENAME COLUMN `b` TO `a`", "ALTER TABLE `n` RENAME COLUMN `c` TO `b`"},
 		},
 		{
-			name: "the first of a circle was done", exists: []string{"n (a__renaming, b)"}, planned: circle, part: true,
-			expected: []string{"ALTER TABLE `n` RENAME COLUMN `a__renaming` TO `a`"},
+			name: "the first of a circle was done", exists: []string{"n (a__renaming_1, b)"}, planned: circle, part: true,
+			expected: []string{"ALTER TABLE `n` RENAME COLUMN `a__renaming_1` TO `a`"},
 		},
 		{
-			name: "two of a circle were done", exists: []string{"n (a__renaming, a)"}, planned: circle, part: true,
-			expected: []string{"ALTER TABLE `n` RENAME COLUMN `a` TO `b`", "ALTER TABLE `n` RENAME COLUMN `a__renaming` TO `a`"},
+			name: "two of a circle were done", exists: []string{"n (a__renaming_1, a)"}, planned: circle, part: true,
+			expected: []string{"ALTER TABLE `n` RENAME COLUMN `a` TO `b`", "ALTER TABLE `n` RENAME COLUMN `a__renaming_1` TO `a`"},
 		},
 		{
 			name: "a circle was done", exists: []string{"n (a, b)"}, planned: circle,
 			expected: []string{
-				"ALTER TABLE `n` RENAME COLUMN `b` TO `a__renaming`",
+				"ALTER TABLE `n` RENAME COLUMN `b` TO `a__renaming_1`",
 				"ALTER TABLE `n` RENAME COLUMN `a` TO `b`",
-				"ALTER TABLE `n` RENAME COLUMN `a__renaming` TO `a`",
+				"ALTER TABLE `n` RENAME COLUMN `a__renaming_1` TO `a`",
 			},
 		},
 		{
@@ -164,11 +167,11 @@ func TestUndoRenames(t *testing.T) {
 			reader := &renameReader{ctx: t.Context(), managed: managed, anyCase: tt.anyCase}
 			groups, err := reader.read(db.RenameState{Planned: tt.planned, Renamed: !tt.part})
 			require.NoError(t, err)
-			plan := &undoPlan{renameReader: reader, groups: groups}
+			plan := &undoPlan{renameReader: reader, groups: groups, used: map[string]bool{}}
 			unclear := []*db.RenameItem{}
 			for _, g := range groups {
 				if g.missing {
-					err = missing(dialect.SQLite, g.items)
+					err = missing(g.items)
 				}
 				if g.unclear {
 					unclear = append(unclear, g.items...)
@@ -207,13 +210,6 @@ func TestTableInAnyCase(t *testing.T) {
 		assert.Same(t, table, reader.table(stored), value)
 		assert.Equal(t, value != 0, reader.table("mEmos") == table, value)
 	}
-}
-
-func TestMissingNameThatWasCut(t *testing.T) {
-	long := strings.Repeat("abcdefghij", 7)
-	item := &db.RenameItem{Type: "table", From: "notes", To: long}
-	assert.ErrorContains(t, missing(dialect.Postgres, []*db.RenameItem{item}), `cuts the new name to "`+long[:63]+`"`)
-	assert.NotContains(t, missing(dialect.MySQL, []*db.RenameItem{item}).Error(), "cuts")
 }
 
 // renameLog collects what a migration tells about its renames.
@@ -313,4 +309,104 @@ func TestImpossibleRenames(t *testing.T) {
 	assert.Equal(t, []string{"before " + names, "after "}, log.calls)
 	_, err = client.DB().Exec("SELECT title FROM notes")
 	assert.NoError(t, err)
+}
+
+// The rows are saved at the end of a migration. If it did not get that far, they still have the
+// old names, and moving them would give the types to other columns.
+func TestRowsOfRenamedColumns(t *testing.T) {
+	const planned = "a>a__renaming_1 b>a a__renaming_1>b"
+	chain, circle := "b>c a>b", "a>b b>a"
+	for name, tt := range map[string]struct {
+		columns, renames, earlier string
+		renamed, undo             bool
+		rows, expected            string
+	}{
+		"chain":                             {columns: "a b", renames: chain, rows: "a:1 b:2", expected: "b:1 c:2"},
+		"exchange":                          {columns: "a b", renames: circle, rows: "a:1 b:2", expected: "a:2 b:1"},
+		"completed chain":                   {columns: "b c", renames: chain, earlier: chain, renamed: true, rows: "a:1 b:2", expected: "b:1 c:2"},
+		"completed chain, saved":            {columns: "b c", renames: chain, earlier: chain, renamed: true, rows: "b:1 c:2", expected: "b:1 c:2"},
+		"completed exchange":                {columns: "a b", renames: circle, earlier: planned, renamed: true, rows: "a:1 b:2", expected: "a:2 b:1"},
+		"a part of an exchange, done again": {columns: "a a__renaming_1", renames: circle, earlier: planned, rows: "a:1 b:2", expected: "a:2 b:1"},
+		"a part of an exchange, undone":     {columns: "a a__renaming_1", earlier: planned, undo: true, rows: "a:1 b:2", expected: "a:1 b:2"},
+		"undone chain":                      {columns: "b c", earlier: chain, renamed: true, undo: true, rows: "a:1 b:2", expected: "a:1 b:2"},
+		"undone chain, saved":               {columns: "b c", earlier: chain, renamed: true, undo: true, rows: "b:1 c:2", expected: "a:1 b:2"},
+		"undone exchange, saved":            {columns: "a b", earlier: planned, renamed: true, undo: true, rows: "a:2 b:1", expected: "a:1 b:2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			items := func(text string) []*db.RenameItem {
+				items := renames(text)
+				for _, item := range items {
+					item.Type, item.SchemaNamespace = "column", "n"
+				}
+				return items
+			}
+			rows := func(text string) map[managedKey]string {
+				rows := map[managedKey]string{}
+				for _, row := range strings.Fields(text) {
+					column, definition, _ := strings.Cut(row, ":")
+					rows[managedKey{"n", managedColumn, column}] = definition
+				}
+				return rows
+			}
+			client, err := NewTestClient(t.TempDir(), createSchemaBuilder())
+			require.NoError(t, err)
+			defer client.Close()
+			_, err = client.DB().Exec("CREATE TABLE n (" + strings.ReplaceAll(tt.columns, " ", ", ") + ")")
+			require.NoError(t, err)
+			log := logger.CreateMockLogger(true)
+			managed := &managedObjects{
+				config: &db.Config{Logger: log}, driver: client.(*Adapter).driver, rows: rows(tt.rows),
+				atlas: utils.Must(getAtlasMigrateDriver(client.Dialect(), client.DB())),
+			}
+			changes := &db.Changes{
+				RenameFields: items(tt.renames), Undo: tt.undo, RemovedJunctions: []string{"links"},
+				Earlier: db.RenameState{Planned: items(tt.earlier), Renamed: tt.renamed},
+			}
+			var removed []string
+			require.NoError(t, managed.renameAndCreate(t.Context(), changes, nil, func(changes *db.Changes) ([]atlasSchema.Change, []string, error) {
+				removed = changes.RemovedJunctions
+				return nil, nil, nil
+			}, func([]*atlasMigrate.Change) error { return nil }))
+			assert.Equal(t, rows(tt.expected), managed.rows)
+			assert.Equal(t, name == "completed exchange", strings.Contains(fmt.Sprint(log.Messages), "are kept"), "an older version finds the same names")
+			// Another relation can have created a table with the name after the renames.
+			assert.Equal(t, tt.renamed && !tt.undo, removed == nil, "the junction tables were set aside before")
+		})
+	}
+}
+
+// The names stay different after PostgreSQL has cut them, and their letters whole.
+func TestUnusedLongNames(t *testing.T) {
+	letters := "x" + strings.Repeat("\u1ed3", 20)
+	table := &atlasSchema.Table{Name: "n"}
+	for range 2 {
+		name := unusedColumnName(table, letters, nil)
+		assert.True(t, utf8.ValidString(name) && len(name) <= maxNameLength, name)
+		table.Columns = append(table.Columns, &atlasSchema.Column{Name: name})
+	}
+	assert.NotEqual(t, table.Columns[0].Name, table.Columns[1].Name)
+
+	long := strings.Repeat("x", 60)
+	changes := &db.Changes{RenameFields: renames(long + "a>" + long + "b " + long + "b>" + long + "a " + long + "c>" + long + "d " + long + "d>" + long + "c")}
+	names := []string{}
+	for _, item := range orderRenames(changes).RenameFields {
+		names = append(names, item.To)
+	}
+	assert.Len(t, utils.Unique(names), 6)
+
+	client, err := NewTestClient(t.TempDir(), createSchemaBuilder())
+	require.NoError(t, err)
+	defer client.Close()
+	atlas, used := utils.Must(getAtlasMigrateDriver(client.Dialect(), client.DB())), map[string]bool{}
+	for _, name := range []string{long + "a", long + "b"} {
+		_, err := unusedTableName(t.Context(), atlas, name, used)
+		require.NoError(t, err)
+	}
+	assert.Len(t, used, 2)
+
+	tables := []*entSchema.Table{entSchema.NewTable(long + "1234"), entSchema.NewTable(long + "1235")}
+	assert.ErrorContains(t, checkNames(tables), "are the same")
+	tables[1] = entSchema.NewTable("n").AddColumn(&entSchema.Column{Name: long + "1234"}).AddColumn(&entSchema.Column{Name: long + "123"})
+	assert.ErrorContains(t, checkNames(tables), "are the same")
+	assert.NoError(t, checkNames(tables[:1]))
 }

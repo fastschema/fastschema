@@ -75,6 +75,22 @@ func (c content) exec(statement string) error {
 	return nil
 }
 
+// PostgreSQL cuts the names.
+func (c content) execWithShortNames(statement string) error {
+	part := strings.Split(statement, "|")
+	for i := range part {
+		part[i] = part[i][:min(len(part[i]), maxNameLength)]
+	}
+	_, exists := c[part[1]]
+	if part[0] == "add column" {
+		_, exists = c[part[1]][part[2]]
+	}
+	if exists && strings.HasPrefix(part[0], "add") {
+		return errors.New("it exists")
+	}
+	return c.exec(strings.Join(part, "|"))
+}
+
 type fault int
 
 const (
@@ -82,7 +98,7 @@ const (
 	executed                 // the connection is lost before the answer
 	killed                   // the process, after the statement
 	notExecuted              // the connection is lost before the statement
-	contextEnds              // before the statement
+	contextEnds              // after the statement
 	faults
 )
 
@@ -94,23 +110,24 @@ type run struct {
 	faults map[int]fault // by the number of the step
 	steps  int
 	cancel context.CancelFunc
-	dead   bool // the connection
+	dead   bool      // the connection
+	open   *memoryTx // it was given up, but not rolled back
 }
 
 // step does something in the database or the store with the next fault.
 func (r *run) step(ctx context.Context, do func() error) error {
 	found, ok := r.faults[r.steps]
 	r.steps++
-	if ok && found == contextEnds {
-		r.cancel()
-	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if !ok || found == contextEnds {
+	if !ok {
 		return do()
 	}
 	switch found {
+	case contextEnds:
+		defer r.cancel()
+		return do()
 	case killed:
 		_ = do()
 		panic(errKilled)
@@ -177,7 +194,13 @@ func (d memoryDriver) Tx(ctx context.Context) (dialect.Tx, error) {
 	if ctx.Err() != nil || d.dead {
 		return nil, errors.New("no transaction")
 	}
-	return &memoryTx{memoryDriver: d, ctx: ctx, tables: d.world.tables.clone()}, nil
+	return beginTx(ctx, func(ctx context.Context) (dialect.Tx, error) {
+		tables := d.world.tables.clone()
+		if d.open != nil {
+			tables = d.open.tables // PostgreSQL has only a warning for this BEGIN.
+		}
+		return &memoryTx{memoryDriver: d, ctx: ctx, tables: tables}, nil
+	})
 }
 
 type memoryTx struct {
@@ -191,11 +214,15 @@ func (tx *memoryTx) Exec(ctx context.Context, statement string, _, _ any) error 
 		if tx.Dialect() == dialect.MySQL {
 			return tx.world.tables.exec(statement)
 		}
-		return tx.tables.exec(statement)
+		return tx.tables.execWithShortNames(statement)
 	})
 }
 
+// Commit does nothing if the context has ended, as in database/sql. The rollback comes later.
 func (tx *memoryTx) Commit() error {
+	if tx.ctx.Err() != nil && tx.Dialect() != dialect.MySQL {
+		tx.open = tx
+	}
 	return tx.query(tx.ctx, func() error {
 		if tx.Dialect() != dialect.MySQL {
 			tx.world.tables = tx.tables
@@ -263,6 +290,7 @@ type changeCase struct {
 	new      map[string][]string
 	newNames map[string]string // of the columns, with their tables
 	circle   bool
+	tooLong  bool // PostgreSQL cannot create it, because it exists with a shorter name
 	reuse    bool // of old names
 }
 
@@ -355,7 +383,7 @@ func (w *world) migrate(c *changeCase, stored bool, found map[int]fault) (r *run
 	junctions := func(changes *db.Changes) (plan []atlasSchema.Change, names []string, err error) {
 		for _, name := range changes.RemovedJunctions {
 			if w.tables[name] != nil {
-				aside, err := unusedTableName(ctx, managed.atlas, name)
+				aside, err := unusedTableName(ctx, managed.atlas, name, map[string]bool{})
 				if err != nil {
 					return nil, nil, err
 				}
@@ -686,6 +714,10 @@ func changeCases() []*changeCase {
 	remove("-b", "a>b", "", "n.a")
 	remove("-c", "a>b b>c", "", "n.a")
 	remove("-d", "a>b b>a c>d", "", "")
+	for _, long := range []string{strings.Repeat("x", 70), strings.Repeat("\u1ed3", 25)} {
+		add("a>"+long, "", "", "").tooLong = true
+		add("", "n>"+long, "", "").tooLong = true
+	}
 	add("", "", "links", "")
 	add("", "", "links", "links")
 	add("", "n>links", "links", "")
@@ -739,7 +771,7 @@ func TestEveryStateOfARename(t *testing.T) {
 				again := after.clone("sent again")
 				again.process, again.ended = "changing", false
 				again, _, err := again.next(c, nil)
-				require.NoError(t, err)
+				require.Equal(t, c.tooLong && again.dialect == dialect.Postgres, err != nil, err)
 				again.rough = false
 				require.Empty(t, again.check(c, after, original), "%s\n%s", after.path, again.key())
 			}
@@ -758,7 +790,7 @@ func TestEveryFailureWithFiles(t *testing.T) {
 			}
 			after.process, after.older = "old", true
 			// MySQL cannot give a name back that the change has used again.
-			after.rough = len(found) > 1 || c.reuse && first.dialect == dialect.MySQL
+			after.rough = len(found) > 1 || len(found) == 1 && c.tooLong || c.reuse && first.dialect == dialect.MySQL
 			for _, f := range found {
 				after.rough = after.rough || f != refused && f != contextEnds
 			}

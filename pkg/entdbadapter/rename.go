@@ -5,32 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	atlasMigrate "ariga.io/atlas/sql/migrate"
 	atlasSchema "ariga.io/atlas/sql/schema"
 	"entgo.io/ent/dialect"
 	entSql "entgo.io/ent/dialect/sql"
+	entSchema "entgo.io/ent/dialect/sql/schema"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/pkg/utils"
 )
-
-// planRenames returns the plan that applies the first changes, and then renames
-// columns and tables. It is nil if there is nothing to do. A column that already has
-// the new name is skipped.
-func planRenames(
-	ctx context.Context,
-	managed *managedObjects,
-	changes *db.Changes,
-	first ...atlasSchema.Change,
-) (*atlasMigrate.Plan, error) {
-	plan, err := renameChanges(ctx, managed, changes, first...)
-	if err != nil || len(plan) == 0 {
-		return nil, err
-	}
-
-	return planChanges(ctx, managed.atlas, plan)
-}
 
 // orderRenames returns the changes with every rename after the one that frees its new name.
 // The columns of a circle, such as two that exchange their names, need another name between.
@@ -55,7 +38,11 @@ func orderRenames(changes *db.Changes) *db.Changes {
 			}
 			next = frees(waiting[0])
 			aside, last := *waiting[next], *waiting[next]
-			aside.To = shortName(aside.From, betweenSuffix)
+			aside.To = unusedName(aside.From, "__renaming_", func(name string) bool {
+				return slices.ContainsFunc(slices.Concat(items, ordered), func(other *db.RenameItem) bool {
+					return other.SchemaNamespace == aside.SchemaNamespace && (other.From == name || other.To == name)
+				})
+			})
 			last.From = aside.To
 			ordered, waiting[next] = append(ordered, &aside), &last
 		}
@@ -74,9 +61,56 @@ func orderRenames(changes *db.Changes) *db.Changes {
 	return &sorted
 }
 
-const betweenSuffix = "__renaming"
+// isBetween reports whether the new name is only needed until a later rename of a circle.
+func isBetween(items []*db.RenameItem, at int) bool {
+	return items[at].From != items[at].To && slices.ContainsFunc(items[at+1:], func(later *db.RenameItem) bool {
+		return later.From == items[at].To && later.From != later.To && later.SchemaNamespace == items[at].SchemaNamespace
+	})
+}
 
-func isBetween(name string) bool { return strings.HasSuffix(name, betweenSuffix) }
+// storedNames returns the changes with the names as PostgreSQL stores them. It cuts long ones,
+// and only with these names, the database can tell later what was done.
+func storedNames(changes *db.Changes) *db.Changes {
+	cut := func(items []*db.RenameItem) []*db.RenameItem {
+		return utils.Map(items, func(item *db.RenameItem) *db.RenameItem {
+			stored := *item
+			stored.From, stored.To, stored.SchemaNamespace = cutName(item.From), cutName(item.To), cutName(item.SchemaNamespace)
+			return &stored
+		})
+	}
+	stored := *changes
+	stored.RenameTables, stored.RenameFields = cut(changes.RenameTables), cut(changes.RenameFields)
+	stored.RemovedColumns = cut(changes.RemovedColumns)
+
+	return &stored
+}
+
+func cutName(name string) string { return shortName(name, "") }
+
+// checkNames refuses names of the schemas that are the same after PostgreSQL has cut them.
+func checkNames(tables []*entSchema.Table) error {
+	names := map[string]string{}
+	check := func(table, name string) error {
+		key := table + "." + cutName(name)
+		if other, ok := names[key]; ok && other != name {
+			return fmt.Errorf("PostgreSQL cuts names to %d bytes, and then %q and %q are the same", maxNameLength, other, name)
+		}
+		names[key] = name
+		return nil
+	}
+	for _, table := range tables {
+		if err := check("", table.Name); err != nil {
+			return err
+		}
+		for _, column := range table.Columns {
+			if err := check(table.Name, column.Name); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
 
 // renameChanges refuses what the database would refuse, because MySQL cannot undo the
 // statements before that at once, and renameGroup relies on it.
@@ -108,7 +142,8 @@ func renameChanges(
 		used[item.To], unused[item.From] = true, true
 	}
 
-	for _, c := range changes.RenameFields {
+	for i, c := range changes.RenameFields {
+		between := isBetween(changes.RenameFields, i)
 		table, ok := current.Table(c.SchemaNamespace)
 		if !ok {
 			return nil, fmt.Errorf("rename_column: table %s not found", c.SchemaNamespace)
@@ -126,7 +161,7 @@ func renameChanges(
 		}
 
 		if _, ok := table.Column(c.To); ok && !unused[table.Name+"."+c.To] {
-			if isBetween(c.To) {
+			if between {
 				return nil, fmt.Errorf("rename_column: column %s.%s is left over from another change", c.SchemaNamespace, c.To)
 			}
 			continue
@@ -141,7 +176,7 @@ func renameChanges(
 
 		to := *from
 		to.Name = c.To
-		if isBetween(c.To) {
+		if between {
 			table.Columns = append(table.Columns, &to) // for the last rename of the circle
 		}
 		plan = append(plan, &atlasSchema.ModifyTable{

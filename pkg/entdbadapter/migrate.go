@@ -104,6 +104,12 @@ func (m *managedObjects) renameAndCreate(
 	junctions func(changes *db.Changes) ([]atlasSchema.Change, []string, error),
 	create func(renames []*atlasMigrate.Change) error,
 ) error {
+	if m.driver.Dialect() == entDialect.Postgres {
+		if err := checkNames(tables); err != nil {
+			return err
+		}
+		changes = storedNames(changes)
+	}
 	log := changes.Renames
 	renamed, unclear, err := m.finishEarlier(ctx, changes, tables)
 	if err != nil {
@@ -157,7 +163,7 @@ func (m *managedObjects) renameAndCreate(
 	}
 	m.forget(oldJunctions)
 	m.setAsideColumns(changes, items)
-	m.rename(changes)
+	m.rename(changes, renamed)
 	if log != nil && len(items) > 0 && len(unclear) == 0 {
 		if err := log.After(db.RenameState{Planned: items, Renamed: true}); err != nil {
 			return err
@@ -246,13 +252,13 @@ func (d *Adapter) diff(
 	if err != nil {
 		return err
 	}
-	renames, err := planRenames(ctx, managed, &db.Changes{}, oldJunctions...)
-	if err != nil {
-		return err
+	if len(oldJunctions) > 0 {
+		if formatter.first, err = planChanges(ctx, atlasDriver, oldJunctions); err != nil {
+			return err
+		}
 	}
 	managed.forget(oldJunctionNames)
 	managed.ignored = oldJunctionNames
-	formatter.first = renames
 	formatter.triggers, err = loadTriggers(ctx, driver.Dialect(), conn)
 	if err != nil {
 		return err
