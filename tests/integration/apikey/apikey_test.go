@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -23,37 +24,28 @@ import (
 
 type createClient func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient
 
+func TestMain(m *testing.M) { os.Exit(h.Run(m)) }
+
 func TestSQLite(t *testing.T) {
 	testUpgrade(t, func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient {
 		return h.NewSQLiteClient(t, "sqlite", filepath.Join(t.TempDir(), "apikey.db"), migrationDir, sb)
 	})
 }
 
-func TestMySQL(t *testing.T) {
-	for _, cfg := range h.MysqlConfigs {
-		t.Run(cfg.Name, func(t *testing.T) {
-			testUpgrade(t, func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient {
-				return h.NewMySQLClient(t, cfg, sb, migrationDir)
-			})
-		})
-	}
-}
+func TestMySQL(t *testing.T) { testServers(t, h.MysqlConfigs) }
 
-func TestPostgres(t *testing.T) {
-	for _, cfg := range h.PostgresConfigs {
-		t.Run(cfg.Name, func(t *testing.T) {
-			testUpgrade(t, func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient {
-				return h.NewPostgresClient(t, cfg, sb, migrationDir)
-			})
+func TestPostgres(t *testing.T) { testServers(t, h.PostgresConfigs) }
+
+func testServers(t *testing.T, servers []h.DBConfig) {
+	h.OnServers(t, servers, func(t *testing.T, server h.DBConfig) {
+		testUpgrade(t, func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient {
+			return h.NewClient(t, server, sb, migrationDir)
 		})
-	}
+	})
 }
 
 // testUpgrade starts the app with a database that has no table for the keys yet.
 func testUpgrade(t *testing.T, create createClient) {
-	for _, name := range []string{"MAIL", "AUTH", "STORAGE", "APP_DIR", "DB_DRIVER", "DB_MIGRATION_MODE"} {
-		t.Setenv(name, "")
-	}
 	withoutKeys := u.Filter(fs.SystemSchemaTypes, func(s any) bool { _, isKey := s.(fs.APIKey); return !isKey })
 	require.Len(t, withoutKeys, len(fs.SystemSchemaTypes)-1)
 	dir := t.TempDir()

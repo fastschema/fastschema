@@ -67,42 +67,40 @@ func testLimitedSums(t *testing.T, client h.DBClient) {
 
 // Without the strict mode, MySQL stores another value instead of an error.
 func TestLimitedSumsWithoutStrictMode(t *testing.T) {
-	for _, config := range h.MysqlConfigs {
-		t.Run(config.Name, func(t *testing.T) {
-			client := h.NewMySQLClient(t, config, newBuilder(t), migrations(t)).C
-			// The mode belongs to the connection of the transaction.
-			tx := u.Must(client.Tx(h.Ctx()))
-			defer func() {
-				_, _ = tx.Exec(h.Ctx(), "SET SESSION sql_mode = DEFAULT")
-				_ = tx.Rollback()
-			}()
-			u.Must(tx.Exec(h.Ctx(), "SET SESSION sql_mode = ''"))
-			model := u.Must(tx.Model("item"))
-			for _, test := range []struct {
-				field         string
-				start, amount any
-				isRefused     bool
-			}{
-				{"done", true, 1, true}, {"done", false, -1, true}, {"done", true, 100, true}, {"done", true, -999, true}, {"done", true, -1000, true},
-				{"done", true, -1, false}, {"done", nil, 1, false},
-				{"part", 3e38, 3e38, true}, {"part", 1.5, 1.5, false}, {"ratio", 1.7e308, 1.7e308, true}, {"ratio", 1.5, 1.5, false},
-			} {
-				msg := fmt.Sprintf("%s %v + %v", test.field, test.start, test.amount)
-				id := u.Must(model.Create(h.Ctx(), entity.New().Set("title", "sums").Set(test.field, test.start)))
-				read := func() any { return u.Must(model.Query(db.EQ("id", id)).First(h.Ctx())).Get(test.field) }
-				before := read()
-				_, err := model.Mutation().Where(db.EQ("id", id)).
-					Update(h.Ctx(), entity.New().Set("$add", entity.New().Set(test.field, test.amount)))
-				if test.isRefused {
-					assertRefused(t, err, test.field, msg)
-					assert.Equal(t, before, read(), msg)
-				} else {
-					assert.NoError(t, err, msg)
-					assert.NotEqual(t, before, read(), msg)
-				}
+	h.OnServers(t, h.MysqlConfigs, func(t *testing.T, server h.DBConfig) {
+		client := h.NewMySQLClient(t, server, newBuilder(t, dialect.MySQL), migrations(t)).C
+		// The mode belongs to the connection of the transaction.
+		tx := u.Must(client.Tx(h.Ctx()))
+		defer func() {
+			_, _ = tx.Exec(h.Ctx(), "SET SESSION sql_mode = DEFAULT")
+			_ = tx.Rollback()
+		}()
+		u.Must(tx.Exec(h.Ctx(), "SET SESSION sql_mode = ''"))
+		model := u.Must(tx.Model("item"))
+		for _, test := range []struct {
+			field         string
+			start, amount any
+			isRefused     bool
+		}{
+			{"done", true, 1, true}, {"done", false, -1, true}, {"done", true, 100, true}, {"done", true, -999, true}, {"done", true, -1000, true},
+			{"done", true, -1, false}, {"done", nil, 1, false},
+			{"part", 3e38, 3e38, true}, {"part", 1.5, 1.5, false}, {"ratio", 1.7e308, 1.7e308, true}, {"ratio", 1.5, 1.5, false},
+		} {
+			msg := fmt.Sprintf("%s %v + %v", test.field, test.start, test.amount)
+			id := u.Must(model.Create(h.Ctx(), entity.New().Set("title", "sums").Set(test.field, test.start)))
+			read := func() any { return u.Must(model.Query(db.EQ("id", id)).First(h.Ctx())).Get(test.field) }
+			before := read()
+			_, err := model.Mutation().Where(db.EQ("id", id)).
+				Update(h.Ctx(), entity.New().Set("$add", entity.New().Set(test.field, test.amount)))
+			if test.isRefused {
+				assertRefused(t, err, test.field, msg)
+				assert.Equal(t, before, read(), msg)
+			} else {
+				assert.NoError(t, err, msg)
+				assert.NotEqual(t, before, read(), msg)
 			}
-		})
-	}
+		}
+	})
 }
 
 // MySQL names the table and the column in its error.
@@ -116,27 +114,25 @@ func TestErrorOfSumsNamesTheField(t *testing.T) {
 		return u.Must(schema.NewBuilderFromDir(dir))
 	}
 	start := map[string]any{"hits": int64(math.MaxInt64), "total": int64(math.MaxInt64), "done": true, "small": 127, "part": 3e38}
-	for _, config := range h.MysqlConfigs {
-		t.Run(config.Name, func(t *testing.T) {
-			model := u.Must(h.NewMySQLClient(t, config, newHits(), migrations(t)).C.Model("hit"))
-			for field, value := range start {
-				id := u.Must(model.Create(h.Ctx(), entity.New().Set("title", "a").Set(field, value)))
-				add := entity.New()
-				for other := range start {
-					add.Set(other, u.If[any](other == "done" || other == field, 1, 0))
-				}
-				if field == "part" {
-					add.Set(field, 3e38)
-				}
-				if field != "done" {
-					add.Set("done", 1)
-				}
-				_, err := model.Mutation().Where(db.EQ("id", id)).Update(h.Ctx(), entity.New().Set("$add", add))
-				assertRefused(t, err, field)
-				var data *schema.ValidationError
-				require.ErrorAs(t, schema.AsValidationError(err), &data)
-				assert.Len(t, data.Fields, 1, field)
+	h.OnServers(t, h.MysqlConfigs, func(t *testing.T, server h.DBConfig) {
+		model := u.Must(h.NewMySQLClient(t, server, newHits(), migrations(t)).C.Model("hit"))
+		for field, value := range start {
+			id := u.Must(model.Create(h.Ctx(), entity.New().Set("title", "a").Set(field, value)))
+			add := entity.New()
+			for other := range start {
+				add.Set(other, u.If[any](other == "done" || other == field, 1, 0))
 			}
-		})
-	}
+			if field == "part" {
+				add.Set(field, 3e38)
+			}
+			if field != "done" {
+				add.Set("done", 1)
+			}
+			_, err := model.Mutation().Where(db.EQ("id", id)).Update(h.Ctx(), entity.New().Set("$add", add))
+			assertRefused(t, err, field)
+			var data *schema.ValidationError
+			require.ErrorAs(t, schema.AsValidationError(err), &data)
+			assert.Len(t, data.Fields, 1, field)
+		}
+	})
 }

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -55,8 +56,7 @@ func testDatabaseDoesNotAnswer(t *testing.T, d *database) {
 // TestShutdownWithoutAnswers checks the complete app: the HTTP server must be stopped, also
 // if every statement of the app hangs.
 func TestShutdownWithoutAnswers(t *testing.T) {
-	forEachServer(t, func(t *testing.T, d *database) {
-		clearEnvs(t)
+	onEachKind(t, func(t *testing.T, d *database) {
 		dir := t.TempDir()
 		plugin := filepath.Join(dir, "data", "plugins", "minute")
 		require.NoError(t, u.MkDirs(plugin))
@@ -104,13 +104,6 @@ func TestShutdownWithoutAnswers(t *testing.T) {
 	})
 }
 
-func clearEnvs(t *testing.T) {
-	t.Helper()
-	for _, name := range []string{"MAIL", "AUTH", "STORAGE", "APP_DIR", "DB_DRIVER", "DB_MIGRATION_MODE"} {
-		t.Setenv(name, "")
-	}
-}
-
 // startServer returns the result of Start, and whether the server still answers.
 func startServer(t *testing.T, app *fastschema.App, port string) (stopped chan error, answers func() bool) {
 	t.Helper()
@@ -125,28 +118,18 @@ func startServer(t *testing.T, app *fastschema.App, port string) (stopped chan e
 	return stopped, answers
 }
 
-// forEachServer runs a test with an empty database of each database server.
-func forEachServer(t *testing.T, test func(t *testing.T, d *database)) {
+// onEachKind runs a test with an empty database of the newest server of each kind. The client
+// has to end the statements, whatever the version of the server is.
+func onEachKind(t *testing.T, test func(t *testing.T, d *database)) {
 	t.Helper()
-	run := func(name string, connect func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient) {
-		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
-			migrationDir := filepath.Join(dir, "data", "migrations")
-			require.NoError(t, u.MkDirs(migrationDir))
-			client := connect(t, u.Must(schema.NewBuilderFromDir(dir, fs.SystemSchemaTypes...)), migrationDir).C
-			test(t, &database{first: client, config: client.Config()})
-		})
-	}
-	for _, cfg := range h.MysqlConfigs {
-		run(cfg.Name, func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient {
-			return h.NewMySQLClient(t, cfg, sb, migrationDir)
-		})
-	}
-	for _, cfg := range h.PostgresConfigs {
-		run(cfg.Name, func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient {
-			return h.NewPostgresClient(t, cfg, sb, migrationDir)
-		})
-	}
+	servers := slices.Concat(h.Newest(h.MysqlConfigs), h.Newest(h.PostgresConfigs))
+	h.OnServers(t, servers, func(t *testing.T, server h.DBConfig) {
+		dir := t.TempDir()
+		migrationDir := filepath.Join(dir, "data", "migrations")
+		require.NoError(t, u.MkDirs(migrationDir))
+		client := h.NewClient(t, server, u.Must(schema.NewBuilderFromDir(dir, fs.SystemSchemaTypes...)), migrationDir).C
+		test(t, &database{first: client, config: client.Config()})
+	})
 }
 
 func freePort(t *testing.T) string {

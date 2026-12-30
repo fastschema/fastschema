@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -27,30 +28,24 @@ import (
 
 type createClient func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient
 
+func TestMain(m *testing.M) { os.Exit(h.Run(m)) }
+
 func TestSQLite(t *testing.T) {
 	testOIDC(t, false, func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient {
 		return h.NewSQLiteClient(t, "sqlite", filepath.Join(t.TempDir(), "oidc.db"), migrationDir, sb)
 	})
 }
 
-func TestMySQL(t *testing.T) {
-	for _, cfg := range h.MysqlConfigs {
-		t.Run(cfg.Name, func(t *testing.T) {
-			testOIDC(t, true, func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient {
-				return h.NewMySQLClient(t, cfg, sb, migrationDir)
-			})
-		})
-	}
-}
+func TestMySQL(t *testing.T) { testServers(t, h.MysqlConfigs, true) }
 
-func TestPostgres(t *testing.T) {
-	for _, cfg := range h.PostgresConfigs {
-		t.Run(cfg.Name, func(t *testing.T) {
-			testOIDC(t, false, func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient {
-				return h.NewPostgresClient(t, cfg, sb, migrationDir)
-			})
+func TestPostgres(t *testing.T) { testServers(t, h.PostgresConfigs, false) }
+
+func testServers(t *testing.T, servers []h.DBConfig, ignoresCase bool) {
+	h.OnServers(t, servers, func(t *testing.T, server h.DBConfig) {
+		testOIDC(t, ignoresCase, func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient {
+			return h.NewClient(t, server, sb, migrationDir)
 		})
-	}
+	})
 }
 
 // ownProvider signs in everyone with the ID that they send, like an app with a provider
@@ -130,9 +125,6 @@ func (i *instance) logs() string {
 
 // testOIDC starts the app with a database of a version without OpenID Connect.
 func testOIDC(t *testing.T, ignoresCase bool, create createClient) {
-	for _, name := range []string{"MAIL", "AUTH", "STORAGE", "APP_DIR", "DB_DRIVER", "DB_MIGRATION_MODE"} {
-		t.Setenv(name, "")
-	}
 	dir := t.TempDir()
 	schemaDir, migrationDir := filepath.Join(dir, "data", "schemas"), filepath.Join(dir, "data", "migrations")
 	require.NoError(t, u.MkDirs(schemaDir, migrationDir))
