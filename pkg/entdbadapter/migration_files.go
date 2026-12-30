@@ -128,9 +128,9 @@ func (d *Adapter) WithMigrationTx(
 	if err != nil {
 		return err
 	}
-	defer releaseMigrationConn(ctx, driver.Dialect(), conn)
+	defer conn.release(ctx)
 
-	if disableForeignKeys && driver.Dialect() == dialect.SQLite {
+	if disableForeignKeys && conn.foreignKeys {
 		if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = off"); err != nil {
 			return err
 		}

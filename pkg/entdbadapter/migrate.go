@@ -34,7 +34,7 @@ func (d *Adapter) Migrate(
 	if err != nil {
 		return err
 	}
-	defer releaseMigrationConn(ctx, driver.Dialect(), conn)
+	defer conn.release(ctx)
 
 	atlasDriver, err := getAtlasMigrateDriver(driver.Dialect(), conn)
 	if err != nil {
@@ -240,7 +240,7 @@ func (d *Adapter) diff(
 	if err != nil {
 		return err
 	}
-	defer releaseMigrationConn(ctx, driver.Dialect(), conn)
+	defer conn.release(ctx)
 
 	atlasDriver, err := getAtlasMigrateDriver(driver.Dialect(), conn)
 	if err != nil {

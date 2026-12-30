@@ -61,14 +61,35 @@ func (tx *migrationTx) Commit() error {
 	return tx.Tx.Commit()
 }
 
-// migrationDriver returns a driver for a migration. Its connection returns to
-// the pool when the driver is closed.
+// migrationConn is the connection of a migration.
+type migrationConn struct {
+	*sql.Conn
+
+	sqlite      bool
+	foreignKeys bool // SQLite checked them before the migration
+}
+
+// release returns the connection to the pool. A plan that failed may have left the setting of
+// sqliteTriggers.keep, and ent cannot turn the foreign keys on again if the context has ended.
+func (c *migrationConn) release(ctx context.Context) {
+	ctx = context.WithoutCancel(ctx)
+	if c.sqlite {
+		_, _ = c.ExecContext(ctx, "PRAGMA legacy_alter_table = off")
+	}
+	if c.foreignKeys {
+		_, _ = c.ExecContext(ctx, "PRAGMA foreign_keys = on")
+	}
+	_ = c.Close()
+}
+
+// migrationDriver returns a driver for a migration, and its connection, which has to be
+// released at the end.
 //
 // A migration needs a connection of its own: for SQLite, ent turns the foreign
 // keys off for a connection and then begins a transaction. With a pool, that can
 // be another connection, on which replacing a table deletes the rows that refer
 // to it.
-func (d *Adapter) migrationDriver(ctx context.Context) (dialect.Driver, *sql.Conn, error) {
+func (d *Adapter) migrationDriver(ctx context.Context) (dialect.Driver, *migrationConn, error) {
 	sqldb := d.sqldb
 	driver := d.driver
 	if debug, ok := driver.(*dialect.DebugDriver); ok {
@@ -78,12 +99,18 @@ func (d *Adapter) migrationDriver(ctx context.Context) (dialect.Driver, *sql.Con
 		sqldb = entDriver.DB()
 	}
 
-	conn, err := sqldb.Conn(ctx)
+	sqlConn, err := sqldb.Conn(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
+	conn := &migrationConn{Conn: sqlConn, sqlite: d.driver.Dialect() == dialect.SQLite}
+	if conn.sqlite {
+		if err := conn.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&conn.foreignKeys); err != nil {
+			return nil, nil, errors.Join(err, conn.Close())
+		}
+	}
 
-	driver = &connDriver{Conn: dialectSql.Conn{ExecQuerier: conn}, conn: conn, dialect: d.driver.Dialect()}
+	driver = &connDriver{Conn: dialectSql.Conn{ExecQuerier: conn}, conn: sqlConn, dialect: d.driver.Dialect()}
 	if d.config.LogQueries {
 		driver = dialect.DebugWithContext(driver, CreateDebugFN(d.config))
 	}
