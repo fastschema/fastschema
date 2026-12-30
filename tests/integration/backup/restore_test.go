@@ -268,3 +268,27 @@ func TestLargestNumber(t *testing.T) {
 		require.ErrorContains(t, err, "the column number of the table items has a number that is too large for the type uint64 (rows: 1)")
 	})
 }
+
+// PostgreSQL would cut such a name, and MySQL refuses it.
+func TestRestoreLongNames(t *testing.T) {
+	t.Parallel()
+	long := "a" + strings.Repeat("_long_name", 7)
+	content := `{"name": "item", "namespace": "items", "label_field": "code", "fields": [
+		{"type": "string", "name": "code", "label": "Code"}, {"type": "string", "name": "` + long + `", "label": "Long"}]}`
+	config := configFor(appDir(t, map[string]string{"item": content}), newDatabase(t, "sqlite"), "files")
+	app := start(t, config)
+	_, err := app.DB().DB().Exec("INSERT INTO items (id, code, " + long + ") VALUES ('" + idA + "', 'a', 'kept')")
+	require.NoError(t, err)
+	file := create(t, config)
+	eachKind2(t, func(t *testing.T, kind string) {
+		target := configFor(appDir(t, nil), newDatabase(t, kind), "files")
+		_, err := fastschema.RestoreBackup(t.Context(), target, file, passphrase)
+		if kind == "sqlite" {
+			require.NoError(t, err)
+			assert.Equal(t, []string{"kept"}, column(t, start(t, target).DB(), "SELECT "+long+" FROM items"))
+			return
+		}
+		require.ErrorContains(t, err, long)
+		assert.Zero(t, tables(t, *target.DBConfig))
+	})
+}

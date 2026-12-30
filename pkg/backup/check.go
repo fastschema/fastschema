@@ -151,3 +151,26 @@ func storedTime(dialectName string, t time.Time) time.Time {
 
 	return t
 }
+
+// maxMySQLName is in characters. PostgreSQL cuts long names, the service of the schemas
+// checks what that means.
+const maxMySQLName = 64
+
+func checkNames(dialectName string, tables []*entdbadapter.StoredTable) error {
+	if dialectName != dialect.MySQL {
+		return nil
+	}
+	for _, table := range tables {
+		names := []string{table.Name}
+		for _, field := range table.Fields {
+			names = append(names, field.Name)
+		}
+		for _, name := range names {
+			if utf8.RuneCountInString(name) > maxMySQLName {
+				return fmt.Errorf("the name %s in the table %s is too long for MySQL, which allows %d characters", name, table.Name, maxMySQLName)
+			}
+		}
+	}
+
+	return nil
+}
