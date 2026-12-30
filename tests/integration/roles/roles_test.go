@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 
@@ -24,49 +26,52 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type createClient func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient
+func TestMain(m *testing.M) { os.Exit(h.Run(m)) }
+
+type createDatabase func(t *testing.T) db.Config
 
 func TestSQLite(t *testing.T) {
-	runTests(t, func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient {
-		return h.NewSQLiteClient(t, "sqlite", filepath.Join(t.TempDir(), "roles.db"), migrationDir, sb)
+	t.Parallel()
+	runTests(t, true, func(t *testing.T) db.Config {
+		return db.Config{Driver: "sqlite", Name: filepath.Join(t.TempDir(), "roles.db")}
 	})
 }
 
-func TestMySQL(t *testing.T) {
-	for _, cfg := range h.MysqlConfigs {
-		t.Run(cfg.Name, func(t *testing.T) {
-			runTests(t, func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient {
-				return h.NewMySQLClient(t, cfg, sb, migrationDir)
-			})
-		})
-	}
+func TestMySQL(t *testing.T) { runOnServers(t, h.MysqlConfigs) }
+
+func TestPostgres(t *testing.T) { runOnServers(t, h.PostgresConfigs) }
+
+func runOnServers(t *testing.T, servers []h.DBConfig) {
+	t.Parallel()
+	h.OnServers(t, servers, func(t *testing.T, server h.DBConfig) {
+		isNewest := slices.Contains(h.Newest(servers), server)
+		runTests(t, isNewest, func(t *testing.T) db.Config { return h.AppDatabase(t, server) })
+	})
 }
 
-func TestPostgres(t *testing.T) {
-	for _, cfg := range h.PostgresConfigs {
-		t.Run(cfg.Name, func(t *testing.T) {
-			runTests(t, func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient {
-				return h.NewPostgresClient(t, cfg, sb, migrationDir)
-			})
-		})
+// runTests runs the tests of what the database does: transactions, locks, foreign keys, times and
+// the comparison of names. The rules for default roles and for values do not depend on its version.
+func runTests(t *testing.T, withRules bool, create createDatabase) {
+	run := func(name string, softDeletes bool, test func(t *testing.T, a *testApp)) {
+		t.Run(name, func(t *testing.T) { test(t, newApp(t, create(t), softDeletes)) })
 	}
-}
-
-func runTests(t *testing.T, create createClient) {
-	t.Run("delete", func(t *testing.T) { testDelete(t, newApp(t, create, false)) })
-	t.Run("soft delete", func(t *testing.T) { testDelete(t, newApp(t, create, true)) })
-	t.Run("failed delete", func(t *testing.T) { testFailedDelete(t, newApp(t, create, false)) })
-	t.Run("default roles", func(t *testing.T) { testDefaultRoles(t, newApp(t, create, false)) })
-	t.Run("flags of default roles", func(t *testing.T) { testDefaultRoleFlags(t, newApp(t, create, false)) })
-	t.Run("root of default roles", func(t *testing.T) { testDefaultRoleRoot(t, newApp(t, create, false)) })
-	t.Run("give root to default roles", func(t *testing.T) { testGiveRoot(t, newApp(t, create, false)) })
-	t.Run("rename default roles", func(t *testing.T) { testRenameDefaultRoles(t, newApp(t, create, false)) })
-	t.Run("values of roles", func(t *testing.T) { testRoleValues(t, newApp(t, create, false)) })
-	t.Run("values of roles with soft delete", func(t *testing.T) { testRoleValues(t, newApp(t, create, true)) })
-	t.Run("names of roles", func(t *testing.T) { testRoleNames(t, newApp(t, create, false)) })
-	t.Run("deletes at the same time", func(t *testing.T) { testConcurrentDeletes(t, newApp(t, create, false)) })
-	t.Run("new permission at the same time", func(t *testing.T) { testNewPermission(t, newApp(t, create, false)) })
-	t.Run("failed update of the cache", func(t *testing.T) { testFailedCacheUpdate(t, newApp(t, create, false)) })
+	run("delete", false, testDelete)
+	run("soft delete", true, testDelete)
+	run("failed delete", false, testFailedDelete)
+	run("deletes at the same time", false, testConcurrentDeletes)
+	run("new permission at the same time", false, testNewPermission)
+	run("names of roles", false, testRoleNames)
+	if !withRules {
+		return
+	}
+	run("default roles", false, testDefaultRoles)
+	run("flags of default roles", false, testDefaultRoleFlags)
+	run("root of default roles", false, testDefaultRoleRoot)
+	run("give root to default roles", false, testGiveRoot)
+	run("rename default roles", false, testRenameDefaultRoles)
+	run("values of roles", false, testRoleValues)
+	run("values of roles with soft delete", true, testRoleValues)
+	run("failed update of the cache", false, testFailedCacheUpdate)
 }
 
 // testApp has the roles "reader", who may list users, and "librarian", who may list files
@@ -82,21 +87,12 @@ type testApp struct {
 	reader, librarian *fs.Role
 }
 
-func newApp(t *testing.T, create createClient, softDeletes bool) *testApp {
+func newApp(t *testing.T, config db.Config, softDeletes bool) *testApp {
 	t.Helper()
-	for _, name := range []string{"MAIL", "AUTH", "STORAGE", "APP_DIR", "DB_DRIVER", "DB_MIGRATION_MODE"} {
-		t.Setenv(name, "")
-	}
-	dir := t.TempDir()
-	migrationDir := filepath.Join(dir, "data", "migrations")
-	require.NoError(t, u.MkDirs(migrationDir))
-	client := create(t, u.Must(schema.NewBuilderFromDir(t.TempDir(), fs.SystemSchemaTypes...)), migrationDir).C
-	config := client.Config().Clone()
-	require.NoError(t, client.Close())
 	config.UseSoftDeletes, config.LogQueries = softDeletes, false
 
 	log := logger.CreateMockLogger(true)
-	app, err := fastschema.New(&fs.Config{Dir: dir, HideResourcesInfo: true, Logger: log, DBConfig: config})
+	app, err := fastschema.New(&fs.Config{Dir: t.TempDir(), HideResourcesInfo: true, Logger: log, DBConfig: &config})
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, app.Shutdown()) })
 	require.NoError(t, toolservice.Setup(t.Context(), app.DB(), log, "admin", "admin@site.local", "password"))
