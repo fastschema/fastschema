@@ -182,6 +182,38 @@ func TestCleanup(t *testing.T) {
 	})
 }
 
+// If a rename of a table is interrupted, its content can be under another name, next to a new table
+// without records. Then the history must still be there when the table gets its name back.
+func TestCleanupOfAnEmptyTable(t *testing.T) {
+	onDatabases(t, func(t *testing.T, d *target) {
+		dir := appDir(t, both)
+		limit := func(c *fs.Config) { c.ContentConfig = &fs.ContentConfig{VersionsMaxAge: 10} }
+		a := d.start(t, dir, limit)
+		id := a.create("note", map[string]any{"title": "a"})
+		a.ok("PUT", "/api/content/note/"+id, map[string]any{"title": "b"})
+		a.exec("ALTER TABLE notes RENAME TO memos")
+		require.NoError(t, a.Shutdown())
+
+		a = d.start(t, dir, limit)
+		require.NoError(t, a.Services().Version().Cleanup(t.Context(), time.Now()))
+		assert.Equal(t, "1 create, 2 update", a.versions("notes", id))
+		a.exec("ALTER TABLE notes RENAME TO notes_empty")
+		a.exec("ALTER TABLE memos RENAME TO notes")
+		assert.Equal(t, "a", a.versionData("/api/content/note/"+id, 1)["title"])
+
+		// A record that was deleted softly is one too.
+		a.exec("UPDATE notes SET deleted_at = '2026-01-02 03:04:05'")
+		require.NoError(t, a.Services().Version().Cleanup(t.Context(), time.Now().AddDate(0, 0, 11)))
+		assert.Equal(t, "2 update", a.versions("notes", id))
+
+		a.exec("DELETE FROM notes")
+		require.NoError(t, a.Services().Version().Cleanup(t.Context(), time.Now()))
+		assert.Equal(t, "2 update", a.versions("notes", id))
+		require.NoError(t, a.Services().Version().Cleanup(t.Context(), time.Now().AddDate(0, 0, 11)))
+		assert.Empty(t, a.versions("notes", id), "too old")
+	})
+}
+
 func TestAdmin(t *testing.T) {
 	onDatabases(t, func(t *testing.T, d *target) {
 		a := d.start(t, appDir(t, both))

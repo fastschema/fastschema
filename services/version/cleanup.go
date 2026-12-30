@@ -9,6 +9,7 @@ import (
 	"entgo.io/ent/dialect/sql"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/entdbadapter"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 )
@@ -32,30 +33,50 @@ func (vs *VersionService) StartCleanup() (stop func()) {
 
 // Cleanup deletes the versions over the limit of the age, except for the newest one of a
 // record, and those of records that were deleted without the app. If a schema does not have
-// versions anymore, its history stays until all of it is older than the limit.
+// versions anymore, its history stays until all of it is older than the limit. The same is true for
+// a table without any record: its content can be under another name after a rename that failed.
 func (vs *VersionService) Cleanup(ctx context.Context, now time.Time) error {
 	client := vs.app.DB()
-	enabled, tables := []*schema.Schema{}, []any{}
-	for _, s := range client.SchemaBuilder().Schemas() {
-		if versionsEnabled(s) {
-			enabled, tables = append(enabled, s), append(tables, tableName(vs.app.DB(), s))
-		}
-	}
+	enabled := utils.Filter(client.SchemaBuilder().Schemas(), versionsEnabled)
 	days := vs.config.MaxAge()
 	// Most apps never have versions, and before the migration there is no table.
 	if len(enabled) == 0 && (days == 0 || !vs.IsReady(ctx)) {
 		return nil
 	}
 
-	errs := []error{}
+	errs, used, tables := []error{}, []*schema.Schema{}, []any{}
+	for _, s := range enabled {
+		isUsed, err := hasRecords(ctx, client, s)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if err != nil || isUsed {
+			tables = append(tables, tableName(client, s))
+		}
+		if isUsed {
+			used = append(used, s)
+		}
+	}
 	if days > 0 {
 		errs = append(errs, vs.store().removeOld(ctx, tables, now.UTC().AddDate(0, 0, -days)))
 	}
-	for _, s := range enabled {
+	for _, s := range used {
 		errs = append(errs, removeOrphans(ctx, client, s))
 	}
 
 	return errors.Join(errs...)
+}
+
+// hasRecords reports whether the table of a schema has a record, also one that was deleted softly.
+func hasRecords(ctx context.Context, client db.Client, s *schema.Schema) (bool, error) {
+	key, build := s.PrimaryField(), sql.Dialect(client.Dialect())
+	if key == nil {
+		return false, nil
+	}
+	table := build.Table(s.Namespace)
+	records, err := entdbadapter.QueryStored(ctx, client, s, build.Select(table.C(key.Name)).From(table).Limit(1))
+
+	return len(records) > 0, err
 }
 
 func (st store) removeOld(ctx context.Context, enabled []any, before time.Time) error {

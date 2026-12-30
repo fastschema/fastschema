@@ -240,10 +240,10 @@ func renamesOf(plan []atlasSchema.Change) []*db.RenameItem {
 }
 
 // warnLeft is for a store that does not keep the renames.
-func (m *managedObjects) warnLeft(renames []*db.RenameItem) {
+func (m *managedObjects) warnLeft(renames []*db.RenameItem, moves *versionMoves) {
 	m.warnf("a change has failed, and it is not known whether its renames were undone: %s. The content can be "+
 		"under the new names, next to empty tables and columns with the old ones. Compare them in the database, and "+
-		"rename the ones with the content back before you restart the app", db.DescribeRenames(renames))
+		"rename the ones with the content back before you restart the app%s", db.DescribeRenames(renames), moves.describeBack(renames))
 }
 
 // applyPlan executes the plan in a transaction. After an error, it reports whether a part of

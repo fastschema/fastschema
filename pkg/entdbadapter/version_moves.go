@@ -14,6 +14,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/utils"
+	"github.com/fastschema/fastschema/schema"
 )
 
 // The versions of records are found by the table of the record, see StoredName. When a table gets another
@@ -27,6 +28,13 @@ type versionMoves struct {
 	// always is true for the tables of schemas with versions. This database may have none
 	// yet, but the one that gets the migration file.
 	always func(table string) bool
+}
+
+// tableHasVersions reports whether the schema of a table has versions.
+func tableHasVersions(dialect string, schemas []*schema.Schema, table string) bool {
+	return slices.ContainsFunc(schemas, func(s *schema.Schema) bool {
+		return s.Versions != nil && StoredName(dialect, s.Namespace) == table
+	})
 }
 
 // versionMoves returns nil if the database has no table for versions, or if no table is renamed.
@@ -105,10 +113,11 @@ func (m *versionMoves) add(plan *atlasMigrate.Plan) {
 	plan.Changes = changes
 }
 
-// back is add for the undo of renames. The versions go first: MySQL commits them together with
-// the rename, so an undo that stops leaves nothing to guess for the next one. If they still
-// have the old name, the migration has stopped before it moved them. The items are the renames by
-// the changes that undo them.
+// back is add for the undo of renames. The versions go first: MySQL commits them right before it
+// runs the rename. If the undo stops there, or MySQL refuses the rename, they have their name back
+// and the table does not, and the next undo only has to rename the table. If they still have the
+// old name, the migration has stopped before it moved them. The items are the renames by the
+// changes that undo them.
 func (m *versionMoves) back(plan *atlasMigrate.Plan, items map[atlasSchema.Change]*db.RenameItem) {
 	if m == nil {
 		return
@@ -173,6 +182,22 @@ func (m *versionMoves) describe() string {
 
 	return fmt.Sprintf(". The versions of the records belong to the name of the table, in the column table_name of %s, which has: %s",
 		fs.ContentVersionTable, strings.Join(names, ", "))
+}
+
+// describeBack says for a warning what to do with the versions if somebody undoes the renames.
+func (m *versionMoves) describeBack(renames []*db.RenameItem) string {
+	if m == nil {
+		return ""
+	}
+	tables := utils.Filter(renames, func(item *db.RenameItem) bool {
+		return item.Type == "table" && (m.tables[item.From] || m.tables[item.To])
+	})
+	if len(tables) == 0 {
+		return ""
+	}
+
+	return fmt.Sprintf(". The versions of the records belong to the name of the table. So the column table_name of %s "+
+		"must have the old name too, also if only the versions have the new one: %s", fs.ContentVersionTable, db.DescribeRenames(tables))
 }
 
 func (m *versionMoves) move(from, to string) *atlasMigrate.Change {

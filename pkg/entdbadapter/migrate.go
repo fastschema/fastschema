@@ -13,7 +13,6 @@ import (
 	entSchema "entgo.io/ent/dialect/sql/schema"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/pkg/utils"
-	"github.com/fastschema/fastschema/schema"
 )
 
 // Migrate changes the database to the schemas of the adapter. Tables and columns
@@ -44,9 +43,7 @@ func (d *Adapter) Migrate(
 
 	managed := loadManagedObjects(ctx, d.config, driver, atlasDriver, disableForeignKeys)
 	managed.hasVersions = func(table string) bool {
-		return slices.ContainsFunc(d.schemaBuilder.Schemas(), func(s *schema.Schema) bool {
-			return s.Versions != nil && StoredName(driver.Dialect(), s.Namespace) == table
-		})
+		return tableHasVersions(driver.Dialect(), d.schemaBuilder.Schemas(), table)
 	}
 	tables := append(slices.Clone(d.tables), appendEntTables...)
 	junctions := func(changes *db.Changes) ([]atlasSchema.Change, []string, error) {
@@ -134,6 +131,7 @@ func (m *managedObjects) renameAndCreate(
 	changes = orderRenames(changes)
 
 	items, plan := changes.Earlier.Planned, &atlasMigrate.Plan{}
+	var moves *versionMoves
 	if renamed && len(first) > 0 {
 		return fmt.Errorf("the names of the removed relations are used again: %s", strings.Join(oldJunctions, ", "))
 	}
@@ -146,8 +144,7 @@ func (m *managedObjects) renameAndCreate(
 			if plan, err = planChanges(ctx, m.atlas, planned); err != nil {
 				return err
 			}
-			moves, err := m.versionMoves(ctx, items)
-			if err != nil {
+			if moves, err = m.versionMoves(ctx, items); err != nil {
 				return err
 			}
 			moves.add(plan)
@@ -159,7 +156,7 @@ func (m *managedObjects) renameAndCreate(
 			if left, err := applyPlan(ctx, m.driver, plan); err != nil {
 				switch {
 				case log == nil && left:
-					m.warnLeft(items)
+					m.warnLeft(items, moves)
 				case log != nil && !left:
 					return errors.Join(err, log.After(db.RenameState{Planned: unclear}))
 				}
@@ -184,7 +181,7 @@ func (m *managedObjects) renameAndCreate(
 	if err := create(plan.Changes); err != nil {
 		if log == nil && len(plan.Changes) > 0 {
 			if e := revertPlan(ctx, m.driver, plan); e != nil {
-				m.warnLeft(items)
+				m.warnLeft(items, moves)
 				err = errors.Join(err, e)
 			}
 		}
