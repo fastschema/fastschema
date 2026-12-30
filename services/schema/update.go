@@ -71,6 +71,12 @@ func (ss *SchemaService) Update(
 		}
 	}
 
+	if err := ss.checkWriteAccess(
+		c, su.currentSchema, updateData.Data, updateData.RenameFields, updateData.RenameTables,
+	); err != nil {
+		return nil, err
+	}
+
 	if err := su.update(); err != nil {
 		// Nothing was changed, so the copy of the schemas is not needed as a backup.
 		if su.newSchemaBuilderDir != "" && !su.applied {
@@ -189,7 +195,9 @@ func (su *SchemaUpdate) findRemovedJunctions() []string {
 			continue
 		}
 
-		if table := f.Relation.JunctionSchema.Namespace; !used[table] {
+		// In an app that has a junction table with the name of a schema, the table of that
+		// schema has its content.
+		if table := f.Relation.JunctionSchema.Namespace; f.Relation.JunctionSchema.IsJunctionSchema && !used[table] {
 			removed = append(removed, table)
 		}
 	}

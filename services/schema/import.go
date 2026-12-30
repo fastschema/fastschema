@@ -50,7 +50,10 @@ func (ss *SchemaService) Import(c fs.Context, _ any) (fs.Map, error) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 
-	for name := range newSchemas {
+	for name, s := range newSchemas {
+		if err := ss.checkWriteAccess(c, nil, s, nil, nil); err != nil {
+			return nil, err
+		}
 		if utils.IsFileExists(ss.app.SchemaBuilder().SchemaFile(name)) {
 			return nil, errors.BadRequest("schema already exists in current system")
 		}

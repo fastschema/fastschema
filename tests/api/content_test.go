@@ -604,6 +604,8 @@ func TestContentPrivilegeEscalation(t *testing.T) {
 
 		{"role service root", "PUT", ownRole, object{"root": true}},
 		{"role service root in $set", "PUT", ownRole, object{"$set": object{"root": true}}},
+		{"role service root in $add", "PUT", ownRole, object{"$add": object{"root": 1}}},
+		{"role service create root in $add", "POST", "role", object{"name": "new", "$add": object{"root": 1}}},
 		{"role service create root", "POST", "role", object{"name": "new", "root": true}},
 		{"role service create root in $set", "POST", "role", object{"name": "new", "$set": object{"root": true}}},
 		{"role service join root role", "PUT", adminRole, object{"$add": object{"users": self}}},

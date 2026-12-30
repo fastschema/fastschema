@@ -66,8 +66,10 @@ func checkRule(data *entity.Entity) error {
 
 func checkRules(data *entity.Entity, field string, compile func(rule string) error) error {
 	rules := []any{data.Get(field)}
-	if set, ok := data.Get("$set").(*entity.Entity); ok {
-		rules = append(rules, set.Get(field))
+	for _, name := range []string{"$set", "$add"} {
+		if block, ok := data.Get(name).(*entity.Entity); ok {
+			rules = append(rules, block.Get(field))
+		}
 	}
 
 	for _, rule := range rules {
