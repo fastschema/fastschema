@@ -19,9 +19,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 )
 
-// managedTable records what the migrations created, so that later ones do not
-// change what was made by hand.
-const managedTable = "fastschema_managed_objects"
+const managedTable = db.ManagedObjectsTable
 
 type managedKind string
 

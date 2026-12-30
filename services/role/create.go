@@ -29,6 +29,9 @@ func (rs *RoleService) Create(c fs.Context, _ any) (_ *fs.Role, err error) {
 	if err := checkSetsRoot(c, payload); err != nil {
 		return nil, err
 	}
+	if err := checkRuleAccess(c, nil, payload); err != nil {
+		return nil, err
+	}
 
 	// The app does not start with an invalid rule in the database.
 	if err := checkRule(payload); err != nil {

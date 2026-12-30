@@ -31,12 +31,15 @@ func (rs *RoleService) Update(c fs.Context, _ any) (_ *fs.Role, err error) {
 		return nil, err
 	}
 
-	role, err := db.Builder[*fs.Role](rs.DB()).Where(db.EQ("id", id)).First(c)
+	role, err := db.Builder[*fs.Role](rs.DB()).Where(db.EQ("id", id)).Select("permissions").First(c)
 	if err != nil {
 		e := utils.If(db.IsNotFound(err), errors.NotFound, errors.InternalServerError)
 		return nil, e().Wrap(err)
 	}
 	if err := checkRootRole(c, role); err != nil {
+		return nil, err
+	}
+	if err := checkRuleAccess(c, role, updateRoleData); err != nil {
 		return nil, err
 	}
 	if err := checkDefaultRole(c, rs.DB(), role, updateRoleData); err != nil {
