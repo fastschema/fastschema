@@ -3,6 +3,7 @@ package schemaservice
 import (
 	"fmt"
 	"reflect"
+	"strings"
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
@@ -226,10 +227,18 @@ func (su *SchemaUpdate) update(c fs.Context) (err error) {
 // findRemovedJunctions returns the junction tables of the many-to-many relations
 // that are removed.
 func (su *SchemaUpdate) findRemovedJunctions() []string {
+	// Not every database distinguishes upper and lower case in the names of tables. In an app
+	// that has a junction table with the name or the table of a schema, it has the content of
+	// that schema.
 	used := map[string]bool{}
+	for _, s := range su.newSchemaBuilder.Schemas() {
+		if !s.IsJunctionSchema {
+			used[strings.ToLower(s.Namespace)] = true
+		}
+	}
 	for _, relation := range su.newSchemaBuilder.Relations() {
 		if relation.JunctionSchema != nil {
-			used[relation.JunctionSchema.Namespace] = true
+			used[strings.ToLower(relation.JunctionSchema.Namespace)] = true
 		}
 	}
 
@@ -244,9 +253,8 @@ func (su *SchemaUpdate) findRemovedJunctions() []string {
 			continue
 		}
 
-		// In an app that has a junction table with the name of a schema, the table of that
-		// schema has its content.
-		if table := f.Relation.JunctionSchema.Namespace; f.Relation.JunctionSchema.IsJunctionSchema && !used[table] {
+		junction := f.Relation.JunctionSchema
+		if table := junction.Namespace; junction.IsJunctionSchema && !used[strings.ToLower(table)] {
 			removed = append(removed, table)
 		}
 	}

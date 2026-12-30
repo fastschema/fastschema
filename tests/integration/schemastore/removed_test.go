@@ -160,3 +160,22 @@ func TestNewFieldWithTheNameOfARemovedField(t *testing.T) {
 		assert.Equal(t, "a=a b=b", a.content("notes"))
 	})
 }
+
+// An app can have a relation with the table of a schema from its files. The table still belongs
+// to the schema if the relation is removed.
+func TestRemovedRelationWithTheTableOfASchema(t *testing.T) {
+	withStores(t, func(t *testing.T, d *target, store string) {
+		dir := appDir(t, map[string]string{"cat": textFields("cat")})
+		a := d.start(t, dir, "files")
+		a.add("cat", "title", "content")
+		a.stop()
+		for name, tags := range map[string][3]string{"post": {"tag", "posts", "true"}, "tag": {"post", "tags", "false"}} {
+			write(t, dir, name, strings.TrimSuffix(textFields(name), "]}")+`, {"type": "relation", "name": "`+tags[0]+`s", "label": "R",
+				"optional": true, "relation": {"schema": "`+tags[0]+`", "field": "`+tags[1]+`", "type": "m2m", "owner": `+tags[2]+`,
+				"optional": true, "junction_table": "cats"}}]}`)
+		}
+		a = d.start(t, dir, store)
+		require.NoError(t, a.update("post", textFields("post")))
+		assert.Equal(t, []string{"content"}, a.values("cat", "title"), a.logs())
+	})
+}
