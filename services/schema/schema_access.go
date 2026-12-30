@@ -123,10 +123,10 @@ func checkExpressions(current, updated *schema.Schema) error {
 }
 
 // checkRelationColumns refuses relations that use the column of a field with a setter or
-// a getter.
+// a getter. A client can send back the generated columns of the relations that it has read.
 func (ss *SchemaService) checkRelationColumns(current, updated *schema.Schema) error {
 	for _, field := range updated.Fields {
-		if field == nil || field.Relation == nil {
+		if field == nil || field.Relation == nil || keepsColumns(current.Field(field.Name), field.Relation) {
 			continue
 		}
 
@@ -147,6 +147,19 @@ func (ss *SchemaService) checkRelationColumns(current, updated *schema.Schema) e
 	return nil
 }
 
+// keepsColumns reports whether the field already has a relation with these columns. Names that
+// are missing stay as they are, see Relation.KeepNames.
+func keepsColumns(field *schema.Field, relation *schema.Relation) bool {
+	if field == nil || field.Relation == nil {
+		return false
+	}
+	current := field.Relation
+
+	return current.Type == relation.Type && current.Owner == relation.Owner && current.TargetSchemaName == relation.TargetSchemaName &&
+		(relation.SourceColumn == "" || relation.SourceColumn == current.SourceColumn) &&
+		(relation.TargetColumn == "" || relation.TargetColumn == current.TargetColumn)
+}
+
 // checkGeneratedColumns does the same as checkRelationColumns for the columns that get their
 // names from the relations. Relations that already have such a column stay usable.
 func checkGeneratedColumns(c fs.Context, current, updated *schema.Builder) error {
@@ -165,7 +178,7 @@ func checkGeneratedColumns(c fs.Context, current, updated *schema.Builder) error
 			}
 			column := field.Relation.SourceColumn
 			known := before.Field(field.Name)
-			if known != nil && known.Relation != nil && known.Relation.SourceColumn == column {
+			if known != nil && known.Relation != nil && known.Relation.HasFKs() && known.Relation.SourceColumn == column {
 				continue
 			}
 			if columnHasExpression(s, column) {

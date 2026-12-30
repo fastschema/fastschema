@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/fastschema/fastschema/db"
@@ -84,6 +85,22 @@ func testOnlyRootMovesColumnsOfGetters(t *testing.T, store string) {
 	require.Equal(t, 200, resp.Code, resp.Body.String())
 	resp = update(manager, schema("doc", field("name"), field("more"), hidden("secret_id"), first, relation("secret", "docs", nil)))
 	assert.Equal(t, 200, resp.Code, "a relation of before: %s", resp.Body.String())
+
+	// The columns of a many-to-many relation are in its own table.
+	links := func(kind string) object {
+		return object{"type": "relation", "name": "links", "label": "Links", "optional": true, "relation": object{
+			"schema": "tag", "field": "linked", "type": kind, "optional": true, "source_column": "hidden_id",
+		}}
+	}
+	require.Equal(t, 200, sendJSON(root, http.MethodPost, "schema", schema("item", hidden("hidden_id"), links("m2m"))).Code)
+	var read struct{ Data object }
+	require.NoError(t, json.Unmarshal(sendJSON(manager, http.MethodGet, "schema/item", nil).Body.Bytes(), &read))
+	resp = update(manager, read.Data)
+	assert.Equal(t, 200, resp.Code, "sent back: %s", resp.Body.String())
+	fields := read.Data["fields"].([]any)
+	fields[slices.IndexFunc(fields, func(f any) bool { return f.(object)["name"] == "links" })].(object)["relation"].(object)["type"] = "o2m"
+	resp = update(manager, read.Data)
+	assert.Equal(t, 403, resp.Code, "other type: %s", resp.Body.String())
 }
 
 // No schema and no relation can use the tables of the migrations and of the stored schemas.
