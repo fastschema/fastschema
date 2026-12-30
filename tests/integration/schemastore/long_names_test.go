@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fastschema/fastschema"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -110,5 +111,25 @@ func TestRenameOfALongName(t *testing.T) {
 		assert.Equal(t, []string{"content"}, a.values("note", "b"))
 		a.stop()
 		d.start(t, dir, store)
+	})
+}
+
+// The command compares the files with the schemas of the database. Without any, the app can
+// have the tables already.
+func TestCommandImportsLongNames(t *testing.T) {
+	onEachKind(t, func(t *testing.T, d *target) {
+		if d.config.Driver != "pgx" {
+			t.Skip("only PostgreSQL cuts names")
+		}
+		dir := appDir(t, map[string]string{"note": textFields("note", strings.Repeat("a", 64))})
+		_, err := fastschema.ImportSchemas(d.configFor(dir, "database"), "", false)
+		require.NoError(t, err)
+
+		write(t, dir, "note", textFields("note", strings.Repeat("a", 64), strings.Repeat("b", 64)))
+		_, err = fastschema.ImportSchemas(d.configFor(dir, "database"), "", false)
+		require.ErrorContains(t, err, strings.Repeat("b", 64)+"' in the table 'notes' is too long")
+		write(t, dir, "note", textFields("note", strings.Repeat("a", 63)))
+		_, err = fastschema.ImportSchemas(d.configFor(dir, "database"), "", false)
+		require.NoError(t, err)
 	})
 }
