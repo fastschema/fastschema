@@ -1,10 +1,10 @@
 package auth_test
 
 import (
+	"crypto/rand"
 	"net/url"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/internal/oidctest"
@@ -54,7 +54,7 @@ func (b *oidcBrowser) logs() string {
 // login starts a login and signs in at the provider. It returns the callback.
 func (b *oidcBrowser) login(t *testing.T, provider *auth.OIDCAuthProvider, idp *oidctest.Provider) *url.URL {
 	t.Helper()
-	b.args = map[string]string{"auth_state": "state-" + time.Now().String()}
+	b.args = map[string]string{"auth_state": "state-" + rand.Text()}
 	_, err := provider.Login(b)
 	require.NoError(t, err)
 	return idp.Authorize(t, b.location)

@@ -46,6 +46,11 @@ func (ss *SchemaService) checkWriteAccess(
 		if columnHasExpression(current, rename.To) {
 			return errors.Forbidden("Only root users can rename a field to %s, because that field has a setter or a getter", rename.To)
 		}
+		// The column of a relation is renamed with it.
+		field := current.Field(rename.From)
+		if field != nil && field.Relation != nil && field.Relation.HasFKs() && columnHasExpression(current, field.Relation.SourceColumn) {
+			return errors.Forbidden("Only root users can rename the field %s, because its column has a setter or a getter", rename.From)
+		}
 	}
 	if err := ss.checkRelationColumns(current, updated); err != nil {
 		return err
