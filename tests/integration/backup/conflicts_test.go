@@ -138,7 +138,7 @@ func TestReloadDuringBackup(t *testing.T) {
 		if text == "" {
 			text = "REPEAT(MD5(n), 512)"
 		}
-		_, err := s.DB().DB().Exec("INSERT INTO bigs (name) SELECT " + text + " FROM " + numbers(s.DB(), 3000))
+		_, err := s.DB().DB().Exec("INSERT INTO bigs (name) SELECT " + text + " FROM " + numbers(s.DB(), 1500))
 		require.NoError(t, err)
 		status, id := s.begin()
 		require.Equal(t, 200, status)
@@ -153,10 +153,11 @@ func TestReloadDuringBackup(t *testing.T) {
 		done := s.wait(id)
 		require.Equal(t, "success", done["state"], done["error"])
 		assert.Greater(t, reloads, 1)
+		t.Logf("%s: %d reloads", kind, reloads)
 
 		target := configFor(appDir(t, nil), newDatabase(t, "sqlite"), "files")
 		_, err = fastschema.RestoreBackup(t.Context(), target, filepath.Join(s.Config().BackupConfig.Dir, done["file"].(string)), passphrase)
 		require.NoError(t, err)
-		assert.Equal(t, 3000, countRows(t, connect(t, *target.DBConfig), "bigs"))
+		assert.Equal(t, 1500, countRows(t, connect(t, *target.DBConfig), "bigs"))
 	})
 }

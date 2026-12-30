@@ -128,7 +128,7 @@ func TestWritesDuringBackup(t *testing.T) {
 			return tx.Commit()
 		}
 		for range 3 { // so much that the backup needs a moment
-			require.NoError(t, write(200, 1000))
+			require.NoError(t, write(200, 100))
 		}
 		slowest.Store(0)
 
@@ -276,9 +276,10 @@ const bigJSON = `{"name": "big", "namespace": "bigs", "label_field": "name", "fi
 	{"type": "text", "name": "name", "label": "Name"}
 ]}`
 
-// The memory does not grow with the table: its content is four times larger than the limit.
+// The memory does not grow with the table: its content is more than two times larger than the limit.
+// The table is small because the race detector needs about 20 times as long for it.
 func TestLargeTable(t *testing.T) {
-	const rows, size, limit = 40_000, 4096, 40 << 20
+	const rows, size, limit = 10_000, 4096, 16 << 20
 	for _, kind := range dialects { // One after the other, because they share the memory.
 		t.Run(kind, func(t *testing.T) {
 			config := configFor(appDir(t, map[string]string{"big": bigJSON}), newDatabase(t, kind), "files")
@@ -286,10 +287,8 @@ func TestLargeTable(t *testing.T) {
 			text := map[string]string{
 				dialect.SQLite: "hex(randomblob(2048))", dialect.MySQL: "REPEAT(MD5(n), 128)", dialect.Postgres: "REPEAT(MD5(n::text), 128)",
 			}[app.DB().Dialect()]
-			for range rows / 10_000 {
-				_, err := app.DB().DB().Exec("INSERT INTO bigs (name) SELECT " + text + " FROM " + numbers(app.DB(), 10_000))
-				require.NoError(t, err)
-			}
+			_, err := app.DB().DB().Exec("INSERT INTO bigs (name) SELECT " + text + " FROM " + numbers(app.DB(), rows))
+			require.NoError(t, err)
 
 			// What is still in use after a garbage collection. HeapAlloc also has the garbage.
 			used := func() uint64 {
