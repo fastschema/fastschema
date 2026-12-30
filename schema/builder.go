@@ -388,6 +388,9 @@ func (b *Builder) CreateFKs() error {
 			if fkField != nil {
 				foundFKField := schema.Field(fkField.Name)
 				if foundFKField != nil {
+					if !foundFKField.IsSystemField {
+						foundFKField.declared = foundFKField.Clone()
+					}
 					MergeFields(foundFKField, fkField)
 				} else {
 					foundFKField = fkField

@@ -305,9 +305,15 @@ func (s *Schema) SaveToFile(filename string) error {
 	return os.WriteFile(filename, fileData, 0600)
 }
 
-// FileContent returns the JSON for the file of the schema, which has no system fields.
+// FileContent returns the JSON for the file of the schema, which has no system fields. The
+// columns of relations are system fields too, but those that were declared are written.
 func (s *Schema) FileContent() ([]byte, error) {
 	filteredSchema := s.Clone()
+	for i, field := range filteredSchema.Fields {
+		if field.IsSystemField && field.declared != nil {
+			filteredSchema.Fields[i] = field.declared
+		}
+	}
 	filteredSchema.Fields = utils.Filter(filteredSchema.Fields, func(field *Field) bool {
 		return !field.IsSystemField
 	})

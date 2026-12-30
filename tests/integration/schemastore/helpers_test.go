@@ -222,6 +222,7 @@ type request struct {
 	ctx  context.Context
 	name string
 	file string // for an import
+	user *fs.User
 	log  logger.Logger
 }
 
@@ -230,7 +231,7 @@ func (r *request) Done() <-chan struct{}        { return r.ctx.Done() }
 func (r *request) Err() error                   { return r.ctx.Err() }
 func (r *request) TraceID() string              { return "" }
 func (r *request) Logger() logger.Logger        { return r.log }
-func (r *request) User() *fs.User               { return nil }
+func (r *request) User() *fs.User               { return r.user }
 func (r *request) Arg(string, ...string) string { return r.name }
 
 func (r *request) Files() ([]*fs.File, error) {

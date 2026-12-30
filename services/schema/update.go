@@ -61,6 +61,12 @@ func (ss *SchemaService) Update(
 	if su.updateData.Data == nil {
 		return nil, errors.BadRequest("schema update data is required")
 	}
+	// The flag IsSystemField should not be changed from the frontend.
+	for _, field := range su.updateData.Data.Fields {
+		if field != nil && su.currentSchema.HasField(field.Name) {
+			field.KeepDeclaration(su.currentSchema.Field(field.Name))
+		}
+	}
 	if err := su.updateData.Data.ValidateRules(); err != nil {
 		return nil, invalidSchemaError(err)
 	}
@@ -462,13 +468,10 @@ func (su *SchemaUpdate) updateRelatedSchemasBackRefs() (err error) {
 
 // updateBasicData update the data that only exist in the schema json files.
 func (su *SchemaUpdate) updateBasicData() (err error) {
-	// Preserve IsSystemField flag from current schema fields,
-	// IsSystemField flag should not be changed from the frontend.
 	for _, updateField := range su.updateData.Data.Fields {
 		if cf := su.currentSchema.Field(updateField.Name); cf != nil {
-			updateField.IsSystemField = cf.IsSystemField
 			// The schema file will not have the system fields, so new rules would be lost.
-			if cf.IsSystemField && updateField.Validation != nil && !updateField.SameRules(cf) {
+			if updateField.IsSystemField && updateField.Validation != nil && !updateField.SameRules(cf) {
 				return errors.BadRequest(
 					"the validation rules of the system field '%s' cannot be changed with the API, set them in the schema file",
 					cf.Name,
