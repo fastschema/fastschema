@@ -36,6 +36,11 @@ func (ss *SchemaService) Create(c fs.Context, newSchemaData *schema.Schema) (*sc
 	if err := newSchemaData.Validate(); err != nil {
 		return nil, invalidSchemaError(err)
 	}
+	hasVersions, err := ss.hasOldVersions(c, newSchemaData, nil)
+	if err != nil {
+		return nil, err
+	}
+	newSchemaData.FillVersionKeys(hasVersions, nil)
 
 	updateSchemas[newSchemaData.Name] = newSchemaData
 	if err := ss.change(c, func(draft schemastore.Draft) error {
@@ -43,7 +48,9 @@ func (ss *SchemaService) Create(c fs.Context, newSchemaData *schema.Schema) (*sc
 	}); err != nil {
 		return nil, err
 	}
-	ss.warnAboutOldVersions(c, newSchemaData)
+	if hasVersions {
+		warnAboutOldVersions(c, newSchemaData)
+	}
 
 	return newSchemaData, nil
 }

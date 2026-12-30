@@ -1,6 +1,7 @@
 package contentversion
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -213,6 +214,25 @@ func (i *instance) role(name string, permissions map[string]string) string {
 		Set("password", "user-password").Set("active", true).Set("roles", []*entity.Entity{entity.New(role.ID)})))
 	require.NoError(i.t, i.UpdateCache(ctx))
 	return i.ok("POST", "/api/auth/local/login", map[string]any{"login": name, "password": "user-password"})["token"].(string)
+}
+
+// exportSchema returns the file of a schema in an export.
+func (i *instance) exportSchema(name string) map[string]any {
+	i.t.Helper()
+	req := httptest.NewRequest("POST", "/api/schema/export", strings.NewReader(`{"schemas": ["`+name+`"]}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+i.token)
+	resp := httptest.NewRecorder()
+	i.handler(resp, req)
+	require.Equal(i.t, 200, resp.Code, resp.Body)
+	archive, err := zip.NewReader(bytes.NewReader(resp.Body.Bytes()), int64(resp.Body.Len()))
+	require.NoError(i.t, err)
+	file, err := archive.Open(name + ".json")
+	require.NoError(i.t, err)
+	defer func() { _ = file.Close() }()
+	data := map[string]any{}
+	require.NoError(i.t, json.NewDecoder(file).Decode(&data))
+	return data
 }
 
 func (i *instance) importSchema(data map[string]any) {

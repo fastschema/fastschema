@@ -42,6 +42,13 @@ func TestVersionKeys(t *testing.T) {
 	next.KeepVersionKeys(current, map[string]string{"b": "former"})
 	assert.Equal(t, "a", next.VersionKey("b"), "the request is sent again")
 
+	// The same with a new field that has the former name, after the first request.
+	current = versionedPost(t, `{"keys": {"b": "a", "a": "a#1", "c": "b"}}`, "a", "b", "c")
+	next = versionedPost(t, `{}`, "a", "b", "c")
+	next.KeepVersionKeys(current, map[string]string{"b": "a", "c": "b"})
+	assert.Equal(t, current.Versions.Keys, next.Versions.Keys)
+	current = versionedPost(t, `{"keys": {"b": "a", "a": "a#1"}}`, "a", "b", "c")
+
 	// Turned on now: there is nothing to keep.
 	off := current.Clone()
 	off.Versions = nil

@@ -64,6 +64,18 @@ func (ss *SchemaService) Import(c fs.Context, _ any) (fs.Map, error) {
 		}
 	}
 
+	withVersions := []*schema.Schema{}
+	for _, s := range newSchemas {
+		hasVersions, err := ss.hasOldVersions(c, s, nil)
+		if err != nil {
+			return nil, err
+		}
+		s.FillVersionKeys(hasVersions, nil)
+		if hasVersions {
+			withVersions = append(withVersions, s)
+		}
+	}
+
 	if err := ss.change(c, func(draft schemastore.Draft) error {
 		if err := saveSchemas(draft, newSchemas); err != nil {
 			return err
@@ -85,6 +97,10 @@ func (ss *SchemaService) Import(c fs.Context, _ any) (fs.Map, error) {
 		return saveSchemas(draft, changed)
 	}); err != nil {
 		return nil, err
+	}
+
+	for _, s := range withVersions {
+		warnAboutOldVersions(c, s)
 	}
 
 	return fs.Map{"message": "Schema imported"}, nil

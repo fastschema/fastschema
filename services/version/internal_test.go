@@ -67,23 +67,23 @@ type testApp struct{ client db.Client }
 func (a *testApp) DB() db.Client         { return a.client }
 func (a *testApp) Logger() logger.Logger { return logger.CreateMockLogger(true) }
 
-// interrupted is a client that does something right after a query.
+// interrupted is a client that does something right before a query.
 type interrupted struct {
 	entdbadapter.EntAdapter
-	after func(query string)
+	before func(query string)
 }
 
 type interruptedDriver struct {
 	dialect.Driver
-	after func(query string)
+	before func(query string)
 }
 
 func (c *interrupted) Driver() dialect.Driver {
-	return &interruptedDriver{c.EntAdapter.Driver(), c.after}
+	return &interruptedDriver{c.EntAdapter.Driver(), c.before}
 }
 
 func (d *interruptedDriver) Query(ctx context.Context, query string, args, v any) error {
-	defer d.after(query)
+	d.before(query)
 	return d.Driver.Query(ctx, query, args, v)
 }
 
@@ -114,23 +114,26 @@ func TestCleanupWhileAKeyIsUsedAgain(t *testing.T) {
 	_, err = client.Exec(t.Context(), "DELETE FROM words")
 	require.NoError(t, err)
 
-	again := false
-	wrapped := &interrupted{client.(entdbadapter.EntAdapter), func(query string) {
-		if strings.Contains(query, "FROM `words`") && !again {
-			again = true
-			create("new")
-		}
-	}}
-	require.NoError(t, removeOrphans(t.Context(), wrapped, word))
-	assert.True(t, again)
-	version, err := vs.Newest(t.Context(), word, "home")
-	require.NoError(t, err)
-	require.NotNil(t, version, "the new history is deleted")
+	// The key is used again before the look for the record, and between its two looks.
+	for _, moment := range []string{"FROM `words`", "`id`, `record_id` FROM"} {
+		again := false
+		wrapped := &interrupted{client.(entdbadapter.EntAdapter), func(query string) {
+			if strings.Contains(query, moment) && !again {
+				again = true
+				create("new")
+			}
+		}}
+		require.NoError(t, removeOrphans(t.Context(), wrapped, word))
+		assert.True(t, again, moment)
+		version, err := vs.Newest(t.Context(), word, "home")
+		require.NoError(t, err)
+		require.NotNil(t, version, "the new history is deleted: %s", moment)
+		_, err = client.Exec(t.Context(), "DELETE FROM words")
+		require.NoError(t, err)
+	}
 
-	_, err = client.Exec(t.Context(), "DELETE FROM words")
-	require.NoError(t, err)
 	require.NoError(t, vs.Cleanup(t.Context(), time.Now()))
-	version, err = vs.Newest(t.Context(), word, "home")
+	version, err := vs.Newest(t.Context(), word, "home")
 	require.NoError(t, err)
 	assert.Nil(t, version)
 }

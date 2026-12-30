@@ -29,7 +29,11 @@ func (vs *VersionService) tableOf(ctx context.Context, name string) (string, *sc
 		}
 	}
 
-	if !HasTable(ctx, vs.app.DB(), name) {
+	hasTable, err := HasTable(ctx, vs.app.DB(), name)
+	if err != nil {
+		return "", nil, vs.Error(ctx, err)
+	}
+	if !hasTable {
 		if !vs.IsReady(ctx) {
 			return "", nil, vs.Error(ctx, errors.New("the table for versions does not exist"))
 		}

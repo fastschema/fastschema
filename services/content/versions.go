@@ -172,7 +172,7 @@ func (cs *ContentService) Version(c fs.Context, _ any) (any, error) {
 	}
 
 	if target := c.Arg("compare", ""); target != "" {
-		return cs.compare(c, record, version, data, current, target)
+		return cs.compare(c, record, version, number, data, current, target)
 	}
 	result := &contentversion.Version{Info: infoOf(c, version)}
 	if data == nil {
@@ -192,6 +192,7 @@ func (cs *ContentService) compare(
 	c fs.Context,
 	record *versionedRecord,
 	version *fs.ContentVersion,
+	first int64, // the number of the request, which can be the one of a version that was replaced
 	data map[string]any,
 	current *versionView,
 	target string,
@@ -221,7 +222,7 @@ func (cs *ContentService) compare(
 	}
 
 	result := compareViews(record.schema, before, after, current)
-	keys, err := cs.versions.NotStored(c, record.schema, record.id, min(version.Number, last), max(version.Number, last))
+	keys, err := cs.versions.NotStored(c, record.schema, record.id, min(first, last), max(first, last))
 	if err != nil {
 		return nil, err
 	}

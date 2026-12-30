@@ -2,7 +2,6 @@ package versionservice
 
 import (
 	"context"
-	"maps"
 	"slices"
 	"time"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/entdbadapter"
+	"github.com/fastschema/fastschema/pkg/missingtable"
 	"github.com/fastschema/fastschema/schema"
 	"github.com/google/uuid"
 )
@@ -28,7 +28,7 @@ const (
 
 // infoColumns are all but the data, which can be large.
 var infoColumns = []string{
-	"id", "table_name", "record_id", "number", "action", "draft", "restored_from", "actor_id", "actor_type", "size", "hash", "created_at", "not_stored",
+	"id", "table_name", "record_id", "number", "action", "draft", "restored_from", "actor_id", "actor_type", "size", "hash", "created_at", "not_stored", "same_data",
 }
 
 // store has the versions of all records.
@@ -77,6 +77,7 @@ func versionOf(row *entity.Entity) *fs.ContentVersion {
 	v.ID, _ = row.Get("id").(uuid.UUID)
 	v.Number, _ = row.Get("number").(int64)
 	v.Draft, _ = row.Get("draft").(bool)
+	v.SameData, _ = row.Get("same_data").(bool)
 	v.RestoredFrom, _ = row.Get("restored_from").(int64)
 	v.Size, _ = row.Get("size").(int64)
 	if actor, ok := row.Get("actor_id").(uuid.UUID); ok {
@@ -148,7 +149,7 @@ func (st store) insert(ctx context.Context, versions []*fs.ContentVersion) error
 	statement := st.build().Insert(fs.ContentVersionTable).Columns(append(slices.Clone(infoColumns), "data")...)
 	for _, v := range versions {
 		statement.Values(
-			v.ID, v.Table, v.RecordID, v.Number, v.Action, v.Draft, v.RestoredFrom, v.ActorID, v.ActorType, v.Size, v.Hash, *v.CreatedAt, v.NotStored, v.Data,
+			v.ID, v.Table, v.RecordID, v.Number, v.Action, v.Draft, v.RestoredFrom, v.ActorID, v.ActorType, v.Size, v.Hash, *v.CreatedAt, v.NotStored, v.SameData, v.Data,
 		)
 	}
 	_, err := entdbadapter.ExecStored(ctx, st.Client, statement)
@@ -176,10 +177,15 @@ func batches(versions []*fs.ContentVersion) [][]*fs.ContentVersion {
 // columns also locks the gap to the versions of the next record. A predicate can be used only
 // once, so where makes a new one for each statement.
 func (st store) remove(ctx context.Context, where func() *sql.Predicate) (total int, err error) {
-	build := st.build()
+	return st.removeSelected(ctx, func() *sql.Selector {
+		table := st.build().Table(fs.ContentVersionTable)
+		return st.build().Select(table.C("id")).From(table).Where(where())
+	})
+}
+
+func (st store) removeSelected(ctx context.Context, ids func() *sql.Selector) (total int, err error) {
 	for {
-		table := build.Table(fs.ContentVersionTable)
-		found, err := st.query(ctx, build.Select(table.C("id")).From(table).Where(where()).Limit(readSize))
+		found, err := st.query(ctx, ids().Limit(readSize))
 		if err != nil || len(found) == 0 {
 			return total, err
 		}
@@ -227,15 +233,17 @@ func (st store) forget(ctx context.Context, table string, records []string) erro
 	return nil
 }
 
-// prune removes the versions up to a number for each record.
-func (st store) prune(ctx context.Context, table string, last map[string]int64) error {
-	for chunk := range slices.Chunk(slices.Collect(maps.Keys(last)), pruneSize) {
-		if _, err := st.remove(ctx, func() *sql.Predicate {
-			conditions := make([]*sql.Predicate, 0, len(chunk))
-			for _, record := range chunk {
-				conditions = append(conditions, sql.And(sql.EQ("record_id", record), sql.LTE("number", last[record])))
-			}
-			return sql.And(sql.EQ("table_name", table), sql.Or(conditions...))
+// prune removes all but the newest versions of each record. The numbers cannot tell how many there
+// are, see fs.ContentVersion.SameData.
+func (st store) prune(ctx context.Context, table string, records []string, keep int64) error {
+	st.lock = false // MySQL cannot lock the rows of a window. What it does not see goes the next time.
+	for chunk := range slices.Chunk(records, pruneSize) {
+		if _, err := st.removeSelected(ctx, func() *sql.Selector {
+			build := st.build()
+			versions := build.Table(fs.ContentVersionTable)
+			ranked := build.Select(versions.C("id")).From(versions).Where(ofRecords(table, chunk)).
+				AppendSelectExprAs(sql.RowNumber().PartitionBy("record_id").OrderBy(sql.Desc("number")), "age").As("ranked")
+			return build.Select(ranked.C("id")).From(ranked).Where(sql.GT(ranked.C("age"), keep))
 		}); err != nil {
 			return err
 		}
@@ -245,12 +253,15 @@ func (st store) prune(ctx context.Context, table string, last map[string]int64) 
 }
 
 // HasTable reports whether there are versions of a table.
-func HasTable(ctx context.Context, client db.Client, name string) bool {
+func HasTable(ctx context.Context, client db.Client, name string) (bool, error) {
 	st := store{Client: client}
 	table := st.build().Table(fs.ContentVersionTable)
 	found, err := st.query(ctx, st.build().Select(table.C("id")).From(table).Where(sql.EQ(table.C("table_name"), name)).Limit(1))
+	if err != nil && missingtable.Is(ctx, client, fs.ContentVersionTable) {
+		return false, nil // the migration was not applied yet
+	}
 
-	return err == nil && len(found) > 0
+	return len(found) > 0, err
 }
 
 func anySlice(values []string) []any {

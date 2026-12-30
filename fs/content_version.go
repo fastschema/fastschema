@@ -36,7 +36,7 @@ type ContentVersion struct {
 	// Two tables or keys can differ only in case, so MySQL must not ignore it.
 	Table    string `json:"table_name" fs:"size=255" fs.db:"{'collation': 'utf8mb4_bin'}"`
 	RecordID string `json:"record_id" fs:"size=255" fs.db:"{'collation': 'utf8mb4_bin'}"`
-	Number   int64  `json:"number"` // 1, 2, 3 for every record
+	Number   int64  `json:"number"` // 1, 2, 3 for every record, but see SameData
 
 	Action string `json:"action" fs:"size=20"`
 	// Draft is always false. It is for records that are not published.
@@ -50,7 +50,10 @@ type ContentVersion struct {
 	Data string `json:"data" fs:"type=text"`
 	// NotStored is a JSON list of the fields that have changed although no version has them: the
 	// key of an excluded field, and "" for the other ones.
-	NotStored string     `json:"not_stored" fs:"type=text"`
+	NotStored string `json:"not_stored" fs:"type=text"`
+	// SameData is true if only fields have changed that no version has. The next version of this
+	// kind replaces it, so that a counter does not fill the history with equal versions.
+	SameData  bool       `json:"same_data"`
 	Size      int64      `json:"size"`
 	Hash      string     `json:"hash" fs:"size=64"`
 	CreatedAt *time.Time `json:"created_at"`

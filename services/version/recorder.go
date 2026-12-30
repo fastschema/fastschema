@@ -2,6 +2,7 @@ package versionservice
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"slices"
@@ -47,6 +48,9 @@ func (vs *VersionService) Record(ctx context.Context, tx db.Client, mutation *db
 
 	return notSaved(func() error {
 		u, ids := vs.newUpdate(ctx, tx, mutation), []any{mutation.ID}
+		// Nobody else can have stored versions of a new record. On MySQL, a locking read of no
+		// row locks the gap, and two transactions with the same gap cannot insert anything.
+		u.store.lock, u.reader.store.lock = false, false
 		// The key can be one of a record that was deleted without the app.
 		before, err := u.store.newest(ctx, u.table, recordKeys(ids))
 		if err != nil {
@@ -145,9 +149,13 @@ func (u *update) setRequest(request *contentversion.Request, mutation *db.Record
 	if request == nil {
 		return
 	}
+	// A hook of a delete can delete other records of the schema before the one of the request.
+	if !slices.Contains(recordKeys(ids), request.RecordID) {
+		return
+	}
 	if request.Take(mutation) {
 		u.request = request
-	} else if slices.Contains(recordKeys(ids), request.RecordID) {
+	} else {
 		u.outer = request
 	}
 }
@@ -296,7 +304,7 @@ func (u *update) record(ctx context.Context, ids []any) error {
 		action = fs.ContentVersionRestore
 	}
 
-	old, unused, keep := map[string]int64{}, []*fs.ContentVersion{}, u.vs.keep(u.schema)
+	old, unused, keep := []string{}, []*fs.ContentVersion{}, u.vs.keep(u.schema)
 	for group, done := range inGroups(ids, u.newest) {
 		snapshots, size, err := u.reader.snapshots(ctx, group)
 		if err != nil {
@@ -319,7 +327,15 @@ func (u *update) record(ctx context.Context, ids []any) error {
 				}
 				continue
 			}
-			version := u.next(record, after, action)
+			previous, version := u.newest[record], u.next(record, after, action)
+			version.SameData = action == fs.ContentVersionUpdate && before.hash == after.hash
+			replaces := version.SameData && previous.SameData && previous.Hash == version.Hash
+			if replaces {
+				if notStored, err = withNames(notStored, previous.NotStored); err != nil {
+					return err
+				}
+				unused = append(unused, previous)
+			}
 			if len(notStored) > 0 {
 				names, err := encode(notStored)
 				if err != nil {
@@ -327,8 +343,8 @@ func (u *update) record(ctx context.Context, ids []any) error {
 				}
 				version.NotStored = string(names)
 			}
-			if version.Number > keep {
-				old[record] = version.Number - keep
+			if version.Number > keep && !replaces {
+				old = append(old, record)
 			}
 			versions = append(versions, version)
 		}
@@ -339,12 +355,26 @@ func (u *update) record(ctx context.Context, ids []any) error {
 	if _, err := u.store.removeVersions(ctx, unused); err != nil {
 		return err
 	}
-	if err := u.store.prune(ctx, u.table, old); err != nil {
+	if err := u.store.prune(ctx, u.table, old, keep); err != nil {
 		return err
 	}
 	u.answer()
 
 	return nil
+}
+
+// withNames adds the names of ContentVersion.NotStored to a list.
+func withNames(names []string, stored string) ([]string, error) {
+	more := []string{}
+	if stored != "" {
+		if err := json.Unmarshal([]byte(stored), &more); err != nil {
+			return nil, err
+		}
+	}
+	names = append(names, more...)
+	slices.Sort(names)
+
+	return slices.Compact(names), nil
 }
 
 // answer tells the request which version the record has now.

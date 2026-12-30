@@ -177,7 +177,8 @@ func TestContentVersionsOfFieldsThatAreNotStored(t *testing.T) {
 		id := a.create(schema, map[string]any{"title": "t"})
 		path := "/api/content/" + schema + "/" + id
 		for number, change := range []map[string]any{
-			{"restricted": true}, {"is_secret": true}, {"settings": map[string]any{"token": "a"}}, {"settings": map[string]any{"token": "b"}}, {"title": "u"},
+			{"restricted": true}, {"title": "a"}, {"is_secret": true}, {"title": "b"},
+			{"settings": map[string]any{"token": "a"}}, {"settings": map[string]any{"token": "b"}}, {"title": "u"},
 		} {
 			answer := a.send("PUT", fmt.Sprintf("%s?base_version=%d", path, number+1), a.root, change)
 			require.Equal(t, 200, answer.status, answer.body)
@@ -185,10 +186,10 @@ func TestContentVersionsOfFieldsThatAreNotStored(t *testing.T) {
 			assert.Equal(t, 409, a.send("PUT", fmt.Sprintf("%s?base_version=%d", path, number+1), a.root, change).status)
 		}
 		a.ok("PUT", path, map[string]any{"title": "u", "restricted": true, "settings": map[string]any{"token": "b"}})
-		assert.Equal(t, "1 create, 2 update, 3 update, 4 update, 5 update, 6 update", a.steps(id), "the last one has changed nothing")
+		assert.Equal(t, "1 create, 2 update, 3 update, 4 update, 5 update, 6 update, 7 update, 8 update", a.steps(id), "the last one has changed nothing")
 		for _, version := range a.stored(id) {
 			for _, secret := range []string{"is_secret", "token", "restricted", "settings"} {
-				if secret == "restricted" && version.Number == 2 || secret == "settings" && (version.Number < 4 || version.Number > 6) {
+				if secret == "restricted" && version.Number == 2 || secret == "settings" && (version.Number < 6 || version.Number > 7) {
 					continue // the name of the excluded field, and the value null
 				}
 				assert.NotContains(t, version.Data+version.NotStored, secret, "version %d", version.Number)
@@ -208,11 +209,15 @@ func TestContentVersionsOfFieldsThatAreNotStored(t *testing.T) {
 			assert.Equal(t, true, changes["not_stored"])
 			assert.Equal(t, fields, changes["not_stored_fields"], versions)
 		}
-		changes := compare("2", "3", a.root)
+		changes := compare("3", "4", a.root)
 		assert.Empty(t, changes["changed"])
 		assert.Equal(t, true, changes["not_stored"])
 		assert.NotContains(t, changes, "not_stored_fields", "its name is a secret")
-		changes = compare("5", "6", a.root)
+		changes = compare("6", "7", a.root)
+		assert.Empty(t, changes["changed"])
+		assert.Equal(t, true, changes["not_stored"])
+		assert.NotContains(t, changes, "not_stored_fields")
+		changes = compare("7", "8", a.root)
 		assert.Equal(t, []any{"title"}, changes["changed"])
 		assert.NotContains(t, changes, "not_stored")
 	}

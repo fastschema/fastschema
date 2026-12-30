@@ -29,6 +29,7 @@ type SchemaUpdate struct {
 	updateSchemas        map[string]*schema.Schema // schemas that need to be updated, includes: current schema, related schemas
 	systemSchemas        []any                     // inherited system schemas, like User, Role, etc.
 	removedJunctions     []string                  // the junction tables that no relation uses anymore
+	hasOldVersions       bool                      // versions are turned on, and there are some from before
 }
 
 func (ss *SchemaService) Update(
@@ -79,6 +80,10 @@ func (ss *SchemaService) Update(
 		}
 	}
 
+	if su.hasOldVersions, err = ss.hasOldVersions(c, su.updateData.Data, su.currentSchema); err != nil {
+		return nil, err
+	}
+
 	if su.draft, err = ss.store().NewDraft(c, schemastore.DraftOptions{Backup: true, CreatedBy: userID(c)}); err != nil {
 		return nil, errors.From(err)
 	}
@@ -110,8 +115,8 @@ func (ss *SchemaService) Update(
 
 		return nil, errors.InternalServerError().Wrap(err)
 	}
-	if su.currentSchema.Versions == nil {
-		ss.warnAboutOldVersions(c, updateData.Data)
+	if su.hasOldVersions {
+		warnAboutOldVersions(c, updateData.Data)
 	}
 
 	return ss.app.SchemaBuilder().Schema(updateData.Data.Name)

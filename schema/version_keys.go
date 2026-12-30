@@ -2,6 +2,7 @@ package schema
 
 import (
 	"encoding/hex"
+	"maps"
 	"slices"
 
 	"github.com/fastschema/fastschema/pkg/utils"
@@ -59,6 +60,56 @@ func (s *Schema) NewVersionKey(name string) {
 	s.Versions.Keys[name] = name + "#" + hex.EncodeToString(utils.Must(utils.SecureRandomBytes(4)))
 }
 
+// FillVersionKeys is for a schema whose versions are turned on. If the table has versions from
+// before, nobody knows if their names are the ones of today. Then a field without a key gets a
+// new one, so that no field shows the values of another one. The current schema can be nil.
+func (s *Schema) FillVersionKeys(hasVersions bool, current *Schema) {
+	if s.Versions == nil {
+		return
+	}
+	for _, field := range s.Fields {
+		// The names of the system fields are always the same.
+		isColumn := s.versionField(field.Name) != field.Name || current != nil && current.versionField(field.Name) != field.Name
+		if hasVersions && !isColumn && !field.IsSystemField && s.Versions.Keys[field.Name] == "" {
+			s.NewVersionKey(field.Name)
+		}
+	}
+	maps.DeleteFunc(s.Versions.Keys, func(name, key string) bool { return name == key })
+}
+
+// NameVersionKeys writes down the keys of all fields as the current schema has them, also the ones
+// that are the name of the field. See FillVersionKeys.
+func (s *Schema) NameVersionKeys(current *Schema) {
+	if s.Versions == nil {
+		return
+	}
+	s.Versions.Keys = map[string]string{}
+	for _, field := range s.Fields {
+		if !field.IsSystemField && current.versionField(field.Name) == field.Name {
+			s.Versions.Keys[field.Name] = current.VersionKey(field.Name)
+		}
+	}
+}
+
+// openRenames returns the renames that are not done yet, as the database decides it for the
+// columns: a name that exists is not a new one, unless another rename frees it. A request that is
+// sent again has renames that are done already.
+func (s *Schema) openRenames(renames map[string]string) map[string]string {
+	open := maps.Clone(renames)
+	for count := -1; count != len(open); {
+		count = len(open)
+		freed := map[string]bool{}
+		for _, former := range open {
+			freed[former] = true
+		}
+		maps.DeleteFunc(open, func(name, former string) bool {
+			return name == former || !s.HasField(former) || s.HasField(name) && !freed[name]
+		})
+	}
+
+	return open
+}
+
 // KeepVersionKeys sets the keys for a schema that replaces the current one. The renames have the
 // former names by the new ones.
 func (s *Schema) KeepVersionKeys(current *Schema, renames map[string]string) {
@@ -70,6 +121,7 @@ func (s *Schema) KeepVersionKeys(current *Schema, renames map[string]string) {
 		return
 	}
 
+	renames = current.openRenames(renames)
 	gone := map[string]bool{} // these names belong to other fields now, or to new ones
 	for _, former := range renames {
 		gone[former] = true
@@ -80,8 +132,7 @@ func (s *Schema) KeepVersionKeys(current *Schema, renames map[string]string) {
 			continue
 		}
 		former, renamed := renames[field.Name]
-		// A request that is sent again has renames that are done already.
-		if renamed = renamed && current.HasField(former); !renamed {
+		if !renamed {
 			former = field.Name
 		}
 		if !current.HasField(former) || !renamed && gone[former] {

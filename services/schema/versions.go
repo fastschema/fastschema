@@ -6,6 +6,7 @@ import (
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/schema"
 	versionservice "github.com/fastschema/fastschema/services/version"
 )
@@ -70,16 +71,37 @@ func (su *SchemaUpdate) keepVersionKeys() {
 		}
 		s.KeepVersionKeys(current, renames[name])
 	}
+	if su.hasOldVersions {
+		su.updateData.Data.FillVersionKeys(true, su.currentSchema)
+	}
 }
 
-// warnAboutOldVersions is for versions that are turned on. The names that the fields had in the
-// meantime are not known, so versions from before that can have values of other fields.
-func (ss *SchemaService) warnAboutOldVersions(c fs.Context, s *schema.Schema) {
-	if s.Versions == nil || !versionservice.HasTable(c, ss.app.DB(), s.Namespace) {
-		return
+// hasOldVersions reports whether the versions of a schema are turned on, and its table has some from
+// before. The current schema is nil for a new one.
+func (ss *SchemaService) hasOldVersions(c fs.Context, s, current *schema.Schema) (bool, error) {
+	if s.Versions == nil || current != nil && current.Versions != nil {
+		return false, nil
 	}
+	tables := []string{s.Namespace}
+	if current != nil {
+		tables = append(tables, current.Namespace)
+	}
+	for _, table := range tables {
+		has, err := versionservice.HasTable(c, ss.app.DB(), table)
+		if err != nil {
+			return false, errors.InternalServerError().Wrap(err)
+		}
+		if has {
+			return true, nil
+		}
+	}
+
+	return false, nil
+}
+
+func warnAboutOldVersions(c fs.Context, s *schema.Schema) {
 	c.Logger().Warn(fmt.Sprintf(
-		"The table %s still has versions of its records from before. If a field got another name since then, delete them: "+
-			"fastschema content versions purge %s", s.Namespace, s.Name,
+		"The table %s still has versions of its records from before. Fields whose keys were not in the schema show no values of them. "+
+			"To delete all versions of the table: fastschema content versions purge %s", s.Namespace, s.Name,
 	))
 }

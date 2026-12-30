@@ -59,7 +59,7 @@ func (cs *ContentService) Restore(c fs.Context, _ any) (*contentversion.Restored
 	}
 
 	for try := 1; ; try++ {
-		result, err := cs.restoreOnce(c, record, number, data, removed, fields, base, dryRun)
+		result, err := cs.restoreOnce(c, record, version.Number, data, removed, fields, base, dryRun)
 		var status *errors.Error
 		if err != nil && base == nil && try < maxRestoreTries && errors.As(err, &status) && status.Code == versionservice.CodeConflict {
 			continue // the client did not ask for a certain state of the record

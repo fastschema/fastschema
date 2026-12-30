@@ -2,8 +2,6 @@ package versionservice
 
 import (
 	"context"
-	"encoding/json"
-	"slices"
 
 	"entgo.io/ent/dialect/sql"
 	"github.com/fastschema/fastschema/db"
@@ -35,7 +33,7 @@ func (vs *VersionService) List(ctx context.Context, s *schema.Schema, id any, pa
 		return sql.And(sql.EQ(table.C("table_name"), s.Namespace), sql.EQ(table.C("record_id"), RecordKey(id)))
 	}
 
-	// The numbers have no gaps, but the oldest ones can be deleted at any time.
+	// The numbers can have gaps, and the oldest ones can be deleted at any time.
 	rows, err := st.query(ctx, build.Select(sql.As(sql.Count("*"), "number")).From(table).Where(ofRecord()))
 	if err != nil {
 		return nil, 0, vs.Error(ctx, err)
@@ -52,23 +50,36 @@ func (vs *VersionService) List(ctx context.Context, s *schema.Schema, id any, pa
 	return versions, uint(rows[0].Number), nil
 }
 
-// Get returns a version with its data, or nil if the record does not have it.
+// Get returns a version with its data, or nil if the record does not have it. If a later version
+// with the same data has replaced it, see fs.ContentVersion.SameData, it is that one.
 func (vs *VersionService) Get(ctx context.Context, s *schema.Schema, id any, number int64) (*fs.ContentVersion, error) {
 	st := vs.store()
-	table := st.build().Table(fs.ContentVersionTable)
-	versions, err := st.query(ctx, st.build().Select(append([]string{"data"}, infoColumns...)...).From(table).Where(sql.And(
-		sql.EQ(table.C("table_name"), s.Namespace),
-		sql.EQ(table.C("record_id"), RecordKey(id)),
-		sql.EQ(table.C("number"), number),
-	)))
-	if err != nil {
-		return nil, vs.Error(ctx, err)
-	}
-	if len(versions) == 0 {
-		return nil, nil
+	first := func(order func(string) string, columns []string, predicate *sql.Predicate) (*fs.ContentVersion, error) {
+		table := st.build().Table(fs.ContentVersionTable)
+		versions, err := st.query(ctx, st.build().Select(columns...).From(table).
+			Where(sql.And(ofRecords(s.Namespace, []string{RecordKey(id)}), predicate)).OrderBy(order("number")).Limit(1))
+		if err != nil {
+			return nil, vs.Error(ctx, err)
+		}
+		if len(versions) == 0 {
+			return nil, nil
+		}
+		return versions[0], nil
 	}
 
-	return versions[0], nil
+	version, err := first(sql.Asc, append([]string{"data"}, infoColumns...), sql.GTE("number", number))
+	if err != nil || version == nil || version.Number == number {
+		return version, err
+	}
+	if !version.SameData {
+		return nil, nil
+	}
+	// Without an earlier version, the one with this number was too old and can have had other data.
+	if earlier, err := first(sql.Desc, []string{"number"}, sql.LT("number", number)); err != nil || earlier == nil {
+		return nil, err
+	}
+
+	return version, nil
 }
 
 // NotStored returns the fields that have changed in some versions of a record although versions
@@ -86,15 +97,12 @@ func (vs *VersionService) NotStored(ctx context.Context, s *schema.Schema, id an
 
 	keys := []string{}
 	for _, version := range versions {
-		names := []string{}
-		if err := json.Unmarshal([]byte(version.NotStored), &names); err != nil {
+		if keys, err = withNames(keys, version.NotStored); err != nil {
 			return nil, err
 		}
-		keys = append(keys, names...)
 	}
-	slices.Sort(keys)
 
-	return slices.Compact(keys), nil
+	return keys, nil
 }
 
 // Record is a record as it is now.
