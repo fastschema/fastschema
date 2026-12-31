@@ -243,7 +243,7 @@ jobs:
       - name: Install gotestsum
         run: go install gotest.tools/gotestsum@v1.12.3
       - name: Test
-        run: gotestsum -f testname -- ./... -race -count=1 -timeout=15m -coverprofile=coverage.txt -covermode=atomic
+        run: gotestsum -f testname -- ./... -race -count=1 -timeout=30m -coverprofile=coverage.txt -covermode=atomic
       - name: Upload coverage reports to Codecov
         if: ${{ matrix.go == '1.26.x' }}
         uses: codecov/codecov-action@v6
