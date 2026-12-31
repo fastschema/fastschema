@@ -152,9 +152,14 @@ func testLostLease(t *testing.T, d *database) {
 }
 
 // brokenClient is a database that cannot be changed.
-type brokenClient struct{ db.Client }
+type brokenClient struct {
+	db.Client
 
-func (brokenClient) Exec(context.Context, string, ...any) (sql.Result, error) {
+	calls *atomic.Int64
+}
+
+func (c brokenClient) Exec(context.Context, string, ...any) (sql.Result, error) {
+	c.calls.Add(1)
 	return nil, errors.New("no connection")
 }
 
@@ -172,13 +177,16 @@ func testDatabaseIsNotReachable(t *testing.T, d *database) {
 	i := startInstance(t, d.first, w.clock(0), 4, job)
 	w.add(5 * time.Minute)
 	w.until(t, func() bool { return len(job.all()) == 1 }, "run")
-	i.setDB(brokenClient{d.first})
+	broken := brokenClient{d.first, &atomic.Int64{}}
+	i.setDB(broken)
+	// On a busy machine, the last statement of the other client still runs.
+	w.until(t, func() bool { return broken.calls.Load() > 0 }, "no connection")
 	w.add(45 * time.Second)
 	w.settle()
 	assert.Empty(t, canceled)
 	w.add(6 * time.Second)
-	w.settle()
 	if d.config.Driver == "sqlite" {
+		w.settle()
 		// A long transaction of the run also looks like this.
 		assert.Empty(t, canceled)
 		i.setDB(d.first)
@@ -187,13 +195,13 @@ func testDatabaseIsNotReachable(t *testing.T, d *database) {
 		return
 	}
 
-	assert.Len(t, canceled, 1)
+	w.until(t, func() bool { return len(canceled) == 1 }, "cancel")
 	i.setDB(d.first)
 	w.until(t, func() bool { return d.row(t, "alone").State == "failed" }, "end")
 	assert.Contains(t, d.row(t, "alone").Error, "the database could not be reached for too long")
 
 	// A scheduled time is tried again for a minute.
-	i.setDB(brokenClient{d.first})
+	i.setDB(broken)
 	w.add(5*time.Minute - 51*time.Second)
 	w.until(t, func() bool { return len(i.log.with("the state cannot be read or changed: no connection")) == 1 }, "error")
 	close(release)
@@ -375,7 +383,7 @@ func testStopWithoutDatabase(t *testing.T, d *database) {
 	i := startInstance(t, d.first, w.clock(0), 4, job)
 	w.add(time.Minute)
 	w.until(t, func() bool { return len(job.all()) == 1 }, "run")
-	i.setDB(brokenClient{d.first})
+	i.setDB(brokenClient{d.first, &atomic.Int64{}})
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
