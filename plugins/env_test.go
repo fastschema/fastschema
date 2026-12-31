@@ -260,8 +260,8 @@ func TestPluginUpdateExpr(t *testing.T) {
 		description      string
 	}{
 		{"plain payload", "payload", `{"description": "changed"}`, 200, "changed"},
-		{"payload", "payload", `{"$expr": {"description": "UPPER(description)"}}`, 500, "changed"},
-		{"nested payload", "nested", `{"data": {"$expr": {"description": "UPPER(description)"}}}`, 500, "changed"},
+		{"payload", "payload", `{"$expr": {"description": "UPPER(description)"}}`, 400, "changed"},
+		{"nested payload", "nested", `{"data": {"$expr": {"description": "UPPER(description)"}}}`, 400, "changed"},
 		{"written by the plugin", "script", `{}`, 200, "CHANGED"},
 	}
 	for _, tt := range tests {
