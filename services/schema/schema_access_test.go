@@ -1,10 +1,13 @@
 package schemaservice_test
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // The requests of these tests have no user, so none of them is from a root user.
@@ -224,5 +227,90 @@ func TestFieldsNextToAGetter(t *testing.T) {
 	} {
 		status, body := send(tt.path, tt.schema, tt.renames...)
 		assert.Equal(t, 200, status, "%s: %s", tt.name, body)
+	}
+}
+
+// A migration can change what is stored if some settings of a field change.
+func TestSettingsNextToAGetter(t *testing.T) {
+	const getter = `"getter":"$args.Entity.Get('closed') == false ? $args.Value : $undefined"`
+	field := func(kind, name, more string) string {
+		return `{"type":"` + kind + `","name":"` + name + `","label":"F"` + more + `}`
+	}
+	schemaOf := func(name, more string, fields ...string) string {
+		return `{"name":"` + name + `","namespace":"` + name + `s","label_field":"title",` + more + `"fields":[` + strings.Join(append([]string{field("string", "title", "")}, fields...), ",") + `]}`
+	}
+	fields := []string{
+		field("bool", "closed", `,"optional":true`), field("enum", "kind", `,"optional":true,"enums":[{"value":"a","label":"A"},{"value":"b","label":"B"}]`),
+		field("int", "count", ""), field("string", "code", `,"size":20`), field("string", "long", `,"size":500`), field("text", "body", ""), field("bytes", "raw", ""),
+		field("relation", "page", `,"optional":true,"relation":{"schema":"page","field":"members","type":"o2m","optional":true}`),
+	}
+	phone := field("string", "phone", `,"optional":true,`+getter)
+	schemas := map[string]string{
+		"member":  schemaOf("member", "", append(fields, phone)...),
+		"contact": schemaOf("contact", "", append(fields[:7:7], field("string", "phone", `,"optional":true`))...),
+		"page":    schemaOf("page", "", field("relation", "members", `,"optional":true,"relation":{"schema":"member","field":"page","type":"o2m","owner":true,"optional":true}`)),
+		"log":     schemaOf("log", `"disable_timestamp":true,`, field("time", "created_at", `,"optional":true`), phone),
+	}
+	app, _, server := createSchemaService(t, &testSchemaSeviceConfig{extraSchemas: schemas})
+	before := readDir(t, app.schemaDir)
+	change := func(t *testing.T, name string, changes ...string) (int, string) {
+		schema := schemas[name]
+		for i := 0; i < len(changes); i += 2 {
+			require.Equal(t, 1, strings.Count(schema, changes[i]), changes[i])
+			schema = strings.Replace(schema, changes[i], changes[i+1], 1)
+		}
+		return send(t, server, "PUT", "/schema/"+name, `{"schema":`+schema+`}`)
+	}
+
+	for _, tt := range []struct {
+		name, schema, field string
+		changes             []string
+	}{
+		{"required", "member", "closed", []string{`"closed","label":"F","optional":true`, `"closed","label":"F"`}},
+		{"required with a default", "member", "closed", []string{`"closed","label":"F","optional":true`, `"closed","label":"F","default":false`}},
+		{"required relation", "member", "page", []string{`"page","label":"F","optional":true`, `"page","label":"F"`}},
+		{"attribute", "member", "count", []string{`"name":"count"`, `"name":"count","db":{"attr":"UNSIGNED"}`}},
+		{"collation", "member", "title", []string{`"name":"title"`, `"name":"title","db":{"collation":"utf8mb4_bin"}`}},
+		{"increment", "member", "count", []string{`"name":"count"`, `"name":"count","db":{"increment":true}`}},
+		{"key", "member", "count", []string{`"name":"count"`, `"name":"count","db":{"key":"UNI"}`}},
+		{"removed enum value", "member", "kind", []string{`,{"value":"b","label":"B"}`, ``}},
+		{"changed enum value", "member", "kind", []string{`"value":"b"`, `"value":"B"`}},
+		{"smaller size", "member", "code", []string{`"size":20`, `"size":10`}},
+		{"no size anymore", "member", "long", []string{`,"size":500`, ``}},
+		{"first size of a string", "member", "title", []string{`"name":"title"`, `"name":"title","size":100`}},
+		{"first size of a text", "member", "body", []string{`"name":"body"`, `"name":"body","size":1000`}},
+		{"first size of bytes", "member", "raw", []string{`"name":"raw"`, `"name":"raw","size":100`}},
+		{"field with the getter", "member", "phone", []string{`"name":"phone"`, `"name":"phone","size":10`}},
+		{"generated timestamp", "log", "created_at", []string{`"disable_timestamp":true,`, ``}},
+	} {
+		status, body := change(t, tt.schema, tt.changes...)
+		assert.Equal(t, 403, status, "%s: %s", tt.name, body)
+		assert.Contains(t, body, "the field "+tt.field+" of the schema "+tt.schema, tt.name)
+		assert.Contains(t, body, "settings that can change stored values", tt.name)
+		assert.Equal(t, before, readDir(t, app.schemaDir), tt.name)
+	}
+
+	for _, tt := range []struct {
+		name, schema string
+		changes      []string
+	}{
+		{"unchanged", "member", nil},
+		{"default", "member", []string{`"closed","label":"F"`, `"closed","label":"F","default":true`}},
+		{"optional", "member", []string{`"title","label":"F"`, `"title","label":"F","optional":true`}},
+		{"new enum value and label", "member", []string{`{"value":"b","label":"B"}`, `{"value":"c","label":"C"},{"value":"b","label":"D"}`}},
+		{"larger size", "member", []string{`"size":20`, `"size":30`}},
+		{"first size that is larger", "member", []string{`"name":"title"`, `"name":"title","size":300`}},
+		{"empty db", "member", []string{`"name":"count"`, `"name":"count","db":{}`}},
+		{"rule", "member", []string{`"name":"title"`, `"name":"title","validation":{"min_length":2}`}},
+		{"other settings", "member", []string{`"name":"count"`, `"name":"count","unique":true,"sortable":true,"filterable":true,"immutable":true,"multiple":true`}},
+		{"schema without a getter", "contact", []string{`"closed","label":"F","optional":true`, `"closed","label":"F","default":false`,
+			`"size":20`, `"size":10`, `,{"value":"b","label":"B"}`, ``, `"name":"title"`, `"name":"title","db":{"collation":"utf8mb4_bin"}`}},
+	} {
+		status, body := change(t, tt.schema, tt.changes...)
+		assert.Equal(t, 200, status, "%s: %s", tt.name, body)
+		for name, content := range before {
+			require.NoError(t, os.WriteFile(filepath.Join(app.schemaDir, name), []byte(content), 0600))
+		}
+		require.NoError(t, app.Reload(t.Context(), nil))
 	}
 }

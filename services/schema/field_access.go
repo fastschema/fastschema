@@ -1,6 +1,8 @@
 package schemaservice
 
 import (
+	"math"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -107,9 +109,9 @@ func (fc *fieldChanges) checkGetters(before, after *schema.Schema) error {
 
 	for _, field := range before.Fields {
 		next := after.Field(field.Name)
-		if next == nil || !fc.isSame(field, next) || fc.isRenamed(before, after, field.Name) {
-			return errors.Forbidden("Only root users can rename or remove the field %s of the schema %s, change its type or its relation, or "+
-				"give another field its name, because the field %s has a getter, which can use it", field.Name, before.Name, name)
+		if next == nil || !fc.isSame(field, next) || canChangeValues(field, next) || fc.isRenamed(before, after, field.Name) {
+			return errors.Forbidden("Only root users can rename or remove the field %s of the schema %s, change its type, its relation or settings that "+
+				"can change stored values, or give another field its name, because the field %s has a getter, which can use it", field.Name, before.Name, name)
 		}
 		if after.Versions != nil && fc.isStored(before, field) && !fc.isStored(after, next) {
 			return errors.Forbidden("Only root users can exclude the field %s of the schema %s from versions, because the field %s has a getter, "+
@@ -118,6 +120,34 @@ func (fc *fieldChanges) checkGetters(before, after *schema.Schema) error {
 	}
 
 	return nil
+}
+
+// canChangeValues reports whether a migration to the settings of a field can change its stored
+// values. A required field gets a value where it had none, and a column can lose values that do not
+// fit anymore.
+func canChangeValues(before, after *schema.Field) bool {
+	return before.Optional && !after.Optional || columnSize(after) < columnSize(before) || !reflect.DeepEqual(before.DB.Clone(), after.DB.Clone()) ||
+		slices.ContainsFunc(before.Enums, func(enum *schema.FieldEnum) bool {
+			return !slices.ContainsFunc(after.Enums, func(other *schema.FieldEnum) bool { return other.Value == enum.Value })
+		})
+}
+
+// columnSize returns the size of a column. Without one, it is the default of MySQL, because the
+// other databases have no limit.
+func columnSize(field *schema.Field) int64 {
+	if field.Size > 0 {
+		return field.Size
+	}
+	switch field.Type {
+	case schema.TypeString:
+		return 255
+	case schema.TypeBytes:
+		return math.MaxUint16
+	case schema.TypeText:
+		return math.MaxInt32
+	}
+
+	return 0
 }
 
 // isStored reports whether versions have the value of a field, which is the column for a relation

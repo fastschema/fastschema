@@ -307,6 +307,40 @@ func TestStoredRelationsOfASchemaWithAGetter(t *testing.T) {
 	})
 }
 
+// Such changes of settings can fill the empty values of the records.
+func TestSettingsOfASchemaWithAGetter(t *testing.T) {
+	member := `{"name": "member", "namespace": "members", "label_field": "title", "fields": [
+		{"type": "string", "name": "title", "label": "Title"},
+		{"type": "bool", "name": "closed", "label": "Closed", "optional": true},
+		{"type": "int", "name": "level", "label": "Level", "optional": true},
+		{"type": "enum", "name": "kind", "label": "Kind", "optional": true, "enums": [{"value": "open", "label": "O"}, {"value": "other", "label": "P"}]},
+		{"type": "string", "name": "phone", "label": "Phone", "optional": true,
+			"getter": "$context.User().IsRoot() || $args.Entity.Get('closed') == false ? $args.Value : $undefined"}]}`
+	onDatabases(t, func(t *testing.T, d *target) {
+		withStores(t, d, func(t *testing.T, d *target, store func(*fs.Config)) {
+			a := d.start(t, appDir(t, map[string]string{"member": member}), store)
+			editor, path := a.editor(), "/api/content/member/"+a.create("member", map[string]any{"title": "t", "phone": "p"})
+			schema, record, shown := a.ok("GET", "/api/schema/member", nil), a.ok("GET", path, nil), editor.ok("GET", path, nil)
+			for name, value := range map[string]any{"closed": false, "level": 0, "kind": "open"} {
+				status, answer := editor.change("member", nil, nil, func(data map[string]any) {
+					field := fieldOf(data, name)
+					field["optional"], field["default"] = false, value
+					if name == "kind" {
+						field["enums"] = field["enums"].([]any)[:1]
+					}
+				})
+				assert.Equal(t, 403, status, "%s: %v", name, answer)
+				assert.Equal(t, schema, a.ok("GET", "/api/schema/member", nil), name)
+				assert.Equal(t, record, a.ok("GET", path, nil), name)
+				assert.Equal(t, shown, editor.ok("GET", path, nil), name)
+			}
+			status, answer := editor.change("member", nil, nil, func(data map[string]any) { fieldOf(data, "closed")["default"] = false })
+			assert.Equal(t, 200, status, answer)
+			assert.Equal(t, record, a.ok("GET", path, nil), "only new records get a default")
+		})
+	})
+}
+
 type badge struct {
 	Title string `json:"title"`
 	Code  string `json:"code" fs:"optional" fs.getter:"$context.User().IsRoot() ? $args.Value : $undefined"`
