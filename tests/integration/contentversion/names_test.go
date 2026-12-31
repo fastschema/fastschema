@@ -3,7 +3,6 @@ package contentversion
 import (
 	"encoding/json"
 	"fmt"
-	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -180,28 +179,25 @@ func (i *instance) versionData(path string, number int) map[string]any {
 
 // Fields can get the names of each other in one change. The history follows the content.
 func TestFieldNamesOfEachOther(t *testing.T) {
-	tests := map[string]struct {
-		renames map[string]string
-		names   map[string]string // the names after the change by the ones before it
-	}{
-		"swap":  {map[string]string{"phone": "mobile", "mobile": "phone"}, map[string]string{"office": "office"}},
-		"ring":  {map[string]string{"phone": "mobile", "mobile": "office", "office": "phone"}, nil},
-		"chain": {map[string]string{"phone": "mobile", "mobile": "other"}, map[string]string{"office": "office"}},
+	// The names after the change by the ones before it.
+	tests := map[string]map[string]string{
+		"swap":  {"phone": "mobile", "mobile": "phone", "office": "office"},
+		"ring":  {"phone": "mobile", "mobile": "office", "office": "phone"},
+		"chain": {"phone": "mobile", "mobile": "other", "office": "office"},
 	}
 	onDatabases(t, func(t *testing.T, d *target) {
-		for name, test := range tests {
+		for name, renames := range tests {
 			t.Run(name, func(t *testing.T) {
 				withStores(t, d, func(t *testing.T, d *target, store func(*fs.Config)) {
 					a := d.start(t, appDir(t, map[string]string{"person": personSchema}), store)
 					content := map[string]any{"phone": "p", "mobile": "m", "office": "o"}
 					id := a.create("person", map[string]any{"title": "t", "phone": "p", "mobile": "m", "office": "o"})
 					path, expected := "/api/content/person/"+id, map[string]any{"title": "t"}
-					maps.Copy(test.renames, test.names)
-					for before, after := range test.renames {
+					for before, after := range renames {
 						expected[after] = content[before]
 					}
 
-					a.changed("person", test.renames)
+					a.changed("person", renames)
 					record := a.ok("GET", path, nil)
 					for field, value := range expected {
 						assert.Equal(t, value, record[field], "the record, %s", field)
