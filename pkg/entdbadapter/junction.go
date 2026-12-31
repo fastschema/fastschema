@@ -152,7 +152,7 @@ func (d *Adapter) nameJunctionIndexes(junctions []*Model, kept map[*Model]*atlas
 // junctionIndex returns the unique index of the foreign keys.
 func junctionIndex(junction *Model) *entSchema.Index {
 	for _, index := range junction.entTable.Indexes {
-		if index.Unique && index.Name == defaultJunctionIndexName(junction.entTable.Columns) {
+		if index.Unique {
 			return index
 		}
 	}

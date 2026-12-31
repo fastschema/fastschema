@@ -95,8 +95,11 @@ func testOnlyRootMovesColumnsOfGetters(t *testing.T, store string) {
 		assert.Equal(t, before, state(), "%s: nothing is changed", tt.name)
 	}
 
-	resp := update(manager, schema("doc", field("name"), hidden("secret_id"), first), rename("nick", "name"))
-	assert.Equal(t, 200, resp.Code, "another field: %s", resp.Body.String())
+	renamed := schema("doc", field("name"), hidden("secret_id"), first)
+	resp := update(manager, renamed, rename("nick", "name"))
+	assert.Equal(t, 403, resp.Code, "another field, which the getter can use: %s", resp.Body.String())
+	resp = update(root, renamed, rename("nick", "name"))
+	require.Equal(t, 200, resp.Code, resp.Body.String())
 	resp = update(root, schema("doc", field("name"), hidden("secret_id"), first, relation("secret", "docs", nil)))
 	require.Equal(t, 200, resp.Code, resp.Body.String())
 	resp = update(manager, schema("doc", field("name"), field("more"), hidden("secret_id"), first, relation("secret", "docs", nil)))

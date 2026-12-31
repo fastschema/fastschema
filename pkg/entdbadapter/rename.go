@@ -81,6 +81,7 @@ func storedNames(changes *db.Changes) *db.Changes {
 	stored := *changes
 	stored.RenameTables, stored.RenameFields = cut(changes.RenameTables), cut(changes.RenameFields)
 	stored.RemovedColumns = cut(changes.RemovedColumns)
+	stored.RemovedJunctions = utils.Map(changes.RemovedJunctions, cutName)
 
 	return &stored
 }
@@ -116,6 +117,73 @@ func checkNames(tables []*entSchema.Table) error {
 			if err := check(table.Name, column.Name); err != nil {
 				return err
 			}
+		}
+	}
+
+	return nil
+}
+
+// useStoredNames gives the tables of the migration the names that PostgreSQL stores, because it
+// finds the existing ones only with these. The columns are copies, so the queries do not change.
+func (d *Adapter) useStoredNames() error {
+	if d.driver.Dialect() != dialect.Postgres {
+		return nil
+	}
+	if err := checkNames(d.tables); err != nil {
+		return err
+	}
+
+	copies := map[*entSchema.Column]*entSchema.Column{}
+	cut := func(columns []*entSchema.Column) {
+		for i, column := range columns {
+			if column == nil || !IsCut(dialect.Postgres, column.Name) {
+				continue
+			}
+			if copies[column] == nil {
+				stored := *column
+				stored.Name = cutName(column.Name)
+				copies[column] = &stored
+			}
+			columns[i] = copies[column]
+		}
+	}
+	tables := slices.Clone(d.tables)
+	for _, models := range d.sharedJunctions {
+		tables = append(tables, utils.Map(models, func(m *Model) *entSchema.Table { return m.entTable })...)
+	}
+	for _, table := range tables {
+		table.Name = cutName(table.Name)
+		cut(table.Columns)
+		cut(table.PrimaryKey)
+		for _, index := range table.Indexes {
+			cut(index.Columns)
+		}
+		for _, key := range table.ForeignKeys {
+			key.RefTable.Name = cutName(key.RefTable.Name)
+			cut(key.Columns)
+			cut(key.RefColumns)
+		}
+	}
+
+	return nil
+}
+
+// cutIndexNames gives the indexes the names that PostgreSQL stores. The one of a unique column gets
+// its name only with the migration. PostgreSQL has the same names for tables and indexes.
+func cutIndexNames(tables []*atlasSchema.Table) error {
+	names := map[string]string{}
+	for _, table := range tables {
+		names[table.Name] = table.Name
+	}
+	for _, table := range tables {
+		for _, index := range table.Indexes {
+			name := index.Name
+			index.Name = cutName(name)
+			if other, ok := names[index.Name]; ok && other != name {
+				return fmt.Errorf("PostgreSQL cuts names to %d bytes, and then the index %q of the table %q and %q are the same",
+					maxNameLength, name, table.Name, other)
+			}
+			names[index.Name] = name
 		}
 	}
 

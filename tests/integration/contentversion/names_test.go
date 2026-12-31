@@ -399,6 +399,132 @@ func TestFieldNamesOfRelations(t *testing.T) {
 	})
 }
 
+// A relation to a single record keeps its content and its history, whichever side the change is for.
+func TestHistoryOfARelationRenamedFromTheOtherSide(t *testing.T) {
+	onDatabases(t, func(t *testing.T, d *target) {
+		a := d.start(t, appDir(t, map[string]string{
+			"doc":  withRelations("doc", singleRelation("label", "mark", "docs", false)),
+			"mark": withRelations("mark", singleRelation("docs", "doc", "label", true)),
+		}))
+		mark := a.create("mark", map[string]any{"title": "x"})
+		id := a.create("doc", map[string]any{"title": "a", "label": map[string]any{"id": mark}})
+		path := "/api/content/doc/" + id
+		status, answer := a.change("mark", map[string]string{"docs": "papers"}, nil, func(data map[string]any) {
+			fieldOf(data, "papers")["relation"].(map[string]any)["field"] = "topic"
+		})
+		require.Equal(t, 200, status, answer)
+
+		topic := func() any { return a.ok("GET", path+"?select=title,topic", nil)["topic"] }
+		require.NotNil(t, topic())
+		assert.Equal(t, mark, topic().(map[string]any)["id"])
+		assert.Equal(t, mark, a.versionData(path, 1)["topic_id"])
+		a.ok("PUT", path, map[string]any{"topic": map[string]any{"$clear": true}})
+		require.Nil(t, topic())
+		a.ok("POST", path+"/versions/1/restore", nil)
+		require.NotNil(t, topic())
+		assert.Equal(t, mark, topic().(map[string]any)["id"])
+	})
+}
+
+func singleRelation(name, schema, other string, owner bool) string {
+	return fmt.Sprintf(`{"type": "relation", "name": "%s", "label": "R", "optional": true,
+		"relation": {"schema": "%s", "field": "%s", "type": "o2m", "owner": %t, "optional": true}}`, name, schema, other, owner)
+}
+
+func withRelations(name string, fields ...string) string {
+	return strings.Replace(titledSchema(name, name+"s"), `"fields": [`, `"fields": [`+strings.Join(fields, ",")+",", 1)
+}
+
+// If a rename of a relation is sent again, or its field never existed, nothing tells what the
+// client wants. The dashboard goes on from the answer of the last save, which has the names of
+// the columns.
+func TestRepeatedRenameOfARelation(t *testing.T) {
+	onDatabases(t, func(t *testing.T, d *target) {
+		withStores(t, d, func(t *testing.T, d *target, store func(*fs.Config)) {
+			schemas, kinds := map[string]string{}, []string{"o2m", "o2o", "m2m"}
+			for _, kind := range kinds {
+				doc, mark, node := "doc"+kind, "mark"+kind, "node"+kind
+				for name, content := range map[string]string{
+					doc:  withRelations(doc, singleRelation("label", mark, "docs", false)),
+					mark: withRelations(mark, singleRelation("docs", doc, "label", true)),
+					node: withRelations(node, singleRelation("parent", node, "children", false), singleRelation("children", node, "parent", true)),
+				} {
+					schemas[name] = strings.ReplaceAll(content, `"o2m"`, `"`+kind+`"`)
+				}
+			}
+			a := d.start(t, appDir(t, schemas), store)
+			for _, kind := range kinds {
+				for _, c := range []struct{ schema, target, from, to string }{
+					{"doc" + kind, "mark" + kind, "label", "topic"}, {"node" + kind, "node" + kind, "parent", "whole"},
+				} {
+					link := any(map[string]any{"id": a.create(c.target, map[string]any{"title": "linked"})})
+					if kind == "m2m" {
+						link = []any{link}
+					}
+					record := "/api/content/" + c.schema + "/" + a.create(c.schema, map[string]any{"title": "a", c.from: link}) + "?select=title," + c.to
+					path := "/api/schema/" + c.schema
+					data := a.ok("PUT", path, map[string]any{"schema": a.ok("GET", path, nil)})
+					fieldOf(data, c.from)["name"] = c.to
+					request := map[string]any{"schema": data, "rename_fields": []any{map[string]any{"from": c.from, "to": c.to}}}
+					a.ok("PUT", path, request)
+					require.Contains(t, fmt.Sprint(a.ok("GET", record, nil)[c.to]), "linked", c.schema)
+					refused := func(text string) {
+						t.Helper()
+						before := a.ok("GET", path, nil)
+						status, answer := a.send("PUT", path, request)
+						assert.Equal(t, 400, status, c.schema)
+						assert.Contains(t, fmt.Sprint(answer), text)
+						assert.Equal(t, before, a.ok("GET", path, nil))
+						assert.Contains(t, fmt.Sprint(a.ok("GET", record, nil)[c.to]), "linked", c.schema)
+					}
+					refused("the relation " + c.from + " of the schema " + c.schema + " does not exist, perhaps it was renamed to " + c.to + " already: load the schema again")
+
+					request["schema"], request["rename_fields"] = a.ok("GET", path, nil), []any{map[string]any{"from": "never", "to": c.to}}
+					refused("the relation never of the schema " + c.schema + " does not exist")
+
+					if kind == "o2m" {
+						field := fieldOf(request["schema"].(map[string]any), c.to)
+						field["name"], field["relation"].(map[string]any)["type"] = "last", "m2m"
+						request["rename_fields"] = []any{map[string]any{"from": c.to, "to": "last"}}
+						refused("cannot be renamed and become many-to-many at once")
+					}
+				}
+			}
+		})
+	})
+}
+
+// Clients send back the columns of relations that they get from the API. These are not fields of
+// their own, also if the relation gets another name.
+func TestExcludeWithTheFieldsOfTheAPI(t *testing.T) {
+	onDatabases(t, func(t *testing.T, d *target) {
+		excluding := func(content, names string) string {
+			return strings.Replace(content, `"versions": {}`, `"versions": {"exclude": [`+names+`]}`, 1)
+		}
+		node := withRelations("node", singleRelation("parent", "node", "children", false), singleRelation("children", "node", "parent", true))
+		a := d.start(t, appDir(t, map[string]string{
+			"node": excluding(node, `"children", "parent"`),
+			"doc":  excluding(withRelations("doc", singleRelation("label", "mark", "docs", false)), `"label"`),
+			"mark": withRelations("mark", singleRelation("docs", "doc", "label", true)),
+		}))
+		for _, change := range []struct {
+			schema, from, to, other string
+			exclude                 []any
+		}{
+			{"doc", "label", "topic", "docs", []any{"topic"}},
+			{"node", "children", "parts", "whole", []any{"parts", "whole"}},
+		} {
+			data := a.ok("GET", "/api/schema/"+change.schema, nil)
+			field := fieldOf(data, change.from)
+			field["name"], field["relation"].(map[string]any)["field"] = change.to, change.other
+			request := map[string]any{"schema": data, "rename_fields": []any{map[string]any{"from": change.from, "to": change.to}}}
+			a.ok("PUT", "/api/schema/"+change.schema, request)
+			exclude := a.ok("GET", "/api/schema/"+change.schema, nil)["versions"].(map[string]any)["exclude"]
+			assert.ElementsMatch(t, change.exclude, exclude, change.schema)
+		}
+	})
+}
+
 // A new schema can add a relation to an existing one, with the name of one that was removed.
 func TestFieldNamesOfANewSchema(t *testing.T) {
 	onDatabases(t, func(t *testing.T, d *target) {

@@ -92,8 +92,27 @@ func loadManagedObjects(
 		m.stored = map[managedKey]string{}
 	}
 	m.rows = maps.Clone(m.stored)
+	m.useStoredNames()
 
 	return m
+}
+
+// useStoredNames is for the rows of older versions, which had the names of the schemas.
+func (m *managedObjects) useStoredNames() {
+	for key, definition := range m.stored {
+		stored := key
+		stored.table = StoredName(m.driver.Dialect(), key.table)
+		if key.kind != managedForeignKey {
+			stored.name = StoredName(m.driver.Dialect(), key.name)
+		}
+		if stored == key {
+			continue
+		}
+		delete(m.rows, key)
+		if _, ok := m.rows[stored]; !ok {
+			m.rows[stored] = definition
+		}
+	}
 }
 
 func (m *managedObjects) read(ctx context.Context) error {
@@ -205,6 +224,11 @@ func (m *managedObjects) diff(ctx context.Context) entSchema.DiffHook {
 			current.Tables = slices.DeleteFunc(current.Tables, func(table *atlasSchema.Table) bool {
 				return slices.Contains(m.ignored, table.Name)
 			})
+			if m.driver.Dialect() == dialect.Postgres {
+				if err := cutIndexNames(desired.Tables); err != nil {
+					return nil, err
+				}
+			}
 			m.collect(current, desired)
 
 			// The columns of removed fields are never dropped.

@@ -56,8 +56,11 @@ func TestVersionsOfASchemaWithAGetter(t *testing.T) {
 		answerOf := func() string { return editor.raw("GET", path+"/versions/1", editor.token).Body.String() }
 		assert.NotContains(t, answerOf(), "private")
 
-		// Other changes are possible, and an excluded field can get another name.
-		status, answer = editor.change("member", map[string]string{"note": "remark"}, []string{"more"}, func(data map[string]any) {
+		// Other changes are possible. The getter can also use an excluded field.
+		status, answer = editor.change("member", map[string]string{"note": "remark"}, nil)
+		require.Equal(t, 403, status, answer)
+		a.changed("member", map[string]string{"note": "remark"})
+		status, answer = editor.change("member", nil, []string{"more"}, func(data map[string]any) {
 			data["versions"].(map[string]any)["keep"] = 7
 		})
 		require.Equal(t, 200, status, answer)
@@ -146,7 +149,7 @@ func withField(name, kind string) func(data map[string]any) {
 	}
 }
 
-// If a schema has versions and a getter, only root users change the fields that versions store.
+// If a schema has a getter, only root users change its fields, also those that versions exclude.
 func TestStoredFieldsOfASchemaWithAGetter(t *testing.T) {
 	type renames [][2]string
 	type request struct {
@@ -177,15 +180,17 @@ func TestStoredFieldsOfASchemaWithAGetter(t *testing.T) {
 		{"case without a rename", nil, changes{as("closed", "Closed")}},
 		{"former name in another case", renames{{"CLOSED", "was"}}, changes{withField("was", "bool")}},
 		{"exclude", nil, changes{setVersions(map[string]any{"exclude": []string{"closed", "note"}})}},
+		{"rename of an excluded field", renames{{"note", "remark"}}, changes{as("note", "remark")}},
+		{"with its new name", renames{{"note", "remark"}}, changes{as("note", "remark"), setVersions(map[string]any{"exclude": []string{"remark"}})}},
+		{"rename of an excluded field and new field", renames{{"note", "remark"}}, changes{as("note", "remark"), withField("note", "bool")}},
+		{"rename and not excluded anymore", renames{{"note", "remark"}}, changes{as("note", "remark"), setVersions(map[string]any{})}},
+		{"removed excluded field", nil, changes{without("note"), setVersions(map[string]any{})}},
+		{"rename and turned off", renames{{"closed", "was"}}, changes{as("closed", "was"), setVersions(nil)}},
 	}
 	allowed := []request{
 		{"new field and label", nil, changes{withField("more", "string"), func(data map[string]any) { fieldOf(data, "closed")["label"] = "New" }}},
 		{"keep", nil, changes{setVersions(map[string]any{"keep": 7, "exclude": []string{"note"}})}},
-		{"rename of an excluded field", renames{{"note", "remark"}}, changes{as("note", "remark")}},
-		{"with its new name", renames{{"note", "remark"}}, changes{as("note", "remark"), setVersions(map[string]any{"exclude": []string{"remark"}})}},
-		{"rename and new field", renames{{"note", "remark"}}, changes{as("note", "remark"), withField("note", "bool")}},
-		{"not excluded anymore", renames{{"note", "remark"}}, changes{as("note", "remark"), setVersions(map[string]any{})}},
-		{"removed excluded field", nil, changes{without("note"), setVersions(map[string]any{})}},
+		{"not excluded anymore", nil, changes{setVersions(map[string]any{})}},
 		{"name of the schema", nil, changes{func(data map[string]any) { data["name"], data["namespace"] = "person", "people" }}},
 		{"turned off", nil, changes{setVersions(nil)}},
 	}
@@ -299,5 +304,63 @@ func TestStoredRelationsOfASchemaWithAGetter(t *testing.T) {
 			status, answer = a.change("mark", map[string]string{"docs": ""}, nil)
 			assert.Equal(t, 200, status, "a root user may do it: %v", answer)
 		})
+	})
+}
+
+// Such changes of settings can fill the empty values of the records.
+func TestSettingsOfASchemaWithAGetter(t *testing.T) {
+	member := `{"name": "member", "namespace": "members", "label_field": "title", "fields": [
+		{"type": "string", "name": "title", "label": "Title"},
+		{"type": "bool", "name": "closed", "label": "Closed", "optional": true},
+		{"type": "int", "name": "level", "label": "Level", "optional": true},
+		{"type": "enum", "name": "kind", "label": "Kind", "optional": true, "enums": [{"value": "open", "label": "O"}, {"value": "other", "label": "P"}]},
+		{"type": "string", "name": "phone", "label": "Phone", "optional": true,
+			"getter": "$context.User().IsRoot() || $args.Entity.Get('closed') == false ? $args.Value : $undefined"}]}`
+	onDatabases(t, func(t *testing.T, d *target) {
+		withStores(t, d, func(t *testing.T, d *target, store func(*fs.Config)) {
+			a := d.start(t, appDir(t, map[string]string{"member": member}), store)
+			editor, path := a.editor(), "/api/content/member/"+a.create("member", map[string]any{"title": "t", "phone": "p"})
+			schema, record, shown := a.ok("GET", "/api/schema/member", nil), a.ok("GET", path, nil), editor.ok("GET", path, nil)
+			for name, value := range map[string]any{"closed": false, "level": 0, "kind": "open"} {
+				status, answer := editor.change("member", nil, nil, func(data map[string]any) {
+					field := fieldOf(data, name)
+					field["optional"], field["default"] = false, value
+					if name == "kind" {
+						field["enums"] = field["enums"].([]any)[:1]
+					}
+				})
+				assert.Equal(t, 403, status, "%s: %v", name, answer)
+				assert.Equal(t, schema, a.ok("GET", "/api/schema/member", nil), name)
+				assert.Equal(t, record, a.ok("GET", path, nil), name)
+				assert.Equal(t, shown, editor.ok("GET", path, nil), name)
+			}
+			status, answer := editor.change("member", nil, nil, func(data map[string]any) { fieldOf(data, "closed")["default"] = false })
+			assert.Equal(t, 200, status, answer)
+			assert.Equal(t, record, a.ok("GET", path, nil), "only new records get a default")
+		})
+	})
+}
+
+type badge struct {
+	Title string `json:"title"`
+	Code  string `json:"code" fs:"optional" fs.getter:"$context.User().IsRoot() ? $args.Value : $undefined"`
+}
+
+// The getters of FastSchema itself do not use relations that an app adds. Nobody knows that of the
+// ones in the system schemas of an app.
+func TestRelationsToSystemSchemas(t *testing.T) {
+	onDatabases(t, func(t *testing.T, d *target) {
+		a := d.start(t, appDir(t, nil), func(c *fs.Config) { c.SystemSchemas = []any{badge{}} })
+		editor, doc := a.editor(), map[string]any{}
+		content := withRelations("doc", singleRelation("author", "user", "docs", false), singleRelation("badge", "badge", "docs", false))
+		require.NoError(t, json.Unmarshal([]byte(content), &doc))
+		editor.ok("POST", "/api/schema", doc)
+		status, answer := editor.change("doc", map[string]string{"badge": ""}, nil)
+		assert.Equal(t, 403, status, answer)
+		assert.Contains(t, fmt.Sprint(answer), "the field docs of the schema badge")
+		status, answer = editor.change("doc", map[string]string{"author": "writer"}, nil)
+		assert.Equal(t, 200, status, answer)
+		status, answer = editor.change("doc", map[string]string{"writer": ""}, nil)
+		assert.Equal(t, 200, status, answer)
 	})
 }

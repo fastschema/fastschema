@@ -64,7 +64,8 @@ func excludedFields(asked []string, current, updated *schema.Schema, renames []*
 			return slices.Contains(current.Versions.Exclude, name) && slices.Contains(asked, name)
 		}) {
 			for _, name := range names {
-				if updated.HasField(name) {
+				// A client can send the generated column back.
+				if former := updated.Field(name); former != nil && !former.IsGenerated() {
 					add(name)
 				}
 			}

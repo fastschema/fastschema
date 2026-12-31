@@ -1,6 +1,8 @@
 package schemaservice
 
 import (
+	"math"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -58,7 +60,7 @@ func (ss *SchemaService) checkFields(c fs.Context, current, updated *schema.Buil
 		if err := changes.checkExpressions(before, after); err != nil {
 			return err
 		}
-		if err := changes.checkVersions(before, after); err != nil {
+		if err := changes.checkGetters(before, after); err != nil {
 			return err
 		}
 	}
@@ -83,31 +85,69 @@ func (fc *fieldChanges) checkExpressions(before, after *schema.Schema) error {
 	return nil
 }
 
-// checkVersions protects the fields that versions store, if a field of the schema has a getter.
-// For a field without a value in a version, the getter gets the value of today. Nobody knows which
-// fields it needs, so it can be any of them.
-func (fc *fieldChanges) checkVersions(before, after *schema.Schema) error {
+// isBuiltIn reports whether FastSchema itself has the schema. Its getters do not use the relations
+// that apps add, for example to the users.
+func isBuiltIn(s *schema.Schema) bool {
+	return s.IsSystemSchema && slices.ContainsFunc(fs.SystemSchemaTypes, func(value any) bool {
+		builtIn, err := schema.CreateSchema(value)
+		return err == nil && builtIn.Name == s.Name
+	})
+}
+
+// checkGetters protects all fields of a schema that has a field with a getter. A getter can use the
+// other fields of the record, and nobody knows which ones, so it can be any of them. For a field
+// without a value in a version, it gets the value of today.
+func (fc *fieldChanges) checkGetters(before, after *schema.Schema) error {
 	getter := slices.IndexFunc(before.Fields, func(field *schema.Field) bool { return field.Getter != "" })
-	if getter < 0 || after.Versions == nil {
+	if getter < 0 || isBuiltIn(before) {
 		return nil
 	}
-	if before.Versions == nil {
-		return errors.Forbidden("Only root users can turn on versions, because the field %s has a getter", before.Fields[getter].Name)
+	name := before.Fields[getter].Name
+	if before.Versions == nil && after.Versions != nil {
+		return errors.Forbidden("Only root users can turn on versions, because the field %s has a getter", name)
 	}
 
 	for _, field := range before.Fields {
-		if !fc.isStored(before, field) {
-			continue
-		}
 		next := after.Field(field.Name)
-		if next == nil || !fc.isSame(field, next) || !fc.isStored(after, next) || fc.isRenamed(before, after, field.Name) {
-			return errors.Forbidden("Only root users can rename, remove or exclude the field %s of the schema %s, change its type or "+
-				"give another field its name, because versions store it and the field %s has a getter",
-				field.Name, before.Name, before.Fields[getter].Name)
+		if next == nil || !fc.isSame(field, next) || canChangeValues(field, next) || fc.isRenamed(before, after, field.Name) {
+			return errors.Forbidden("Only root users can rename or remove the field %s of the schema %s, change its type, its relation or settings that "+
+				"can change stored values, or give another field its name, because the field %s has a getter, which can use it", field.Name, before.Name, name)
+		}
+		if after.Versions != nil && fc.isStored(before, field) && !fc.isStored(after, next) {
+			return errors.Forbidden("Only root users can exclude the field %s of the schema %s from versions, because the field %s has a getter, "+
+				"which can use it", field.Name, before.Name, name)
 		}
 	}
 
 	return nil
+}
+
+// canChangeValues reports whether a migration to the settings of a field can change its stored
+// values. A required field gets a value where it had none, and a column can lose values that do not
+// fit anymore.
+func canChangeValues(before, after *schema.Field) bool {
+	return before.Optional && !after.Optional || columnSize(after) < columnSize(before) || !reflect.DeepEqual(before.DB.Clone(), after.DB.Clone()) ||
+		slices.ContainsFunc(before.Enums, func(enum *schema.FieldEnum) bool {
+			return !slices.ContainsFunc(after.Enums, func(other *schema.FieldEnum) bool { return other.Value == enum.Value })
+		})
+}
+
+// columnSize returns the size of a column. Without one, it is the default of MySQL, because the
+// other databases have no limit.
+func columnSize(field *schema.Field) int64 {
+	if field.Size > 0 {
+		return field.Size
+	}
+	switch field.Type {
+	case schema.TypeString:
+		return 255
+	case schema.TypeBytes:
+		return math.MaxUint16
+	case schema.TypeText:
+		return math.MaxInt32
+	}
+
+	return 0
 }
 
 // isStored reports whether versions have the value of a field, which is the column for a relation
