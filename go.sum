@@ -185,8 +185,8 @@ github.com/expr-lang/expr v1.18.2 h1:GKxKdrmk6zPdYUPR4jgQgkKSuoKcZRv0RWd9njNFbrc
 github.com/expr-lang/expr v1.18.2/go.mod h1:8/vRC7+7HBzESEqt5kKpYXxrxkr31SaO8r40VO/1IT4=
 github.com/fasthttp/websocket v1.5.12 h1:e4RGPpWW2HTbL3zV0Y/t7g0ub294LkiuXXUuTOUInlE=
 github.com/fasthttp/websocket v1.5.12/go.mod h1:I+liyL7/4moHojiOgUOIKEWm9EIxHqxZChS+aMFltyg=
-github.com/fastschema/qjs v0.1.2 h1:cwJLtRsm0TSmSJwLogFpDl0uruCit/igxQU8SAuhMKY=
-github.com/fastschema/qjs v0.1.2/go.mod h1:ov5WuJ6EmLf5V/1Pe08FgwRy3m6wTTnE8Ii8IHPeSMM=
+github.com/fastschema/qjs v0.2.2 h1:+Pfk/0dBvCsJtIbR+jo2y+AK1YTat6PrsfeZuYf3VmE=
+github.com/fastschema/qjs v0.2.2/go.mod h1:ov5WuJ6EmLf5V/1Pe08FgwRy3m6wTTnE8Ii8IHPeSMM=
 github.com/fatih/color v1.19.0 h1:Zp3PiM21/9Ld6FzSKyL5c/BULoe/ONr9KlbYVOfG8+w=
 github.com/fatih/color v1.19.0/go.mod h1:zNk67I0ZUT1bEGsSGyCZYZNrHuTkJJB+r6Q9VuMi0LE=
 github.com/felixge/httpsnoop v1.1.0 h1:3YtUj32ZZkqZtt3sZZsClsymw/QDuVfpNhoA31zeORc=
