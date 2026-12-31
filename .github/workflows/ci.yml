@@ -64,6 +64,7 @@ jobs:
         ports:
           - 3307:3306
         options: >-
+          --tmpfs /var/lib/mysql:size=2g
           --health-cmd "mysqladmin ping -p123"
           --health-interval 10s
           --health-start-period 10s
@@ -77,6 +78,7 @@ jobs:
         ports:
           - 3308:3306
         options: >-
+          --tmpfs /var/lib/mysql:size=2g
           --health-cmd "mysqladmin ping -p123"
           --health-interval 10s
           --health-start-period 10s
@@ -90,6 +92,7 @@ jobs:
         ports:
           - 3309:3306
         options: >-
+          --tmpfs /var/lib/mysql:size=2g
           --health-cmd "mariadb-admin ping -h 127.0.0.1 -uroot -p123 --silent"
           --health-interval 10s
           --health-start-period 10s
@@ -103,6 +106,7 @@ jobs:
         ports:
           - 3310:3306
         options: >-
+          --tmpfs /var/lib/mysql:size=2g
           --health-cmd "mariadb-admin ping -h 127.0.0.1 -uroot -p123 --silent"
           --health-interval 10s
           --health-start-period 10s
@@ -116,6 +120,7 @@ jobs:
         ports:
           - 3311:3306
         options: >-
+          --tmpfs /var/lib/mysql:size=2g
           --health-cmd "mariadb-admin ping -h 127.0.0.1 -uroot -p123 --silent"
           --health-interval 10s
           --health-start-period 10s
@@ -240,6 +245,13 @@ jobs:
           key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
           restore-keys: |
             ${{ runner.os }}-go-
+      # The data is only for the tests, so it does not have to survive a crash of the server. MySQL and
+      # MariaDB have theirs in memory, see the options above.
+      - name: Do not wait for the disk in PostgreSQL
+        run: |
+          for id in $(docker ps --format '{{.ID}} {{.Image}}' | awk '$2 ~ /^postgres:/ {print $1}'); do
+            docker exec "$id" psql -qU postgres -c "ALTER SYSTEM SET fsync = off" -c "ALTER SYSTEM SET full_page_writes = off" -c "SELECT pg_reload_conf()"
+          done
       - name: Install gotestsum
         run: go install gotest.tools/gotestsum@v1.12.3
       - name: Test
