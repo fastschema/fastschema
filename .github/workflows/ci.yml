@@ -53,8 +53,11 @@ jobs:
   test:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         go: ['1.26.x', '1.27.x']
+        # The packages with the most work for the race detector have runners of their own.
+        part: [adapter, versions, rest]
     services:
       mysql8:
         image: mysql:8
@@ -255,7 +258,16 @@ jobs:
       - name: Install gotestsum
         run: go install gotest.tools/gotestsum@v1.12.3
       - name: Test
-        run: gotestsum -f testname -- ./... -race -count=1 -timeout=30m -coverprofile=coverage.txt -covermode=atomic
+        run: |
+          set -o pipefail
+          adapter='/pkg/entdbadapter$'
+          versions='/tests/integration/(contentversion|schemastore)$'
+          case ${{ matrix.part }} in
+            adapter) packages=$(go list ./... | grep -E "$adapter") ;;
+            versions) packages=$(go list ./... | grep -E "$versions") ;;
+            rest) packages=$(go list ./... | grep -vE "$adapter|$versions") ;;
+          esac
+          gotestsum -f testname -- $packages -race -count=1 -timeout=30m -coverprofile=coverage.txt -covermode=atomic
       - name: Upload coverage reports to Codecov
         if: ${{ matrix.go == '1.26.x' }}
         uses: codecov/codecov-action@v6
