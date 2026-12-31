@@ -280,7 +280,13 @@ func TestJobMailAfterTheEnd(t *testing.T) {
 	require.NoError(t, manager.Config())
 
 	ctx, cancel := context.WithCancel(t.Context())
-	time.AfterFunc(300*time.Millisecond, cancel)
+	defer cancel()
+	go func() {
+		for mails.count.Load() == 0 && ctx.Err() == nil {
+			time.Sleep(time.Millisecond)
+		}
+		cancel()
+	}()
 	require.ErrorIs(t, manager.Jobs()[0].Run(ctx, scheduledAt, time.Time{}), context.Canceled)
 	sent := mails.count.Load()
 	assert.NotZero(t, sent)
