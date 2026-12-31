@@ -79,6 +79,33 @@ func TestRenamesToUsedNames(t *testing.T) {
 	})
 }
 
+// Every version has to accept the statements: an exchange, a column that is set aside and gets
+// optional, and a relation and a table with new names.
+func TestStatementsOfTheRenames(t *testing.T) {
+	onAllDatabases(t, func(t *testing.T, d *target) {
+		dir := appDir(t, map[string]string{"tag": tagJSON})
+		a := d.start(t, dir, "database")
+		content := func(relation string, fields ...string) string {
+			return withField(textFields("note", fields...), `{"type": "relation", "name": "`+relation+`", "label": "Tags", "optional": true,
+				"relation": {"schema": "tag", "field": "notes", "type": "m2m", "owner": true, "optional": true}}`)
+		}
+		require.NoError(t, a.create(content("tags", "a", "b", "c"+required)))
+		a.add("note", "title", "first", "a", "a", "b", "b", "c", "c", "tags", []*entity.Entity{a.record("tag", "go")})
+		require.NoError(t, a.update("note", content("tags", "a", "b", "c"+required), "a", "b", "b", "a"))
+		assert.Equal(t, "a=b b=a c=c", a.content("notes"))
+		after := strings.Replace(content("labels", "b", "c"), `"notes"`, `"memos"`, 1)
+		require.NoError(t, a.update("note", after, "a", "c", "tags", "labels"))
+		require.NoError(t, a.tryToAdd("note", "second"))
+		a.stop()
+
+		a = d.start(t, dir, "database")
+		assert.Equal(t, "b=a c=b c_old_1=c", a.content("memos"))
+		record, err := db.Builder[*entity.Entity](a.DB(), "note").Where(db.EQ("title", "first")).Select("labels.name").First(t.Context())
+		require.NoError(t, err)
+		assert.Contains(t, encoded(t, record), `"go"`)
+	})
+}
+
 func (a *app) columns(table string) []string {
 	a.t.Helper()
 	rows, err := a.DB().DB().QueryContext(a.t.Context(), "SELECT * FROM "+table+" WHERE 1 = 0")
@@ -122,7 +149,7 @@ func TestRenamesOfTablesToUsedNames(t *testing.T) {
 // Such a change of relations is refused before it can lose the links. The database has no part
 // in that, so one is enough.
 func TestRenamesOfRelationsToUsedNames(t *testing.T) {
-	onDatabases(t, nil, nil, func(t *testing.T, d *target) {
+	onServers(t, nil, nil, func(t *testing.T, d *target) {
 		a := d.start(t, appDir(t, map[string]string{"tag": tagJSON, "mark": strings.ReplaceAll(tagJSON, "tag", "mark")}), "files")
 		for _, kind := range []string{"o2m", "m2m"} {
 			for name, tt := range map[string]struct {

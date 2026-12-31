@@ -58,7 +58,7 @@ func (d *target) breakMigrations(t *testing.T) (repair func()) {
 
 // An interrupted change that cannot be completed must not keep the app from starting.
 func TestInterruptedChangeThatFails(t *testing.T) {
-	onAllDatabases(t, func(t *testing.T, d *target) {
+	onEachKind(t, func(t *testing.T, d *target) {
 		dir := appDir(t, map[string]string{"note": noteJSON})
 		a := d.start(t, dir, "database")
 		a.add("note", "title", "first")
@@ -91,7 +91,7 @@ func TestInterruptedChangeThatFails(t *testing.T) {
 
 // The error must not name a version that does not exist.
 func TestBadFirstVersion(t *testing.T) {
-	onAllDatabases(t, func(t *testing.T, d *target) {
+	onEachKind(t, func(t *testing.T, d *target) {
 		dir := appDir(t, map[string]string{"note": noteJSON})
 		d.start(t, dir, "database").stop()
 		d.set(t, "checksum", "x")
@@ -102,7 +102,7 @@ func TestBadFirstVersion(t *testing.T) {
 }
 
 func TestBadCurrentVersion(t *testing.T) {
-	onAllDatabases(t, func(t *testing.T, d *target) {
+	onEachKind(t, func(t *testing.T, d *target) {
 		dir := appDir(t, map[string]string{"note": noteJSON})
 		a := d.start(t, dir, "database")
 		a.add("note", "title", "first")
@@ -159,6 +159,7 @@ func TestResultIsStoredLater(t *testing.T) {
 		go func() { done <- a.update("note", variants()[1], "title", "headline") }()
 		held := <-locked
 		require.NotNil(t, held)
+		d.release()
 		require.NoError(t, <-done, "the tables are changed, so the change is a success")
 		assert.Equal(t, []string{"first"}, a.values("note", "headline"))
 		assert.Equal(t, http.StatusServiceUnavailable, statusOf(a.create(tagJSON)))
@@ -171,6 +172,7 @@ func TestResultIsStoredLater(t *testing.T) {
 // The renames cannot be stored before they are done, after they are done, or before they are
 // undone. An exchange of names looks the same before and after, so only the version shows it.
 func TestRenamesThatCannotBeStored(t *testing.T) {
+	t.Parallel()
 	const later = "storing the renames"
 	optional := strings.Replace(noteJSON, `"label": "Title"`, `"label": "Title", "optional": true`, 1)
 	for name, tt := range map[string]struct {
@@ -201,9 +203,11 @@ func TestRenamesThatCannotBeStored(t *testing.T) {
 				held := (*lock)(nil)
 				log.act = sync.OnceFunc(func() {
 					if held = lockPending(client, "%"); held != nil {
-						time.AfterFunc(17*time.Second, held.release)
+						// The app gives up the first time after 15 seconds, and the second time after 30.
+						time.AfterFunc(22*time.Second, held.release)
 					}
 				})
+				d.release()
 				log.armed.Store(true)
 				err := a.update("note", tt.after, tt.fields...)
 				require.NotNil(t, held)
@@ -303,7 +307,7 @@ func TestTwoServers(t *testing.T) {
 
 // The key alone does not help if the other change ends before this one is stored.
 func TestDraftOfAnOldVersion(t *testing.T) {
-	onAllDatabases(t, func(t *testing.T, d *target) {
+	onEachKind(t, func(t *testing.T, d *target) {
 		dir := appDir(t, map[string]string{"note": noteJSON})
 		first, second := d.start(t, dir, "database"), d.start(t, dir, "database")
 		draft, err := first.SchemaStore().NewDraft(t.Context(), schemastore.DraftOptions{})
@@ -343,7 +347,7 @@ func TestStartDuringAChange(t *testing.T) {
 // Both would have the same file on Windows and macOS. An import of several schemas does not
 // ask the store for each name.
 func TestNamesThatDifferInCase(t *testing.T) {
-	onAllDatabases(t, func(t *testing.T, d *target) {
+	onEachKind(t, func(t *testing.T, d *target) {
 		a := d.start(t, appDir(t, map[string]string{"note": noteJSON}), "database")
 		draft, err := a.SchemaStore().NewDraft(t.Context(), schemastore.DraftOptions{})
 		require.NoError(t, err)
@@ -370,6 +374,7 @@ func TestLeaseOfAChange(t *testing.T) {
 			return until
 		}
 		before := lease()
+		d.release()
 		assert.Eventually(t, func() bool { return lease() > before }, 12*time.Second, 100*time.Millisecond)
 		a.stop()
 		assert.Zero(t, lease())
@@ -396,7 +401,7 @@ func TestVersionThatIsTooLarge(t *testing.T) {
 
 // The copy is only a help, so it must not stop anything.
 func TestCopyThatCannotBeWritten(t *testing.T) {
-	onAllDatabases(t, func(t *testing.T, d *target) {
+	onEachKind(t, func(t *testing.T, d *target) {
 		dir := appDir(t, map[string]string{"note": noteJSON})
 		a := d.start(t, dir, "database")
 		require.NoError(t, os.RemoveAll(schemasOf(dir)))

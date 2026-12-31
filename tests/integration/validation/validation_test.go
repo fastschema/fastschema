@@ -3,6 +3,7 @@ package validation
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -41,7 +42,7 @@ const itemSchema = `{"name": "item", "namespace": "items", "label_field": "title
 		"setter": "$args.Exist && $args.Value != '' ? 'hash of ' + $args.Value : $undefined"}
 ]}`
 
-func newBuilder(t *testing.T) *schema.Builder {
+func newBuilder(t *testing.T, _ string) *schema.Builder {
 	t.Helper()
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "item.json"), []byte(itemSchema), 0o600))
@@ -53,41 +54,41 @@ func migrations(t *testing.T) string {
 	return h.EnsureMigrationDir(filepath.ToSlash(t.TempDir()), "validation/data/migrations")
 }
 
-func TestMySQL(t *testing.T) {
-	runTests(t, u.Map(h.MysqlConfigs, func(config h.DBConfig) h.DBClient {
-		return h.NewMySQLClient(t, config, newBuilder(t), migrations(t))
-	}))
+type newSchemas func(t *testing.T, dialectName string) *schema.Builder
+
+// onAllDatabases runs the test with SQLite and all servers at the same time: the values that a
+// server accepts and the errors that it has can depend on its version. All tests of the package
+// use the same name for the database, so two of them must not run at the same time.
+func onAllDatabases(t *testing.T, schemas newSchemas, test func(t *testing.T, client h.DBClient)) {
+	t.Helper()
+	t.Run("sqlite", func(t *testing.T) {
+		t.Parallel()
+		test(t, h.NewSQLiteClient(t, "sqlite", filepath.Join(t.TempDir(), "test.db"), migrations(t), schemas(t, dialect.SQLite)))
+	})
+	h.OnServers(t, slices.Concat(h.MysqlConfigs, h.PostgresConfigs), func(t *testing.T, server h.DBConfig) {
+		dialectName := u.If(h.IsMySQLFamily(server.Name), dialect.MySQL, dialect.Postgres)
+		test(t, h.NewClient(t, server, schemas(t, dialectName), migrations(t)))
+	})
 }
 
-func TestPostgres(t *testing.T) {
-	runTests(t, u.Map(h.PostgresConfigs, func(config h.DBConfig) h.DBClient {
-		return h.NewPostgresClient(t, config, newBuilder(t), migrations(t))
-	}))
-}
-
-func TestSQLite(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "test.db")
-	runTests(t, []h.DBClient{h.NewSQLiteClient(t, "sqlite", file, migrations(t), newBuilder(t))})
-}
-
-func runTests(t *testing.T, clients []h.DBClient) {
-	for _, client := range clients {
-		t.Run(client.Name+"/sums", func(t *testing.T) { testSums(t, client.C) })
-		t.Run(client.Name+"/concurrent sums", func(t *testing.T) { testConcurrentSums(t, client.C) })
-		t.Run(client.Name+"/combined operations", func(t *testing.T) { testCombinedOperations(t, client.C) })
-		t.Run(client.Name+"/large numbers as text", func(t *testing.T) { testLargeNumbers(t, client.C) })
-		t.Run(client.Name+"/float32 values", func(t *testing.T) { testFloat32Values(t, client.C) })
-		t.Run(client.Name+"/size", func(t *testing.T) { testSize(t, client.C) })
-		t.Run(client.Name+"/setters", func(t *testing.T) { testSetters(t, client.C) })
-		t.Run(client.Name+"/integers", func(t *testing.T) { testIntegers(t, client.C) })
-		t.Run(client.Name+"/exact sums", func(t *testing.T) { testExactSums(t, client.C) })
-		t.Run(client.Name+"/integer limits", func(t *testing.T) { testIntegerLimits(t, client.C) })
-		t.Run(client.Name+"/unsigned sums", func(t *testing.T) { testUnsignedSums(t, client.C) })
-		t.Run(client.Name+"/amounts", func(t *testing.T) { testAmounts(t, client.C) })
-		t.Run(client.Name+"/times", func(t *testing.T) { testTimes(t, client.C) })
-		t.Run(client.Name+"/field types", func(t *testing.T) { testFieldTypes(t, client) })
-		t.Run(client.Name+"/limited sums", func(t *testing.T) { testLimitedSums(t, client) })
-	}
+func TestValues(t *testing.T) {
+	onAllDatabases(t, newBuilder, func(t *testing.T, client h.DBClient) {
+		t.Run("sums", func(t *testing.T) { testSums(t, client.C) })
+		t.Run("concurrent sums", func(t *testing.T) { testConcurrentSums(t, client.C) })
+		t.Run("combined operations", func(t *testing.T) { testCombinedOperations(t, client.C) })
+		t.Run("large numbers as text", func(t *testing.T) { testLargeNumbers(t, client.C) })
+		t.Run("float32 values", func(t *testing.T) { testFloat32Values(t, client.C) })
+		t.Run("size", func(t *testing.T) { testSize(t, client.C) })
+		t.Run("setters", func(t *testing.T) { testSetters(t, client.C) })
+		t.Run("integers", func(t *testing.T) { testIntegers(t, client.C) })
+		t.Run("exact sums", func(t *testing.T) { testExactSums(t, client.C) })
+		t.Run("integer limits", func(t *testing.T) { testIntegerLimits(t, client.C) })
+		t.Run("unsigned sums", func(t *testing.T) { testUnsignedSums(t, client.C) })
+		t.Run("amounts", func(t *testing.T) { testAmounts(t, client.C) })
+		t.Run("times", func(t *testing.T) { testTimes(t, client.C) })
+		t.Run("field types", func(t *testing.T) { testFieldTypes(t, client) })
+		t.Run("limited sums", func(t *testing.T) { testLimitedSums(t, client) })
+	})
 }
 
 func add(t *testing.T, client db.Client, id any, changes string) error {

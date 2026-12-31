@@ -129,6 +129,9 @@ func (d *Adapter) WithMigrationTx(
 		return err
 	}
 	defer conn.release(ctx)
+	if err := waitForBackup(ctx, driver, d.config.Logger); err != nil {
+		return err
+	}
 
 	if disableForeignKeys && conn.foreignKeys {
 		if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = off"); err != nil {

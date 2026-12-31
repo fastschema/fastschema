@@ -71,6 +71,10 @@ func (a *App) init() (err error) {
 		return err
 	}
 
+	if err = a.prepareBackups(); err != nil {
+		return err
+	}
+
 	if err = a.createLogger(); err != nil {
 		return err
 	}
@@ -98,6 +102,7 @@ func (a *App) init() (err error) {
 	a.createServices()
 
 	a.configureJobs()
+	a.configureBackups()
 
 	a.createResources()
 

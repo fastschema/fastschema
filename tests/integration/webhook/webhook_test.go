@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -34,30 +35,24 @@ const noteSchema = `{"name": "note", "namespace": "notes", "label_field": "title
 
 type createClient func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient
 
+func TestMain(m *testing.M) { os.Exit(h.Run(m)) }
+
 func TestSQLite(t *testing.T) {
 	testWebhooks(t, func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient {
 		return h.NewSQLiteClient(t, "sqlite", filepath.Join(t.TempDir(), "webhook.db"), migrationDir, sb)
 	})
 }
 
-func TestMySQL(t *testing.T) {
-	for _, cfg := range h.MysqlConfigs {
-		t.Run(cfg.Name, func(t *testing.T) {
-			testWebhooks(t, func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient {
-				return h.NewMySQLClient(t, cfg, sb, migrationDir)
-			})
-		})
-	}
-}
+func TestMySQL(t *testing.T) { testServers(t, h.MysqlConfigs) }
 
-func TestPostgres(t *testing.T) {
-	for _, cfg := range h.PostgresConfigs {
-		t.Run(cfg.Name, func(t *testing.T) {
-			testWebhooks(t, func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient {
-				return h.NewPostgresClient(t, cfg, sb, migrationDir)
-			})
+func TestPostgres(t *testing.T) { testServers(t, h.PostgresConfigs) }
+
+func testServers(t *testing.T, servers []h.DBConfig) {
+	h.OnServers(t, servers, func(t *testing.T, server h.DBConfig) {
+		testWebhooks(t, func(t *testing.T, sb *schema.Builder, migrationDir string) h.DBClient {
+			return h.NewClient(t, server, sb, migrationDir)
 		})
-	}
+	})
 }
 
 type instance struct {
@@ -87,9 +82,6 @@ func (i *instance) create(client db.Client, title string) (any, error) {
 
 // testWebhooks starts the app with a database of a version without webhooks.
 func testWebhooks(t *testing.T, create createClient) {
-	for _, name := range []string{"MAIL", "AUTH", "STORAGE", "APP_DIR", "DB_DRIVER", "DB_MIGRATION_MODE"} {
-		t.Setenv(name, "")
-	}
 	oldSchemas := u.Filter(fs.SystemSchemaTypes, func(s any) bool {
 		switch s.(type) {
 		case fs.Webhook, fs.WebhookDelivery:

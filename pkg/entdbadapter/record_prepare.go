@@ -8,6 +8,7 @@ import (
 	"entgo.io/ent/dialect/sql"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/writeconflict"
 )
 
 func isPreparer(recorder db.MutationRecorder) bool {
@@ -105,7 +106,7 @@ func (p *preparedMutation) finish(ctx context.Context, affected int) error {
 
 	// PostgreSQL also changes a record that matches only since the others were locked.
 	if affected > p.locked {
-		return errors.Conflict("Another request has changed the records at the same time. Nothing is saved, try it again")
+		return errors.Conflict(writeconflict.Message)
 	}
 	for _, record := range p.records {
 		if err := record(ctx); err != nil {

@@ -22,6 +22,7 @@ const (
 // A field can be the column of a relation, which decides about its type. The file keeps what
 // was declared.
 func TestDeclaredColumnOfARelation(t *testing.T) {
+	t.Parallel()
 	withStores(t, func(t *testing.T, d *target, store string) {
 		withFields := func(name string, fields ...string) string {
 			return strings.TrimSuffix(textFields(name), "]}") + "," + strings.Join(fields, ",") + "]}"

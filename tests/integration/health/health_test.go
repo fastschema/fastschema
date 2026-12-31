@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,19 +23,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type createClient func(*testing.T, h.DBConfig, *schema.Builder, string) h.DBClient
+func TestMain(m *testing.M) { os.Exit(h.Run(m)) }
 
-func TestMySQL(t *testing.T) {
-	for _, config := range h.MysqlConfigs {
-		t.Run(config.Name, func(t *testing.T) { testOutage(t, config, h.NewMySQLClient) })
-	}
-}
+// The client has to notice the outage, whatever the version of the server is.
+func TestMySQL(t *testing.T) { h.OnServers(t, h.Newest(h.MysqlConfigs), testOutage) }
 
-func TestPostgres(t *testing.T) {
-	for _, config := range h.PostgresConfigs {
-		t.Run(config.Name, func(t *testing.T) { testOutage(t, config, h.NewPostgresClient) })
-	}
-}
+func TestPostgres(t *testing.T) { h.OnServers(t, h.Newest(h.PostgresConfigs), testOutage) }
 
 // proxy stands between the app and the database. While it is frozen, connections stay
 // open and nobody answers, like behind a broken network.
@@ -93,9 +87,9 @@ func (p *proxy) copy(to, from net.Conn) {
 	}
 }
 
-func testOutage(t *testing.T, config h.DBConfig, create createClient) {
+func testOutage(t *testing.T, config h.DBConfig) {
 	sb := u.Must(schema.NewBuilderFromDir(t.TempDir(), fs.SystemSchemaTypes...))
-	dbConfig := create(t, config, sb, t.TempDir()).C.Config().Clone()
+	dbConfig := h.NewClient(t, config, sb, t.TempDir()).C.Config().Clone()
 	dbConfig.MigrationDir = ""
 	proxy := startProxy(t, net.JoinHostPort(dbConfig.Host, strconv.Itoa(config.Port)))
 	host, port, err := net.SplitHostPort(proxy.Addr().String())

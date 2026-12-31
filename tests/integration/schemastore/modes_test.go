@@ -12,6 +12,7 @@ import (
 	"github.com/fastschema/fastschema/logger"
 	"github.com/fastschema/fastschema/pkg/entdbadapter"
 	"github.com/fastschema/fastschema/schema"
+	h "github.com/fastschema/fastschema/tests/integration/helpers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -60,7 +61,7 @@ type Label struct {
 }
 
 func TestSchemasInTheCode(t *testing.T) {
-	onAllDatabases(t, func(t *testing.T, d *target) {
+	onEachKind(t, func(t *testing.T, d *target) {
 		withLabel := func(config *fs.Config) { config.SystemSchemas = []any{Label{}} }
 		dir := appDir(t, map[string]string{"note": noteJSON})
 		a := d.start(t, dir, "database", withLabel)
@@ -85,7 +86,7 @@ func TestSchemasInTheCode(t *testing.T) {
 }
 
 func TestReadyClient(t *testing.T) {
-	onAllDatabases(t, func(t *testing.T, d *target) {
+	onEachKind(t, func(t *testing.T, d *target) {
 		dir := appDir(t, map[string]string{"note": noteJSON})
 		create := func(mode string) db.Client {
 			builder, err := schema.NewBuilderFromDir(schemasOf(dir), fs.SystemSchemaTypes...)
@@ -150,7 +151,7 @@ func TestSizeOfTheSchemas(t *testing.T) {
 }
 
 func TestCommands(t *testing.T) {
-	onAllDatabases(t, func(t *testing.T, d *target) {
+	onServers(t, eachKind(), h.EmptyDatabase, func(t *testing.T, d *target) {
 		dir := appDir(t, map[string]string{"note": noteJSON})
 		importFrom := func(dir string, removeMissing bool) (*fastschema.SchemaImport, error) {
 			return fastschema.ImportSchemas(d.configFor(dir, "database"), schemasOf(dir), removeMissing)

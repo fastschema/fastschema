@@ -34,7 +34,7 @@ var defaults = []struct {
 	{"int", `7`, `{"min": 7, "max": 7}`, 7},
 }
 
-func newDefaultBuilder(t *testing.T) *schema.Builder {
+func newDefaultBuilder(t *testing.T, _ string) *schema.Builder {
 	t.Helper()
 	fields := `{"type": "string", "name": "title", "label": "Title"}`
 	for i, field := range defaults {
@@ -48,25 +48,14 @@ func newDefaultBuilder(t *testing.T) *schema.Builder {
 }
 
 func TestDefaultsFollowTheRules(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "test.db")
-	clients := []h.DBClient{h.NewSQLiteClient(t, "sqlite", file, migrations(t), newDefaultBuilder(t))}
-	for _, config := range h.MysqlConfigs {
-		clients = append(clients, h.NewMySQLClient(t, config, newDefaultBuilder(t), migrations(t)))
-	}
-	for _, config := range h.PostgresConfigs {
-		clients = append(clients, h.NewPostgresClient(t, config, newDefaultBuilder(t), migrations(t)))
-	}
-
-	for _, client := range clients {
-		t.Run(client.Name, func(t *testing.T) {
-			model := u.Must(client.C.Model("item"))
-			id := u.Must(model.Create(h.Ctx(), entity.New().Set("title", "defaults")))
-			record := u.Must(model.Query(db.EQ("id", id)).First(h.Ctx()))
-			for i, field := range defaults {
-				stored := record.Get(fmt.Sprintf("f%d", i))
-				assert.EqualValues(t, field.stored, stored, "%s %s", field.fieldType, field.value)
-				assert.Empty(t, model.Schema().Field(fmt.Sprintf("f%d", i)).CheckValue(stored), "%v", stored)
-			}
-		})
-	}
+	onAllDatabases(t, newDefaultBuilder, func(t *testing.T, client h.DBClient) {
+		model := u.Must(client.C.Model("item"))
+		id := u.Must(model.Create(h.Ctx(), entity.New().Set("title", "defaults")))
+		record := u.Must(model.Query(db.EQ("id", id)).First(h.Ctx()))
+		for i, field := range defaults {
+			stored := record.Get(fmt.Sprintf("f%d", i))
+			assert.EqualValues(t, field.stored, stored, "%s %s", field.fieldType, field.value)
+			assert.Empty(t, model.Schema().Field(fmt.Sprintf("f%d", i)).CheckValue(stored), "%v", stored)
+		}
+	})
 }

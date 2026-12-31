@@ -37,7 +37,7 @@ func TestOuterTransaction(t *testing.T) {
 		}
 
 		if err := inTransaction(map[string]any{"title": "B"}, map[string]any{"title": "A"}); err != nil {
-			require.Equal(t, "mariadb11", d.name, "only MariaDB refuses to change a newer record: %v", err)
+			require.Contains(t, d.name, "mariadb", "only MariaDB refuses to change a newer record: %v", err)
 			assert.Equal(t, "1 create, 2 update", a.versions("notes", id))
 			return
 		}

@@ -19,6 +19,7 @@ func main() {
 		Usage: "BaaS",
 		Commands: []*cli.Command{
 			schemaCommand(),
+			backupCommand(),
 			contentCommand(),
 			{
 				Name:  "setup",

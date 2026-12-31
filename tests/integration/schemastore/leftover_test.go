@@ -15,6 +15,7 @@ import (
 
 // The column of a removed field is set aside if another field gets its name.
 func TestRenamesToTheNameOfARemovedField(t *testing.T) {
+	t.Parallel()
 	const unique = ` , "unique": true`
 	type step struct {
 		fields  []string
@@ -40,46 +41,42 @@ func TestRenamesToTheNameOfARemovedField(t *testing.T) {
 		"both_required":   {before: []string{"a" + required, "b" + required}, steps: []step{{[]string{"b" + required}, []string{"a", "b"}}}, want: "b=a b_old_1=b"},
 		"both_unique":     {before: []string{"a" + unique, "b" + unique}, steps: []step{{[]string{"b" + unique}, []string{"a", "b"}}}, want: "b=a b_old_1=b"},
 	}
-	for _, store := range []string{"files", "database"} {
-		t.Run(store, func(t *testing.T) {
-			onEachKind(t, func(t *testing.T, d *target) {
-				a := d.start(t, appDir(t, nil), store)
-				for name, tt := range cases {
-					t.Run(name, func(t *testing.T) {
-						a := &app{App: a.App, t: t, log: a.log, user: a.user}
-						require.NoError(t, a.create(textFields(name, tt.before...)))
-						values := []any{"title", "first"}
-						for _, field := range tt.before {
-							field, _, _ = strings.Cut(field, " ")
-							values = append(values, field, field)
-						}
-						a.add(name, values...)
-						check := func(when string) {
-							t.Helper()
-							assert.Equal(t, tt.want, a.content(name+"s"), when)
-						}
-						for _, step := range tt.steps {
-							require.NoError(t, a.update(name, textFields(name, step.fields...), step.renames...))
-						}
-						check("after the change")
-						assert.Contains(t, a.logs(), "of table "+name+"s")
-						last := tt.steps[len(tt.steps)-1]
-						if !strings.Contains(name, "swap") {
-							require.NoError(t, a.update(name, textFields(name, last.fields...), last.renames...))
-							check("the request is sent again")
-						}
-						values = []any{"title", "second"}
-						for _, field := range last.fields {
-							field, _, _ = strings.Cut(field, " ")
-							values = append(values, field, "new "+field)
-						}
-						a.add(name, values...)
-						assert.Equal(t, []string{"first", "second"}, slices.Sorted(slices.Values(a.values(name, "title"))))
-					})
+	withStores(t, func(t *testing.T, d *target, store string) {
+		a := d.start(t, appDir(t, nil), store)
+		for name, tt := range cases {
+			t.Run(name, func(t *testing.T) {
+				a := &app{App: a.App, t: t, log: a.log, user: a.user}
+				require.NoError(t, a.create(textFields(name, tt.before...)))
+				values := []any{"title", "first"}
+				for _, field := range tt.before {
+					field, _, _ = strings.Cut(field, " ")
+					values = append(values, field, field)
 				}
+				a.add(name, values...)
+				check := func(when string) {
+					t.Helper()
+					assert.Equal(t, tt.want, a.content(name+"s"), when)
+				}
+				for _, step := range tt.steps {
+					require.NoError(t, a.update(name, textFields(name, step.fields...), step.renames...))
+				}
+				check("after the change")
+				assert.Contains(t, a.logs(), "of table "+name+"s")
+				last := tt.steps[len(tt.steps)-1]
+				if !strings.Contains(name, "swap") {
+					require.NoError(t, a.update(name, textFields(name, last.fields...), last.renames...))
+					check("the request is sent again")
+				}
+				values = []any{"title", "second"}
+				for _, field := range last.fields {
+					field, _, _ = strings.Cut(field, " ")
+					values = append(values, field, "new "+field)
+				}
+				a.add(name, values...)
+				assert.Equal(t, []string{"first", "second"}, slices.Sorted(slices.Values(a.values(name, "title"))))
 			})
-		})
-	}
+		}
+	})
 }
 
 // A relation gets the column of a removed one in the same way. MySQL also keeps an index with
@@ -142,6 +139,7 @@ func TestMigrationFileOfARenameToARemovedField(t *testing.T) {
 // The column has its new name already, because it was renamed by hand, or by a change with
 // files that has failed. It is not the one of a removed field.
 func TestRequestAfterTheColumnWasRenamed(t *testing.T) {
+	t.Parallel()
 	before, after := textFields("note", "a"), textFields("note", "z")
 	for name, restart := range map[string]bool{"at once": false, "after a restart": true} {
 		t.Run(name, func(t *testing.T) {
@@ -187,6 +185,7 @@ func TestRequestAfterTheColumnWasRenamed(t *testing.T) {
 // Version 0.19 did not record the columns of removed fields, so nothing tells them from
 // renamed ones.
 func TestRenameToAColumnThatWasLeftOverEarlier(t *testing.T) {
+	t.Parallel()
 	withStores(t, func(t *testing.T, d *target, store string) {
 		a := d.start(t, appDir(t, nil), store)
 		for _, name := range []string{"note", "page"} {

@@ -19,7 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func newUUIDBuilder(t *testing.T) *schema.Builder {
+func newUUIDBuilder(t *testing.T, _ string) *schema.Builder {
 	t.Helper()
 	dir := t.TempDir()
 	for name, fields := range map[string]string{
@@ -37,17 +37,7 @@ func newUUIDBuilder(t *testing.T) *schema.Builder {
 }
 
 func TestUUIDKeys(t *testing.T) {
-	clients := []h.DBClient{h.NewSQLiteClient(t, "sqlite", filepath.Join(t.TempDir(), "test.db"), migrations(t), newUUIDBuilder(t))}
-	for _, config := range h.MysqlConfigs {
-		clients = append(clients, h.NewMySQLClient(t, config, newUUIDBuilder(t), migrations(t)))
-	}
-	for _, config := range h.PostgresConfigs {
-		clients = append(clients, h.NewPostgresClient(t, config, newUUIDBuilder(t), migrations(t)))
-	}
-
-	for _, client := range clients {
-		t.Run(client.Name, func(t *testing.T) { testUUIDKeys(t, client.C) })
-	}
+	onAllDatabases(t, newUUIDBuilder, func(t *testing.T, client h.DBClient) { testUUIDKeys(t, client.C) })
 }
 
 func testUUIDKeys(t *testing.T, client db.Client) {
@@ -97,7 +87,7 @@ func testUUIDKeys(t *testing.T, client db.Client) {
 // or MySQL generates them.
 func TestKeysWithZeroValues(t *testing.T) {
 	types := []string{"string", "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64"}
-	newBuilder := func() *schema.Builder {
+	newBuilder := func(t *testing.T, _ string) *schema.Builder {
 		dir := t.TempDir()
 		for _, name := range append([]string{"uuid"}, types...) {
 			key := u.If(name == "uuid" || name == "string", `{"key": "PRI"}`, `{"key": "PRI", "increment": true}`)
@@ -107,31 +97,21 @@ func TestKeysWithZeroValues(t *testing.T) {
 		}
 		return u.Must(schema.NewBuilderFromDir(dir))
 	}
-	clients := []h.DBClient{h.NewSQLiteClient(t, "sqlite", filepath.Join(t.TempDir(), "test.db"), migrations(t), newBuilder())}
-	for _, config := range h.MysqlConfigs {
-		clients = append(clients, h.NewMySQLClient(t, config, newBuilder(), migrations(t)))
-	}
-	for _, config := range h.PostgresConfigs {
-		clients = append(clients, h.NewPostgresClient(t, config, newBuilder(), migrations(t)))
-	}
-
-	for _, client := range clients {
-		t.Run(client.Name, func(t *testing.T) {
-			create := func(name string, id any) (any, error) {
-				return u.Must(client.C.Model("a"+name)).Create(h.Ctx(), entity.New().Set("title", "a").Set("id", id))
+	onAllDatabases(t, newBuilder, func(t *testing.T, client h.DBClient) {
+		create := func(name string, id any) (any, error) {
+			return u.Must(client.C.Model("a"+name)).Create(h.Ctx(), entity.New().Set("title", "a").Set("id", id))
+		}
+		for _, zero := range []any{nil, "", 0, 0.0, uint8(0), false, uuid.Nil, (*uuid.UUID)(nil), time.Time{}, []any{}} {
+			id, err := create("uuid", zero)
+			if !assert.NoError(t, err, "%T", zero) {
+				continue
 			}
-			for _, zero := range []any{nil, "", 0, 0.0, uint8(0), false, uuid.Nil, (*uuid.UUID)(nil), time.Time{}, []any{}} {
-				id, err := create("uuid", zero)
-				if !assert.NoError(t, err, "%T", zero) {
-					continue
-				}
-				assert.NotEqual(t, uuid.Nil, id)
-				assert.Equal(t, 1, u.Must(u.Must(client.C.Model("auuid")).Query(db.EQ("id", id)).Count(h.Ctx())))
-			}
-			for _, name := range types {
-				_, err := create(name, u.If[any](name == "string", "", 0))
-				assert.NoError(t, err, name)
-			}
-		})
-	}
+			assert.NotEqual(t, uuid.Nil, id)
+			assert.Equal(t, 1, u.Must(u.Must(client.C.Model("auuid")).Query(db.EQ("id", id)).Count(h.Ctx())))
+		}
+		for _, name := range types {
+			_, err := create(name, u.If[any](name == "string", "", 0))
+			assert.NoError(t, err, name)
+		}
+	})
 }

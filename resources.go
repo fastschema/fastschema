@@ -24,6 +24,8 @@ type AppConfig struct {
 	PluginJobs bool `json:"plugin_jobs,omitempty"`
 	// MCP tells a root user that AI clients can connect.
 	MCP bool `json:"mcp,omitempty"`
+	// Backups tells a root user that the server makes backups.
+	Backups bool `json:"backups,omitempty"`
 }
 
 // Brand is the public white-label payload served to guests so the login and
@@ -149,6 +151,7 @@ func (a *App) createResources() {
 	a.services.Tool().CreateResource(a.api)
 	a.services.Webhook().CreateResource(a.api)
 	a.services.Job().CreateResource(a.api)
+	a.services.Backup().CreateResource(a.api)
 	if a.config.MCPConfig.IsEnabled() {
 		a.services.MCP().CreateResource(a.api)
 	}
@@ -167,6 +170,7 @@ func (a *App) createResources() {
 			PluginJobs: a.services.Job().HasJobs() && isRoot,
 			Thumbnails: a.thumbnailSizes(),
 			MCP:        a.config.MCPConfig.IsEnabled() && isRoot,
+			Backups:    a.config.BackupConfig.IsEnabled() && isRoot,
 		}, nil
 	}))
 
@@ -215,6 +219,9 @@ func (a *App) ResourcesList() []*fs.Resource {
 	apiGroup.Remove("api-key")
 	apiGroup.Remove("webhook")
 	apiGroup.Remove("plugin-job")
+	if a.config.BackupConfig.IsEnabled() {
+		apiGroup.Remove("backup")
+	}
 	if a.config.MCPConfig.IsEnabled() {
 		apiGroup.Remove("mcp") // It has the permissions of the content.
 	}

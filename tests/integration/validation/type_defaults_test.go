@@ -48,10 +48,10 @@ func typeDefaults(dialectName string) (refused, accepted []typeDefault) {
 			{"time", `1767323045`, time.Unix(1767323045, 0).UTC()}, {"time", `"'2026-01-02 03:04:05'"`, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)},
 			{"uuid", `"'` + sampleUUID + `'"`, uuid.MustParse(sampleUUID)},
 		}...)
-	case dialect.MySQL:
+	case dialect.MySQL: // MariaDB 12 refuses the number 1.5 for an integer, the others round it.
 		refused = []typeDefault{{"bool", `5`, nil}, {"bool", `-1`, nil}, {"float32", `1e300`, nil}, {"uuid", `"abc"`, nil}, {"uuid", `5`, nil}, {"uuid", `"uuid()"`, nil}}
 		accepted = append(accepted, []typeDefault{
-			{"bool", `1`, true}, {"int", `1.5`, 2}, {"int", `"1.5"`, 2}, {"uuid", `"` + sampleUUID + `"`, uuid.MustParse(sampleUUID)},
+			{"bool", `1`, true}, {"int", `"1.5"`, 2}, {"uuid", `"` + sampleUUID + `"`, uuid.MustParse(sampleUUID)},
 			{"time", `"2026-01-02 03:04:05"`, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)},
 		}...)
 	case dialect.Postgres:
@@ -95,29 +95,18 @@ func TestInvalidDefaults(t *testing.T) {
 }
 
 func TestDefaultsOfTypes(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "test.db")
-	clients := []h.DBClient{h.NewSQLiteClient(t, "sqlite", file, migrations(t), typeDefaultsBuilder(t, dialect.SQLite))}
-	for _, config := range h.MysqlConfigs {
-		clients = append(clients, h.NewMySQLClient(t, config, typeDefaultsBuilder(t, dialect.MySQL), migrations(t)))
-	}
-	for _, config := range h.PostgresConfigs {
-		clients = append(clients, h.NewPostgresClient(t, config, typeDefaultsBuilder(t, dialect.Postgres), migrations(t)))
-	}
-
-	for _, client := range clients {
-		t.Run(client.Name, func(t *testing.T) {
-			model := u.Must(client.C.Model("item"))
-			assert.Empty(t, entdbadapter.InvalidDefaults(client.C.Dialect(), model.Schema()))
-			id := u.Must(model.Create(h.Ctx(), entity.New().Set("title", "defaults")))
-			record := u.Must(model.Query(db.EQ("id", id)).First(h.Ctx()))
-			_, accepted := typeDefaults(client.C.Dialect())
-			for i, value := range accepted {
-				stored := record.Get(fmt.Sprintf("f%d", i))
-				if at, isTime := stored.(time.Time); isTime {
-					stored = at.UTC()
-				}
-				assert.EqualValues(t, value.want, stored, "%s %s", value.fieldType, value.value)
+	onAllDatabases(t, typeDefaultsBuilder, func(t *testing.T, client h.DBClient) {
+		model := u.Must(client.C.Model("item"))
+		assert.Empty(t, entdbadapter.InvalidDefaults(client.C.Dialect(), model.Schema()))
+		id := u.Must(model.Create(h.Ctx(), entity.New().Set("title", "defaults")))
+		record := u.Must(model.Query(db.EQ("id", id)).First(h.Ctx()))
+		_, accepted := typeDefaults(client.C.Dialect())
+		for i, value := range accepted {
+			stored := record.Get(fmt.Sprintf("f%d", i))
+			if at, isTime := stored.(time.Time); isTime {
+				stored = at.UTC()
 			}
-		})
-	}
+			assert.EqualValues(t, value.want, stored, "%s %s", value.fieldType, value.value)
+		}
+	})
 }

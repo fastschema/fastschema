@@ -23,9 +23,10 @@ func (u *upload) Files() ([]*fs.File, error) {
 // New schemas with a default that cannot be read are refused, the ones that exist only get a
 // warning. That does not depend on the place of the schemas.
 func TestInvalidDefaults(t *testing.T) {
+	t.Parallel()
 	for _, store := range []string{"files", "database"} {
 		t.Run(store, func(t *testing.T) {
-			onAllDatabases(t, func(t *testing.T, d *target) {
+			onEachKind(t, func(t *testing.T, d *target) {
 				values := map[string][3]string{ // A database refuses other values itself.
 					"sqlite": {"bool", `"yes"`, `"no"`}, "mysql": {"bool", "5", "6"}, "pgx": {"float64", `"NaN"`, `"Infinity"`},
 				}[d.config.Driver]

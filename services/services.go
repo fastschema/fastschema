@@ -6,6 +6,7 @@ import (
 	"github.com/fastschema/fastschema/fs"
 	activityservice "github.com/fastschema/fastschema/services/activity"
 	authservice "github.com/fastschema/fastschema/services/auth"
+	backupservice "github.com/fastschema/fastschema/services/backup"
 	contentservice "github.com/fastschema/fastschema/services/content"
 	fileservice "github.com/fastschema/fastschema/services/file"
 	jobservice "github.com/fastschema/fastschema/services/job"
@@ -29,6 +30,7 @@ type Activity = activityservice.ActivityService
 type Webhook = webhookservice.WebhookService
 type Job = jobservice.JobService
 type MCP = mcpservice.MCPService
+type Backup = backupservice.BackupService
 type Version = versionservice.VersionService
 
 type Services struct {
@@ -43,11 +45,12 @@ type Services struct {
 	webhook  *Webhook
 	job      *Job
 	mcp      *MCP
+	backup   *Backup
 	version  *Version
 }
 
 type ServiceType interface {
-	File | Role | Schema | Content | Tool | Auth | Realtime | Activity | Webhook | Job | MCP | Version
+	File | Role | Schema | Content | Tool | Auth | Realtime | Activity | Webhook | Job | MCP | Backup | Version
 }
 
 type ServicesProvider interface {
@@ -86,6 +89,8 @@ func Get[T ServiceType](app any) (*T, error) {
 		return any(services.Job()).(*T), nil
 	case *mcpservice.MCPService:
 		return any(services.MCP()).(*T), nil
+	case *backupservice.BackupService:
+		return any(services.Backup()).(*T), nil
 	case *versionservice.VersionService:
 		return any(services.Version()).(*T), nil
 	}
@@ -113,6 +118,7 @@ func New(app fs.App) *Services {
 		webhook:  webhookservice.New(app),
 		job:      jobservice.New(app),
 		mcp:      mcpservice.New(app, auth),
+		backup:   backupservice.New(app),
 		version:  version,
 	}
 }
@@ -159,6 +165,10 @@ func (s *Services) Job() *jobservice.JobService {
 
 func (s *Services) MCP() *mcpservice.MCPService {
 	return s.mcp
+}
+
+func (s *Services) Backup() *backupservice.BackupService {
+	return s.backup
 }
 
 func (s *Services) Version() *versionservice.VersionService {
