@@ -27,7 +27,7 @@ var (
 // Is reports whether the error or one that it wraps is a conflict. It looks at all of them: MySQL
 // ends the transaction, so the rollback to a savepoint has an error of its own.
 func Is(err error) bool {
-	switch e := err.(type) {
+	switch e := err.(type) { //nolint:errorlint // it unwraps the errors itself, also those with several
 	case nil:
 		return false
 	case *mysql.MySQLError:
