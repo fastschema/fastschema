@@ -376,7 +376,7 @@ func StringToFieldValue[T any](field *Field, strValue string) (T, error) {
 			return result, ErrInvalidFieldValue(field.Name, strValue, err)
 		}
 	case TypeUint:
-		value, err = strconv.ParseUint(strValue, 10, 64)
+		value, err = strconv.ParseUint(strValue, 10, strconv.IntSize)
 		if err != nil {
 			return result, ErrInvalidFieldValue(field.Name, strValue, err)
 		}
