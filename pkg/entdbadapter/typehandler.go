@@ -58,7 +58,7 @@ func GetTypeHandler(fieldType schema.FieldType) TypeHandler {
 
 func scanBool() any    { return new(sql.NullBool) }
 func scanTime() any    { return new(sql.NullTime) }
-func scanBytes() any   { return new([]byte) }
+func scanBytes() any   { return &[]byte{} } // not nil, or the driver of SQLite reads an empty value as null with Go 1.27
 func scanUUID() any    { return new(uuid.NullUUID) }
 func scanString() any  { return new(sql.NullString) }
 func scanInt64() any   { return new(sql.NullInt64) }

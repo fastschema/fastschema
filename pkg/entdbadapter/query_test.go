@@ -50,8 +50,8 @@ func TestScanValues(t *testing.T) {
 	}))
 
 	assert.Equal(t, []any{
-		new([]byte),
-		new([]byte),
+		&[]byte{},
+		&[]byte{},
 		new(sql.NullBool),
 		new(sql.NullFloat64),
 		new(sql.NullFloat64),
