@@ -37,6 +37,11 @@ func newOIDCKeys(url string, limits oidcLimits) *oidcKeys {
 func (k *oidcKeys) VerifySignature(ctx context.Context, token string) ([]byte, error) {
 	payload, err := k.current().VerifySignature(ctx, token)
 	if errors.Is(err, errKeysDelay) {
+		// The keys can arrive after the library has looked for them, for example when
+		// several users log in at the same time after a start.
+		payload, err = k.current().VerifySignature(ctx, token)
+	}
+	if errors.Is(err, errKeysDelay) {
 		// Every made-up token leads here, so the log only gets the reason.
 		return nil, errKeysDelay
 	}
