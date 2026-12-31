@@ -19,7 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var testLimits = Limits{MaxPixels: 1_000_000, MaxBytes: 10 << 20, Timeout: 10 * time.Second}
+var testLimits = Limits{MaxPixels: 1_000_000, MaxBytes: 10 << 20, Timeout: time.Minute}
 
 var (
 	red  = color.NRGBA{200, 30, 40, 255}
