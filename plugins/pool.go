@@ -6,9 +6,10 @@ const (
 	// maxIdleRuntimes is the number of runtimes that are kept for the next calls.
 	maxIdleRuntimes = 10
 
-	// maxRuntimeCalls is the number of calls after which a runtime is replaced. A
-	// runtime keeps the Go values that JS functions received until it is closed.
-	maxRuntimeCalls = 200
+	// maxRuntimeCalls is the number of calls after which a runtime is replaced. This
+	// frees what a plugin collects in its global variables, because the memory of a
+	// runtime has no limit. A new runtime needs a few milliseconds.
+	maxRuntimeCalls = 1000
 )
 
 type pooledRuntime struct {
