@@ -12,6 +12,7 @@ import (
 
 	"entgo.io/ent/dialect"
 	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/internal/backupkey"
 )
 
 const (
@@ -102,7 +103,7 @@ func Create(ctx context.Context, w io.Writer, client db.Client, options Options)
 		info.Tables = append(info.Tables, table)
 	}
 
-	out, err := newWriter(w, options.Passphrase, workFactor, info)
+	out, err := newWriter(w, options.Passphrase, backupkey.WorkFactor, info)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -125,7 +126,7 @@ func Create(ctx context.Context, w io.Writer, client db.Client, options Options)
 		}); err != nil {
 			return nil, nil, fmt.Errorf("table %s: %w", from.table.Name, err)
 		}
-		out.manifest.Problems = append(out.manifest.Problems, from.problems...)
+		out.manifest.Problems = append(out.manifest.Problems, from.problems.list...)
 		progress.Tables++
 		report()
 	}

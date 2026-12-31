@@ -15,11 +15,11 @@ import (
 var ErrBackupRunning = errors.New("a backup of the database is running. A change of the tables would block " +
 	"the app until its end. Try again when it has finished")
 
-// How long a change of the tables waits for the end of a backup.
-var (
-	backupPatience = fs.BackupLease + 10*time.Second // so that a crash does not prevent a start
-	backupInterval = time.Second
-)
+// BackupPatience is how long a change of the tables waits for the end of a backup: longer than
+// the lease, so that a crash does not prevent a start. Only tests change it.
+var BackupPatience = fs.BackupLease + 10*time.Second
+
+var backupInterval = time.Second
 
 func (m *managedObjects) waitForBackup(ctx context.Context) error {
 	return waitForBackup(ctx, m.driver, m.config.Logger)
@@ -51,7 +51,7 @@ func waitForBackup(ctx context.Context, driver dialect.Driver, log logger.Logger
 	query, args := sql.Dialect(driver.Dialect()).Select().Count().From(sql.Table(fs.BackupTable)).Where(sql.And(
 		sql.EQ("state", fs.BackupRunning), sql.ExprP("lease_until >= "+CurrentTimeSQL[driver.Dialect()]),
 	)).Query()
-	for deadline, waiting := time.Now().Add(backupPatience), false; ; waiting = true {
+	for deadline, waiting := time.Now().Add(BackupPatience), false; ; waiting = true {
 		if driver.Dialect() == dialect.MySQL {
 			// In a transaction, MySQL would always return the first answer. The first change
 			// of a table ends the transaction in any case.
@@ -67,7 +67,7 @@ func waitForBackup(ctx context.Context, driver dialect.Driver, log logger.Logger
 			return ErrBackupRunning
 		}
 		if !waiting && log != nil {
-			log.Infof("migration: waiting for the end of a backup of the database, for %s at most", backupPatience)
+			log.Infof("migration: waiting for the end of a backup of the database, for %s at most", BackupPatience)
 		}
 		select {
 		case <-ctx.Done():

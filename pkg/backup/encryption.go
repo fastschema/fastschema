@@ -15,8 +15,6 @@ import (
 // other programs can open a backup, too.
 
 const (
-	// workFactor is the logarithm of the cost of scrypt. It needs 128 MiB for a moment.
-	workFactor = 17
 	// maxWorkFactor needs 1 GiB. A file could ask for much more.
 	maxWorkFactor = 20
 	// maxHeaderSize is much more than the header for a passphrase needs.

@@ -152,7 +152,12 @@ func (b *reader) readJSON(header *tar.Header, name string) ([]byte, error) {
 		return nil, fmt.Errorf("%s has %d bytes, the limit is %d", name, header.Size, maxInfoSize)
 	}
 
-	return io.ReadAll(b.tar)
+	content, err := io.ReadAll(b.tar)
+	if err == nil && len(content) > maxDenseInfo && int64(len(content)) > b.compressed.n {
+		return nil, fmt.Errorf("%s is larger than the compressed file", name)
+	}
+
+	return content, err
 }
 
 // readTable reads the parts of a table, which has none if it has no rows, and returns the

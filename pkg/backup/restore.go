@@ -104,9 +104,9 @@ func (r *Restore) Check() (*Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(found) > 0 {
+	if len(found.list) > 0 {
 		lines := []string{"this database cannot store some values, nothing was written:"}
-		for _, problem := range found {
+		for _, problem := range found.list {
 			lines = append(lines, problem.String())
 		}
 		return nil, errors.New(strings.Join(lines, "\n- "))

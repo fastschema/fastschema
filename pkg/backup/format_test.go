@@ -221,6 +221,32 @@ func TestReadDenseContent(t *testing.T) {
 	require.ErrorContains(t, err, "the row has more than")
 }
 
+// The descriptions need much more memory than their JSON.
+func TestReadDenseInfo(t *testing.T) {
+	info := testInfo("first")
+	info.Schemas["post"] = json.RawMessage(`"` + strings.Repeat("a", maxDenseInfo) + `"`)
+	file := writeForTest(t, info, nil)
+	_, _, err := readForTest(file)
+	require.NoError(t, err)
+	_, _, err = readForTest(repack(t, file, func(entries []entry) []entry { return entries }))
+	require.ErrorContains(t, err, "backup.json is larger than the compressed file")
+
+	small := writeForTest(t, testInfo("first"), nil)
+	problems := func(list string) error {
+		_, manifest, err := readForTest(repack(t, small, func(entries []entry) []entry {
+			last := &entries[len(entries)-1]
+			last.content = append(bytes.TrimSuffix(bytes.TrimSpace(last.content), []byte("}")), `,"problems":[`+list+`]}`...)
+			return entries
+		}))
+		if err == nil {
+			assert.Contains(t, manifest.Problems[0].String(), "(rows: 0)")
+		}
+		return err
+	}
+	require.NoError(t, problems("null"))
+	require.ErrorContains(t, problems(strings.Repeat("{},", maxDenseInfo/3)+"{}"), "manifest.json is larger than the compressed file")
+}
+
 // A backup that the reader would refuse is an error at once.
 func TestWriteTooManyTables(t *testing.T) {
 	names := make([]string, maxTables+1)

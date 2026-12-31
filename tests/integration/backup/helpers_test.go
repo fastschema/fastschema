@@ -9,11 +9,13 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fastschema/fastschema"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/internal/backupkey"
 	"github.com/fastschema/fastschema/logger"
 	"github.com/fastschema/fastschema/pkg/backup"
 	"github.com/fastschema/fastschema/pkg/entdbadapter"
@@ -28,10 +30,24 @@ import (
 
 const passphrase = "correct horse battery"
 
-// kinds has one server of each kind, the newest version that the project supports.
-var kinds = []string{"sqlite", "mysql8", "mariadb11", "postgres18"}
+// Most of the time of a test goes to the tables that MySQL creates, so a test only uses the
+// servers that can give another result.
+var (
+	// kinds is for what depends on the server: the types, the locks and what a transaction
+	// sees. TestEveryVersion has the other versions.
+	kinds = []string{"sqlite", "mysql8", "mariadb11", "postgres18"}
+	// dialects is for the logic of the app, which has the same statements for MariaDB as for
+	// MySQL.
+	dialects = []string{"sqlite", "mysql8", "postgres18"}
+)
 
-// slots limits the tests that run at the same time: each one needs 128 MiB for the key.
+func TestMain(m *testing.M) {
+	backupkey.WorkFactor = 10
+	entdbadapter.BackupPatience = 12 * time.Second // The leases of the tests are shorter.
+	os.Exit(m.Run())
+}
+
+// slots limits the tests that run at the same time.
 var slots = make(chan struct{}, 6)
 
 func parallel(t *testing.T) {
@@ -39,6 +55,17 @@ func parallel(t *testing.T) {
 	t.Parallel()
 	slots <- struct{}{}
 	t.Cleanup(func() { <-slots })
+}
+
+// onEach runs the test on these servers at the same time.
+func onEach(t *testing.T, servers []string, test func(t *testing.T, kind string)) {
+	t.Helper()
+	for _, kind := range servers {
+		t.Run(kind, func(t *testing.T) {
+			parallel(t)
+			test(t, kind)
+		})
+	}
 }
 
 func newDatabase(t *testing.T, kind string) db.Config {
@@ -72,11 +99,10 @@ func newDatabase(t *testing.T, kind string) db.Config {
 	}
 	exec("CREATE DATABASE " + config.Name + options)
 	t.Cleanup(func() {
-		suffix := ""
-		if config.Driver == "pgx" {
-			suffix = " WITH (FORCE)"
+		if config.Driver == "pgx" { // Older versions cannot drop a database that is used.
+			exec("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '" + config.Name + "'")
 		}
-		exec("DROP DATABASE " + config.Name + suffix)
+		exec("DROP DATABASE " + config.Name)
 	})
 	return config
 }

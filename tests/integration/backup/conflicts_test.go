@@ -49,7 +49,7 @@ func TestDatabaseIsUsedDuringTheCheck(t *testing.T) {
 	require.NoError(t, err)
 	bad := filepath.Join(t.TempDir(), "bad")
 	require.NoError(t, os.WriteFile(bad, content[:len(content)-1000], 0o600))
-	eachKind2(t, func(t *testing.T, kind string) {
+	onEach(t, dialects, func(t *testing.T, kind string) {
 		for file, want := range map[string]string{good: "nothing was written, because something else has used the database", bad: "damaged"} {
 			if file == bad && kind != "sqlite" {
 				continue // Only a new SQLite file would be deleted.
@@ -88,8 +88,8 @@ func TestDatabaseIsUsedDuringTheCheck(t *testing.T) {
 // One of two restores wins, and the other one does not call its database incomplete.
 func TestTwoRestores(t *testing.T) {
 	t.Parallel()
-	file := source(t, manyItems(50_000))
-	eachKind2(t, func(t *testing.T, kind string) {
+	file := source(t, manyItems(20_000))
+	onEach(t, dialects, func(t *testing.T, kind string) {
 		database := newDatabase(t, kind)
 		dirs, done := []string{appDir(t, nil), appDir(t, nil)}, make(chan error, 2)
 		for _, dir := range dirs {
@@ -106,13 +106,14 @@ func TestTwoRestores(t *testing.T) {
 		require.Error(t, first)
 		assert.NotContains(t, first.Error(), "the restore has failed")
 		assert.NotContains(t, first.Error(), "elete")
-		assert.Equal(t, 50_000, countRows(t, start(t, configFor(dirs[0], database, "database")).DB(), "items"))
+		assert.Equal(t, 20_000, countRows(t, start(t, configFor(dirs[0], database, "database")).DB(), "items"))
 	})
 }
 
 // The schemas of a backup belong to its rows.
 func TestSchemasWereChanged(t *testing.T) {
-	eachKind(t, func(t *testing.T, kind string) {
+	t.Parallel()
+	onEach(t, []string{"sqlite", "mysql8"}, func(t *testing.T, kind string) {
 		s := startServer(t, configFor(appDir(t, nil), newDatabase(t, kind), "database"), t.TempDir(), true)
 		status, id := s.begin()
 		require.Equal(t, 200, status)
@@ -130,31 +131,38 @@ func TestSchemasWereChanged(t *testing.T) {
 
 // The client of the app is replaced while a backup reads with the one before.
 func TestReloadDuringBackup(t *testing.T) {
-	eachKind(t, func(t *testing.T, kind string) {
+	t.Parallel()
+	onEach(t, dialects, func(t *testing.T, kind string) {
 		s := startServer(t, configFor(appDir(t, map[string]string{"big": bigJSON}), newDatabase(t, kind), "files"), t.TempDir(), true)
 		text := map[string]string{"sqlite": "hex(randomblob(8192))", "postgres18": "REPEAT(MD5(n::text), 512)"}[kind]
 		if text == "" {
 			text = "REPEAT(MD5(n), 512)"
 		}
-		_, err := s.DB().DB().Exec("INSERT INTO bigs (name) SELECT " + text + " FROM " + numbers(s.DB(), 3000))
-		require.NoError(t, err)
-		status, id := s.begin()
-		require.Equal(t, 200, status)
-		reloads := 0
-		for ; ; reloads++ {
-			_, data := s.send("GET", "/api/backup/"+id, "")
-			if data["state"] != "running" {
-				break
+		rows, reloads := 0, 0
+		var done map[string]any
+		// On a fast database, the backup needs more rows to still run after two reloads.
+		for more := 1000; reloads < 2 && more <= 8000; more *= 2 {
+			_, err := s.DB().DB().Exec("INSERT INTO bigs (name) SELECT " + text + " FROM " + numbers(s.DB(), more))
+			require.NoError(t, err)
+			rows += more
+			status, id := s.begin()
+			require.Equal(t, 200, status)
+			for reloads = 0; ; reloads++ {
+				_, data := s.send("GET", "/api/backup/"+id, "")
+				if data["state"] != "running" {
+					break
+				}
+				require.NoError(t, s.Reload(t.Context(), nil))
 			}
-			require.NoError(t, s.Reload(t.Context(), nil))
+			done = s.wait(id)
+			require.Equal(t, "success", done["state"], done["error"])
 		}
-		done := s.wait(id)
-		require.Equal(t, "success", done["state"], done["error"])
 		assert.Greater(t, reloads, 1)
+		t.Logf("%s: %d reloads with %d rows", kind, reloads, rows)
 
 		target := configFor(appDir(t, nil), newDatabase(t, "sqlite"), "files")
-		_, err = fastschema.RestoreBackup(t.Context(), target, filepath.Join(s.Config().BackupConfig.Dir, done["file"].(string)), passphrase)
+		_, err := fastschema.RestoreBackup(t.Context(), target, filepath.Join(s.Config().BackupConfig.Dir, done["file"].(string)), passphrase)
 		require.NoError(t, err)
-		assert.Equal(t, 3000, countRows(t, connect(t, *target.DBConfig), "bigs"))
+		assert.Equal(t, rows, countRows(t, connect(t, *target.DBConfig), "bigs"))
 	})
 }

@@ -2,6 +2,7 @@ package backup
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
+	h "github.com/fastschema/fastschema/tests/integration/helpers"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -132,53 +134,74 @@ func comparable(list []map[string]any, wholeSeconds bool) []map[string]any {
 // Every kind of value, relation and ID comes back from every database in every other one.
 func TestRoundTrip(t *testing.T) {
 	t.Parallel()
-	names := []string{"thing", "node", "team", "member", "slug", "file", "user", "role", "permission"}
 	for i, from := range kinds {
 		t.Run(from, func(t *testing.T) {
 			t.Parallel()
-			store := []string{"files", "database"}[i%2]
-			config := configFor(appDir(t, appSchemas), newDatabase(t, from), store)
-			app := start(t, config)
-			setup(t, app)
-			fill(t, app.DB())
-			add(t, app.DB(), "_webhook", "name", "hook", "url", "https://hook.example", "secret", "secret", "active", true,
-				"schemas", []string{"*"}, "events", []string{})
-			file := create(t, configFor(config.Dir, *config.DBConfig, store))
+			roundTrip(t, i, from, kinds)
+		})
+	}
+}
 
-			for j, to := range kinds {
-				t.Run(to, func(t *testing.T) {
-					parallel(t)
-					store := []string{"files", "database"}[(i+j)%2]
-					target := configFor(appDir(t, nil), newDatabase(t, to), store)
-					result, err := fastschema.RestoreBackup(t.Context(), target, file, passphrase)
-					require.NoError(t, err)
-					assert.Equal(t, []fastschema.DiskFiles{{Disk: "cloud", Files: 1, Missing: true}, {Disk: "public", Files: 1}}, result.Disks)
-					assert.EqualValues(t, 1, result.Webhooks)
+// What the backup reads and writes also works with the other versions of the servers.
+func TestEveryVersion(t *testing.T) {
+	t.Parallel()
+	for i, server := range slices.Concat(h.MysqlConfigs, h.PostgresConfigs) {
+		if slices.Contains(kinds, server.Name) {
+			continue // TestRoundTrip has it.
+		}
+		t.Run(server.Name, func(t *testing.T) {
+			t.Parallel()
+			roundTrip(t, i, server.Name, []string{server.Name})
+		})
+	}
+}
 
-					restored := start(t, configFor(target.Dir, *target.DBConfig, store))
-					lossy := strings.HasPrefix(to, "m") && !strings.HasPrefix(from, "m")
-					for _, name := range names {
-						want, got := records(t, app.DB(), name), records(t, restored.DB(), name)
-						for _, list := range [][]map[string]any{want, got} {
-							for _, record := range list {
-								delete(record, "updated_at") // Written by the test itself in different digits.
-							}
-						}
-						assert.Equal(t, comparable(want, lossy), comparable(got, lossy), name)
+// roundTrip restores the backup of a server into the other ones. The schemas are in files or
+// in the database, by the sum of the indexes.
+func roundTrip(t *testing.T, i int, from string, targets []string) {
+	t.Helper()
+	names := []string{"thing", "node", "team", "member", "slug", "file", "user", "role", "permission"}
+	store := []string{"files", "database"}[i%2]
+	config := configFor(appDir(t, appSchemas), newDatabase(t, from), store)
+	app := start(t, config)
+	setup(t, app)
+	fill(t, app.DB())
+	add(t, app.DB(), "_webhook", "name", "hook", "url", "https://hook.example", "secret", "secret", "active", true,
+		"schemas", []string{"*"}, "events", []string{})
+	file := create(t, configFor(config.Dir, *config.DBConfig, store))
+
+	for j, to := range targets {
+		t.Run(to, func(t *testing.T) {
+			parallel(t)
+			store := []string{"files", "database"}[(i+j)%2]
+			target := configFor(appDir(t, nil), newDatabase(t, to), store)
+			result, err := fastschema.RestoreBackup(t.Context(), target, file, passphrase)
+			require.NoError(t, err)
+			assert.Equal(t, []fastschema.DiskFiles{{Disk: "cloud", Files: 1, Missing: true}, {Disk: "public", Files: 1}}, result.Disks)
+			assert.EqualValues(t, 1, result.Webhooks)
+
+			restored := start(t, configFor(target.Dir, *target.DBConfig, store))
+			lossy := strings.HasPrefix(to, "m") && !strings.HasPrefix(from, "m")
+			for _, name := range names {
+				want, got := records(t, app.DB(), name), records(t, restored.DB(), name)
+				for _, list := range [][]map[string]any{want, got} {
+					for _, record := range list {
+						delete(record, "updated_at") // Written by the test itself in different digits.
 					}
-					assert.Len(t, records(t, restored.DB(), "thing"), 3)
-					assert.Empty(t, column(t, restored.DB(), "SELECT id FROM sessions"))
-					hooks := records(t, restored.DB(), "_webhook")
-					require.Len(t, hooks, 1)
-					assert.Equal(t, false, hooks[0]["active"])
-					assert.Equal(t, "Turned off by the restore of a backup", hooks[0]["disabled_reason"])
-					checkIDs(t, restored.DB())
-					assert.Equal(t, column(t, app.DB(), "SELECT version FROM migrations ORDER BY version"),
-						column(t, restored.DB(), "SELECT version FROM migrations ORDER BY version"), "no new migration")
-					assert.Contains(t, column(t, restored.DB(), "SELECT version, source, state FROM _schema_versions"),
-						map[string]string{"files": "1 files applied", "database": "1 restore applied"}[store])
-				})
+				}
+				assert.Equal(t, comparable(want, lossy), comparable(got, lossy), name)
 			}
+			assert.Len(t, records(t, restored.DB(), "thing"), 3)
+			assert.Empty(t, column(t, restored.DB(), "SELECT id FROM sessions"))
+			hooks := records(t, restored.DB(), "_webhook")
+			require.Len(t, hooks, 1)
+			assert.Equal(t, false, hooks[0]["active"])
+			assert.Equal(t, "Turned off by the restore of a backup", hooks[0]["disabled_reason"])
+			checkIDs(t, restored.DB())
+			assert.Equal(t, column(t, app.DB(), "SELECT version FROM migrations ORDER BY version"),
+				column(t, restored.DB(), "SELECT version FROM migrations ORDER BY version"), "no new migration")
+			assert.Contains(t, column(t, restored.DB(), "SELECT version, source, state FROM _schema_versions"),
+				map[string]string{"files": "1 files applied", "database": "1 restore applied"}[store])
 		})
 	}
 }

@@ -130,7 +130,7 @@ func (s *BackupService) succeed(id uuid.UUID, progress backup.Progress, size int
 	if err != nil {
 		return err
 	}
-	problems, err := json.Marshal(manifest.Problems)
+	problems, err := json.Marshal(shortenProblems(manifest.Problems))
 	if err != nil {
 		return err
 	}
@@ -177,4 +177,16 @@ func (s store) finish(id uuid.UUID, state string, set func(update *sql.UpdateBui
 	}
 
 	return false
+}
+
+func shortenProblems(problems []backup.Problem) []backup.Problem {
+	if len(problems) <= maxNames {
+		return problems
+	}
+	more := backup.Problem{Table: "*", Column: "*", Reason: fmt.Sprintf("has such values in %d more columns", len(problems)-maxNames)}
+	for _, problem := range problems[maxNames:] {
+		more.Rows += problem.Rows
+	}
+
+	return append(problems[:maxNames:maxNames], more)
 }

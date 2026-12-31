@@ -14,14 +14,17 @@ import (
 	"github.com/fastschema/fastschema/schema"
 )
 
-// Prepare changes the connection of a client that has only one. By itself, MySQL would count
-// for the ID 0 and cut values that are too long. It would refuse the date 0, which MariaDB
-// stores for the time 0001-01-01, also when a foreign key is added to a table that has it.
+// mysqlMode is for all writes of a restore. By itself, MySQL would count for the ID 0 and cut
+// values that are too long. It would refuse the date 0, which MariaDB stores for the time
+// 0001-01-01, also when a foreign key is added to a table that has it.
+const mysqlMode = "SET SESSION sql_mode = 'NO_AUTO_VALUE_ON_ZERO,STRICT_ALL_TABLES'"
+
+// Prepare changes the connection of a client that has only one.
 func Prepare(ctx context.Context, client db.Client) error {
 	if client.Dialect() != dialect.MySQL {
 		return nil
 	}
-	_, err := client.DB().ExecContext(ctx, "SET SESSION sql_mode = 'NO_AUTO_VALUE_ON_ZERO,STRICT_ALL_TABLES'")
+	_, err := client.DB().ExecContext(ctx, mysqlMode)
 
 	return err
 }
@@ -35,7 +38,13 @@ func (r *Restore) Write(ctx context.Context) (err error) {
 	}
 	defer func() { err = errors.Join(err, conn.Close()) }()
 
-	if r.Client.Dialect() == dialect.SQLite {
+	switch r.Client.Dialect() {
+	case dialect.MySQL:
+		// It can be a new connection, because the server has closed the one of Prepare.
+		if _, err := conn.ExecContext(ctx, mysqlMode); err != nil {
+			return err
+		}
+	case dialect.SQLite:
 		if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = off"); err != nil {
 			return err
 		}

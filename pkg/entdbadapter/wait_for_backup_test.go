@@ -16,13 +16,13 @@ import (
 
 func setBackupPatience(t *testing.T, patience, interval time.Duration) {
 	t.Helper()
-	beforePatience, beforeInterval := backupPatience, backupInterval
-	backupPatience, backupInterval = patience, interval
-	t.Cleanup(func() { backupPatience, backupInterval = beforePatience, beforeInterval })
+	beforePatience, beforeInterval := BackupPatience, backupInterval
+	BackupPatience, backupInterval = patience, interval
+	t.Cleanup(func() { BackupPatience, backupInterval = beforePatience, beforeInterval })
 }
 
 func TestWaitForBackup(t *testing.T) {
-	require.Greater(t, backupPatience, fs.BackupLease, "a backup whose instance has crashed must not prevent a start")
+	require.Greater(t, BackupPatience, fs.BackupLease, "a backup whose instance has crashed must not prevent a start")
 	setBackupPatience(t, time.Minute, time.Millisecond)
 	number := func(n int) *sqlmock.Rows { return sqlmock.NewRows([]string{"n"}).AddRow(n) }
 	for _, name := range []string{dialect.MySQL, dialect.Postgres} {
