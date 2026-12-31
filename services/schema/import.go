@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
-	"github.com/fastschema/fastschema/pkg/utils"
+	"github.com/fastschema/fastschema/pkg/schemastore"
 	"github.com/fastschema/fastschema/schema"
 )
 
@@ -38,29 +40,52 @@ func (ss *SchemaService) Import(c fs.Context, _ any) (fs.Map, error) {
 		if err := json.Unmarshal(data, s); err != nil {
 			return nil, errors.BadRequest("could not read file '%s': %s", file.Name, err.Error())
 		}
+		s.IsJunctionSchema = false
 		if err := checkSchemaName(s.Name); err != nil {
 			return nil, err
 		}
 		if _, ok := newSchemas[s.Name]; ok {
 			return nil, errors.BadRequest("schema '%s' is defined in two files", s.Name)
 		}
+		if err := s.ValidateRules(); err != nil {
+			return nil, invalidSchemaError(err)
+		}
 		newSchemas[s.Name] = s
 	}
 
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
+	if err := ss.finishRollback(c); err != nil {
+		return nil, err
+	}
 
 	for name, s := range newSchemas {
 		if err := ss.checkWriteAccess(c, nil, s, nil, nil); err != nil {
 			return nil, err
 		}
-		if utils.IsFileExists(ss.app.SchemaBuilder().SchemaFile(name)) {
+		if err := ss.checkVersionKeys(c, s); err != nil {
+			return nil, err
+		}
+		if exists, err := ss.store().Has(c, name); err != nil {
+			return nil, errors.InternalServerError().Wrap(err)
+		} else if exists {
 			return nil, errors.BadRequest("schema already exists in current system")
 		}
 	}
 
-	if err := ss.change(c, func(dir string) error {
-		if err := saveSchemas(dir, newSchemas); err != nil {
+	withVersions := []*schema.Schema{}
+	for _, s := range newSchemas {
+		hasVersions, err := ss.setVersionKeys(c, s)
+		if err != nil {
+			return nil, err
+		}
+		if hasVersions {
+			withVersions = append(withVersions, s)
+		}
+	}
+
+	if err := ss.change(c, func(draft schemastore.Draft) error {
+		if err := saveSchemas(draft, newSchemas); err != nil {
 			return err
 		}
 
@@ -77,10 +102,15 @@ func (ss *SchemaService) Import(c fs.Context, _ any) (fs.Map, error) {
 			}
 		}
 
-		return saveSchemas(dir, changed)
+		return saveSchemas(draft, changed)
 	}); err != nil {
 		return nil, err
 	}
+
+	for _, s := range withVersions {
+		warnAboutOldVersions(c, s)
+	}
+	WarnInvalidDefaults(c.Logger(), ss.app.DB(), slices.Collect(maps.Values(newSchemas))...)
 
 	return fs.Map{"message": "Schema imported"}, nil
 }

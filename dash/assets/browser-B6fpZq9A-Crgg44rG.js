@@ -1,0 +1,1 @@
+import{Si as e}from"./index-Y2_FBlTr.js";var t=e((e,t)=>{t.exports=function(){throw Error(`ws does not work in the browser. Browser clients must use the native WebSocket object`)}})();export{t as default};

@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,7 +20,9 @@ import (
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
 	"github.com/fastschema/fastschema/pkg/openapi"
+	"github.com/fastschema/fastschema/pkg/outbound"
 	rs "github.com/fastschema/fastschema/pkg/restfulresolver"
+	"github.com/fastschema/fastschema/pkg/schemastore"
 	"github.com/fastschema/fastschema/plugins"
 	"github.com/fastschema/fastschema/schema"
 	"github.com/fastschema/fastschema/services"
@@ -40,6 +43,7 @@ type App struct {
 	rolesMu          sync.RWMutex    // protects roles
 	updateCacheMu    sync.Mutex      // held while the roles are loaded
 	modifierWarnings map[string]bool // permissions with a modifier that were already reported
+	rootGuestWarning bool            // the role of guests with the flag "root" was already reported
 	config           *fs.Config
 	wd               string
 	dir              string
@@ -50,6 +54,9 @@ type App struct {
 	schemasDir       string
 	migrationDir     string
 	pluginsDir       string
+	schemaStore      schemastore.Store
+	schemaClient     db.Client     // connected before the schemas are known, see openSchemaDatabase
+	schemaImport     *schemaImport // set by ImportSchemas
 	schemaBuilder    *schema.Builder
 	restResolver     *rs.RestfulResolver
 	resources        *fs.ResourcesManager
@@ -73,6 +80,7 @@ type App struct {
 	trustedProxies      []netip.Prefix
 	cors                *rs.CORS
 	webSocketOrigins    []string
+	outboundClient      *outbound.Client
 	pluginsManager      *plugins.Manager
 	migrationsNeeded    bool // the roles could not be read, see finishInit
 
@@ -82,17 +90,26 @@ type App struct {
 	shutdownErr        error
 	closeLogger        func() error // set if the app created the logger
 	stopSessionCleanup func()
+	stopWebhookCleanup func()
+	stopVersionCleanup func()
 	stopping           atomic.Bool
+	readiness          *readiness
 }
 
-func New(config *fs.Config) (_ *App, err error) {
+func New(config *fs.Config) (*App, error) {
+	return newApp(config, nil)
+}
+
+func newApp(config *fs.Config, schemaImport *schemaImport) (_ *App, err error) {
 	a := &App{
 		config:        config.Clone(),
+		schemaImport:  schemaImport,
 		disks:         []fs.Disk{},
 		roles:         []*fs.Role{},
 		authProviders: map[string]fs.AuthProvider{},
 		shutdownDone:  make(chan struct{}),
 	}
+	a.readiness = &readiness{client: a.DB, report: a.reportReadiness}
 
 	defer func() {
 		if err != nil {
@@ -118,6 +135,13 @@ func New(config *fs.Config) (_ *App, err error) {
 // closeAfterFailedInit closes what New has opened, because the caller gets no app
 // to shut down.
 func (a *App) closeAfterFailedInit(ownDB bool) {
+	if a.schemaStore != nil {
+		a.schemaStore.Close()
+	}
+	if a.schemaClient != nil {
+		_ = a.schemaClient.Close()
+	}
+
 	if ownDB && a.DB() != nil {
 		_ = a.DB().Close()
 	}
@@ -128,7 +152,12 @@ func (a *App) closeAfterFailedInit(ownDB bool) {
 }
 
 func (a *App) SystemSchemas() []any {
-	return append(fs.SystemSchemaTypes, a.config.SystemSchemas...)
+	schemas := slices.Concat(fs.SystemSchemaTypes, a.config.SystemSchemas)
+	if a.config.BackupConfig.IsEnabled() {
+		schemas = append(schemas, fs.Backup{})
+	}
+
+	return schemas
 }
 
 func (a *App) AddResource(resource *fs.Resource) {
@@ -268,6 +297,11 @@ func (a *App) SchemaBuilder() *schema.Builder {
 	return a.schemaBuilder
 }
 
+// SchemaStore returns where the schemas are read from and written to.
+func (a *App) SchemaStore() schemastore.Store {
+	return a.schemaStore
+}
+
 func (a *App) DB() db.Client {
 	a.clientMu.RLock()
 	defer a.clientMu.RUnlock()
@@ -349,12 +383,15 @@ func (a *App) Reload(ctx context.Context, dbChanges *db.Changes) (err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	newSchemaBuilder, err := a.newSchemaBuilder()
+	newSchemaBuilder, err := a.newSchemaBuilder(ctx)
 	if err != nil {
 		return err
 	}
 
-	newDB, err := a.DB().Reload(ctx, newSchemaBuilder, dbChanges, a.config.DBConfig.DisableForeignKeys)
+	if a.schemaStore != nil {
+		dbChanges = a.schemaStore.Changes(dbChanges)
+	}
+	newDB, err := reloadClient(ctx, a.DB(), a.config.DBConfig, newSchemaBuilder, dbChanges)
 	if err != nil {
 		return err
 	}
@@ -367,6 +404,8 @@ func (a *App) Reload(ctx context.Context, dbChanges *db.Changes) (err error) {
 	a.openAPIMu.Lock()
 	a.openAPISpec = nil
 	a.openAPIMu.Unlock()
+
+	a.storeReloadedSchemas(ctx)
 
 	return nil
 }
@@ -403,6 +442,7 @@ func (a *App) UpdateCache(ctx context.Context) error {
 		if err := role.Compile(); err != nil {
 			return err
 		}
+		a.warnAboutRootGuest(role)
 
 		for _, permission := range role.Permissions {
 			if err := permission.Compile(); err != nil {
@@ -417,6 +457,19 @@ func (a *App) UpdateCache(ctx context.Context) error {
 	a.rolesMu.Unlock()
 
 	return nil
+}
+
+// warnAboutRootGuest reports once that requests without an account have all permissions.
+func (a *App) warnAboutRootGuest(role *fs.Role) {
+	if !role.Root || role.Name != fs.RoleGuest.Name || a.rootGuestWarning {
+		return
+	}
+	a.rootGuestWarning = true
+
+	a.Logger().Warn(fmt.Sprintf(
+		"The role '%s' has the flag 'root': everybody without an account can read and change everything. Remove the flag",
+		role.Name,
+	))
 }
 
 // warnAboutModifier reports a permission with a modifier, once per permission. Only the
@@ -493,9 +546,16 @@ func (a *App) CreateOpenAPISpec(overrides ...bool) ([]byte, error) {
 	overrides = append(overrides, false)
 
 	if a.openAPISpec == nil || overrides[0] {
+		// The document does not have all resources, and it has some of its own.
+		resources := a.Resources().Clone()
+		if a.config.MCPConfig.IsEnabled() {
+			// Its messages are described by its own protocol.
+			resources.Find("api").Remove("mcp")
+		}
+
 		s, err := openapi.NewSpec(&openapi.OpenAPISpecConfig{
 			BaseURL:       a.config.BaseURL,
-			Resources:     a.Resources(),
+			Resources:     resources,
 			SchemaBuilder: a.SchemaBuilder(),
 		})
 
@@ -564,6 +624,8 @@ func (a *App) prepareServer() error {
 
 		WebSocketOrigins:        a.webSocketOrigins,
 		MaxWebSocketConnections: a.config.MaxWebSocketConnections,
+
+		Ready: a.isReady,
 	})
 
 	fmt.Printf("\n")
@@ -595,8 +657,8 @@ func (a *App) shutdownOnSignal() func() {
 	}
 }
 
-// startCleanup removes old data in the background until the app is shut down. The
-// caller holds serverMu.
+// startCleanup removes old data and runs the jobs of plugins in the background until the
+// app is shut down. The caller holds serverMu.
 func (a *App) startCleanup() {
 	if a.stopSessionCleanup != nil || a.stopping.Load() {
 		return
@@ -608,10 +670,17 @@ func (a *App) startCleanup() {
 	if a.config.AuditConfig.IsEnabled() {
 		a.services.Activity().StartRetentionCleanup(a.config.AuditConfig.RetentionDays)
 	}
+
+	a.services.Webhook().Start()
+	a.stopWebhookCleanup = a.services.Webhook().StartCleanup()
+	a.stopVersionCleanup = a.services.Version().StartCleanup()
+	a.services.Job().Start()
+	a.services.Backup().Start()
 }
 
 // HTTPAdaptor returns a handler that serves the app with the server of the caller.
-// Shutdown stops the background work and closes the database.
+// Shutdown stops the background work and closes the database. Config.MaxRequestBodySize
+// is the limit of a request, as with Start.
 func (a *App) HTTPAdaptor() (http.HandlerFunc, error) {
 	a.serverMu.Lock()
 	defer a.serverMu.Unlock()
@@ -640,6 +709,8 @@ func (a *App) HTTPAdaptor() (http.HandlerFunc, error) {
 
 		WebSocketOrigins:        a.webSocketOrigins,
 		MaxWebSocketConnections: a.config.MaxWebSocketConnections,
+
+		Ready: a.isReady,
 	})
 
 	fmt.Printf("\n")
@@ -678,20 +749,50 @@ func (a *App) shutdown() (err error) {
 	if a.stopSessionCleanup != nil {
 		a.stopSessionCleanup()
 	}
+	if a.stopWebhookCleanup != nil {
+		a.stopWebhookCleanup()
+	}
+	if a.stopVersionCleanup != nil {
+		a.stopVersionCleanup()
+	}
+
+	ctx, cancel := context.Background(), func() {}
+	if timeout := a.config.ShutdownTimeout; timeout >= 0 {
+		if timeout == 0 {
+			timeout = defaultShutdownTimeout
+		}
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+	}
+	defer cancel()
+
+	if a.services != nil {
+		// Nothing here waits for the database, which may not answer: the server has to stop
+		// in any case. Stop waits for both.
+		go a.services.Webhook().StopClaiming()
+		a.services.Job().StopScheduling()
+		go a.services.Backup().Stop()
+	}
 
 	if a.restResolver != nil {
-		ctx, cancel := context.Background(), func() {}
-		if timeout := a.config.ShutdownTimeout; timeout >= 0 {
-			if timeout == 0 {
-				timeout = defaultShutdownTimeout
-			}
-			ctx, cancel = context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
-		}
-		defer cancel()
-
 		if err = a.restResolver.ShutdownWithContext(ctx); err != nil {
 			err = fmt.Errorf("shutdown server: %w", err)
 		}
+	}
+
+	if a.services != nil {
+		a.services.Job().Stop(ctx)
+		a.services.Backup().Stop()
+		a.services.Webhook().Stop(ctx)
+		a.services.File().StopThumbnails(ctx)
+		a.services.Auth().StopAPIKeyUses()
+	}
+
+	if a.outboundClient != nil {
+		a.outboundClient.CloseIdleConnections()
+	}
+
+	if a.schemaStore != nil {
+		a.schemaStore.Close()
 	}
 
 	if a.DB() != nil {

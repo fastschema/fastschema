@@ -2,7 +2,6 @@ package entdbadapter
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"regexp"
 
@@ -20,7 +19,7 @@ type sqliteTriggers map[string][]sqliteTrigger
 type sqliteTrigger struct{ name, statement string }
 
 // loadTriggers returns nil for other databases.
-func loadTriggers(ctx context.Context, dialectName string, conn *sql.Conn) (sqliteTriggers, error) {
+func loadTriggers(ctx context.Context, dialectName string, conn *migrationConn) (sqliteTriggers, error) {
 	if dialectName != dialect.SQLite {
 		return nil, nil
 	}
@@ -81,13 +80,4 @@ func (t sqliteTriggers) keep(plan *atlasMigrate.Plan) {
 		Comment: "check views and triggers again",
 	})
 	plan.Changes = changes
-}
-
-// releaseMigrationConn returns the connection to the pool. A plan that failed may
-// have left the setting of sqliteTriggers.keep.
-func releaseMigrationConn(ctx context.Context, dialectName string, conn *sql.Conn) {
-	if dialectName == dialect.SQLite {
-		_, _ = conn.ExecContext(context.WithoutCancel(ctx), "PRAGMA legacy_alter_table = off")
-	}
-	_ = conn.Close()
 }

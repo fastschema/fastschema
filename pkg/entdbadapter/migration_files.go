@@ -11,7 +11,6 @@ import (
 	"time"
 
 	atlasMigrate "ariga.io/atlas/sql/migrate"
-	atlasSchema "ariga.io/atlas/sql/schema"
 	"ariga.io/atlas/sql/sqltool"
 	"entgo.io/ent/dialect"
 	dialectSql "entgo.io/ent/dialect/sql"
@@ -115,25 +114,6 @@ func (d *Adapter) recordMigration(ctx context.Context, driver dialect.Driver, ve
 	return driver.Exec(ctx, query, args, nil)
 }
 
-// HasTable tells a missing table from one that cannot be read.
-func (d *Adapter) HasTable(ctx context.Context, name string) (bool, error) {
-	atlasDriver, err := getAtlasMigrateDriver(d.Dialect(), d.DB())
-	if err != nil {
-		return false, err
-	}
-
-	current, err := atlasDriver.InspectSchema(ctx, "", &atlasSchema.InspectOptions{
-		Mode:   atlasSchema.InspectTables,
-		Tables: []string{name},
-	})
-	if err != nil {
-		return false, fmt.Errorf("looking for the table %s: %w", name, err)
-	}
-
-	_, exists := current.Table(name)
-	return exists, nil
-}
-
 // WithMigrationTx runs fn in a transaction for migration files.
 //
 // The files that replace an SQLite table need disableForeignKeys, because the
@@ -148,9 +128,12 @@ func (d *Adapter) WithMigrationTx(
 	if err != nil {
 		return err
 	}
-	defer releaseMigrationConn(ctx, driver.Dialect(), conn)
+	defer conn.release(ctx)
+	if err := waitForBackup(ctx, driver, d.config.Logger); err != nil {
+		return err
+	}
 
-	if disableForeignKeys && driver.Dialect() == dialect.SQLite {
+	if disableForeignKeys && conn.foreignKeys {
 		if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = off"); err != nil {
 			return err
 		}

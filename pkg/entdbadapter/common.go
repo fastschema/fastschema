@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 
 	atlasMigrate "ariga.io/atlas/sql/migrate"
@@ -21,6 +22,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/hiddenschema"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 	"github.com/google/uuid"
@@ -114,9 +116,19 @@ func createEntColumn(f *schema.Field) *entSchema.Column {
 	return entColumn
 }
 
+// columnCollation returns the collation of a field for a database. The names of MySQL stand for
+// the default collation in the other ones, which compare text by its bytes.
+func columnCollation(name string, f *schema.Field) string {
+	if f.DB == nil || name != dialect.MySQL && strings.HasPrefix(f.DB.Collation, "utf8mb4_") {
+		return ""
+	}
+
+	return f.DB.Collation
+}
+
 func CreateDebugFN(config *db.Config) func(ctx context.Context, args ...any) {
 	return func(ctx context.Context, args ...any) {
-		msg := fmt.Sprintf("%v", args)
+		msg := hiddenschema.WithoutArgs(fmt.Sprintf("%v", args))
 		args = []any{msg}
 		traceable, ok := ctx.(fs.Traceable)
 		if ok {
@@ -304,7 +316,7 @@ func driverExec(
 ) (sql.Result, error) {
 	var result = new(sql.Result)
 	if err := driver.Exec(ctx, query, args, result); err != nil {
-		return nil, err
+		return nil, statementError(err)
 	}
 
 	return *result, nil
@@ -318,21 +330,21 @@ func driverQuery(
 ) ([]*entity.Entity, error) {
 	var rows = &dialectsql.Rows{}
 	if err := driver.Query(ctx, query, args, rows); err != nil {
-		return nil, err
+		return nil, statementError(err)
 	}
 	// Rows that are not read to the end keep their connection.
 	defer rows.Close()
 
 	columns, err := getRowsColumns(rows)
 	if err != nil {
-		return nil, err
+		return nil, statementError(err)
 	}
 
 	entities := []*entity.Entity{}
 	for rows.Next() {
 		values := rawRowsScanValues(columns)
 		if err := rows.Scan(values...); err != nil {
-			return nil, err
+			return nil, statementError(err)
 		}
 
 		e := entity.New()
@@ -354,7 +366,7 @@ func driverQuery(
 
 	// The connection may be lost between two rows.
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, statementError(err)
 	}
 
 	return entities, nil

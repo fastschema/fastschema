@@ -1,10 +1,16 @@
 package contentservice
 
 import (
+	"fmt"
+
 	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/hiddenschema"
 	"github.com/fastschema/fastschema/schema"
+	fileservice "github.com/fastschema/fastschema/services/file"
+	versionservice "github.com/fastschema/fastschema/services/version"
 )
 
 type AppLike interface {
@@ -15,13 +21,31 @@ type AppLike interface {
 type ContentService struct {
 	DB   func() db.Client
 	Disk func(names ...string) fs.Disk
+
+	files    *fileservice.FileService
+	versions *versionservice.VersionService
 }
 
 func New(app AppLike) *ContentService {
 	return &ContentService{
 		DB:   app.DB,
 		Disk: app.Disk,
+
+		files: fileservice.New(app),
 	}
+}
+
+// addFileLinks completes the private files of an answer. The access to the records and
+// to their relations must be checked.
+func (cs *ContentService) addFileLinks(s *schema.Schema, records ...*entity.Entity) error {
+	if cs.files == nil {
+		return nil
+	}
+	if err := cs.files.AddLinks(cs.DB().SchemaBuilder(), s, records...); err != nil {
+		return errors.InternalServerError().Wrap(err)
+	}
+
+	return nil
 }
 
 var schemaArgs = fs.Args{
@@ -33,7 +57,8 @@ var schemaArgs = fs.Args{
 }
 
 func (cs *ContentService) CreateResource(api *fs.Resource) {
-	api.Group("content", &fs.Meta{Prefix: "/content/:schema", Args: schemaArgs}).
+	content := api.Group("content", &fs.Meta{Prefix: "/content/:schema", Args: schemaArgs})
+	content.
 		Add(fs.NewResource("list", cs.List, &fs.Meta{
 			Get: "/",
 		})).
@@ -56,6 +81,16 @@ func (cs *ContentService) CreateResource(api *fs.Resource) {
 			Delete: "/:id",
 			Args:   fs.Args{"id": fs.CreateArg(fs.TypeString, "The content ID")},
 		}))
+	cs.addVersionResources(content)
+}
+
+// model returns the model of a schema in the URL.
+func (cs *ContentService) model(name string) (db.Model, error) {
+	if hiddenschema.Is(name) {
+		return nil, fmt.Errorf("model %s not found", name)
+	}
+
+	return cs.DB().Model(name)
 }
 
 // queryError returns the error for a query. Errors with a status, such as those of an

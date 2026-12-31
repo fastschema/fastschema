@@ -191,20 +191,20 @@ func (la *LocalProvider) Register(c fs.Context, payload *Register) (*Activation,
 		user, err = db.Builder[*fs.User](tx).Create(c, userEntity)
 		if err != nil {
 			c.Logger().Errorf(MSG_USER_SAVE_ERROR+": %w", err)
-			return ERR_SAVE_USER
+			return saveUserError(err)
 		}
 
 		if _, err = db.Builder[*fs.User](tx).
 			Where(db.EQ("id", user.ID)).
 			Update(c, entity.New().Set("provider_id", user.ID.String())); err != nil {
 			c.Logger().Errorf(MSG_USER_UPDATE_PROVIDER_ID_ERROR, err)
-			return ERR_SAVE_USER
+			return saveUserError(err)
 		}
 
 		return nil
 	}); err != nil {
 		c.Logger().Errorf(MSG_USER_SAVE_ERROR+": %w", err)
-		return nil, ERR_SAVE_USER
+		return nil, saveUserError(err)
 	}
 
 	// Build and send the activation email outside the transaction so a mail-build
@@ -585,7 +585,7 @@ func (la *LocalProvider) ResetPassword(c fs.Context, data *ResetPassword) (_ boo
 			return false, ERR_INVALID_TOKEN
 		}
 		c.Logger().Errorf(MSG_USER_SAVE_ERROR+": %w", err)
-		return false, ERR_SAVE_USER
+		return false, saveUserError(err)
 	}
 
 	// If session-based, mark session as inactive

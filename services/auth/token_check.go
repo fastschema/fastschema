@@ -334,7 +334,7 @@ func (as *AuthService) removeTokenChecks(s *schema.Schema, entities []*entity.En
 		return
 	}
 
-	if s.Name != "user" && s.Name != "session" {
+	if s.Name != "user" && s.Name != "session" && s.Name != fs.APIKeySchema {
 		return
 	}
 
@@ -346,6 +346,10 @@ func (as *AuthService) removeTokenChecks(s *schema.Schema, entities []*entity.En
 		if id, ok := e.Get("family_id").(uuid.UUID); ok {
 			ids = append(ids, id)
 		}
+	}
+	if s.Name == fs.APIKeySchema {
+		as.forgetAPIKeys(ids...)
+		return
 	}
 	as.tokenChecks.remove(ids...)
 }

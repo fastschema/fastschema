@@ -22,9 +22,9 @@ const maxPayloadDepth = 200
 
 var errPayloadTooDeep = errors.BadRequest("The request body has more than %d levels", maxPayloadDepth)
 
-// jsonDepthExceeds reports whether arrays and objects are nested deeper than the
+// JSONDepthExceeds reports whether arrays and objects are nested deeper than the
 // limit. It does not check if the JSON is valid.
-func jsonDepthExceeds(body []byte, limit int) bool {
+func JSONDepthExceeds(body []byte, limit int) bool {
 	depth, inString := 0, false
 	for i := 0; i < len(body); i++ {
 		switch c := body[i]; {

@@ -22,11 +22,13 @@ import (
 
 // Managing schemas can be delegated, but setters and getters are code that runs with
 // the database.
-func TestOnlyRootChangesSetters(t *testing.T) {
+func TestOnlyRootChangesSetters(t *testing.T) { withBothStores(t, testOnlyRootChangesSetters) }
+
+func testOnlyRootChangesSetters(t *testing.T, store string) {
 	type object = map[string]any
 	const expression = `$args.Exist ? $args.Value : "none"`
 
-	app, login, sendJSON, importFile := newSchemaManagers(t)
+	app, login, sendJSON, importFile := newSchemaManagers(t, store)
 	schema := func(name string, title object) object {
 		field := object{"type": "string", "name": "title", "label": "Title"}
 		for key, value := range title {
@@ -93,9 +95,15 @@ func TestOnlyRootChangesSetters(t *testing.T) {
 	assert.Equal(t, expression, utils.Must(app.SchemaBuilder().Schema("coded")).Field("headline").Setter)
 }
 
+func withBothStores(t *testing.T, test func(t *testing.T, store string)) {
+	for _, store := range []string{fs.SchemaStoreFiles, fs.SchemaStoreDatabase} {
+		t.Run(store, func(t *testing.T) { test(t, store) })
+	}
+}
+
 // newSchemaManagers returns an app, and functions to log in as a user who may manage
 // schemas and content, and to send requests.
-func newSchemaManagers(t *testing.T) (
+func newSchemaManagers(t *testing.T, store string) (
 	_ *fastschema.App,
 	login func(name string, root bool) string,
 	sendJSON func(token, method, path string, body any) *httptest.ResponseRecorder,
@@ -103,7 +111,10 @@ func newSchemaManagers(t *testing.T) (
 ) {
 	t.Helper()
 	clearEnvs(t)
-	app, err := fastschema.New(&fs.Config{Dir: tempDir(t), HideResourcesInfo: true, Logger: logger.CreateMockLogger(true)})
+	app, err := fastschema.New(&fs.Config{
+		Dir: tempDir(t), HideResourcesInfo: true, Logger: logger.CreateMockLogger(true),
+		SchemaConfig: &fs.SchemaConfig{Store: store},
+	})
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, app.Shutdown()) })
 	handler, err := app.HTTPAdaptor()
@@ -154,9 +165,11 @@ func newSchemaManagers(t *testing.T) (
 
 // Getters and permissions belong to a schema, so its table must not be readable with
 // another one.
-func TestOnlyRootSharesTables(t *testing.T) {
+func TestOnlyRootSharesTables(t *testing.T) { withBothStores(t, testOnlyRootSharesTables) }
+
+func testOnlyRootSharesTables(t *testing.T, store string) {
 	type object = map[string]any
-	app, login, sendJSON, importFile := newSchemaManagers(t)
+	app, login, sendJSON, importFile := newSchemaManagers(t, store)
 	root, manager := login("boss", true), login("manager", false)
 
 	field := func(name string) object {
@@ -224,8 +237,12 @@ func TestOnlyRootSharesTables(t *testing.T) {
 
 // The table of a schema must not be handled like the junction table of a relation.
 func TestJunctionTableWithTheNameOfASchema(t *testing.T) {
+	withBothStores(t, testJunctionTableWithTheNameOfASchema)
+}
+
+func testJunctionTableWithTheNameOfASchema(t *testing.T, store string) {
 	type object = map[string]any
-	app, login, sendJSON, importFile := newSchemaManagers(t)
+	app, login, sendJSON, importFile := newSchemaManagers(t, store)
 	root := login("boss", true)
 	count := func() int {
 		return utils.Must(db.Builder[*fs.Permission](app.DB()).Count(t.Context()))

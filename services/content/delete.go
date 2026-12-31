@@ -37,7 +37,7 @@ func isRootUser(e *entity.Entity) bool {
 
 func (cs *ContentService) Delete(c fs.Context, _ any) (any, error) {
 	schemaName := c.Arg("schema")
-	model, err := cs.DB().Model(schemaName)
+	model, err := cs.model(schemaName)
 	if err != nil {
 		return nil, errors.BadRequest(err.Error())
 	}
@@ -48,6 +48,9 @@ func (cs *ContentService) Delete(c fs.Context, _ any) (any, error) {
 	idValue, err := parseIDArg(model.Schema(), c.Arg("id"))
 	if err != nil {
 		return nil, errors.BadRequest(err.Error())
+	}
+	if _, err := cs.expectVersion(c, model.Schema(), idValue, nil); err != nil {
+		return nil, err
 	}
 
 	primaryKeyName := model.Schema().PrimaryKeyName()
@@ -71,6 +74,9 @@ func (cs *ContentService) Delete(c fs.Context, _ any) (any, error) {
 	}
 
 	if _, err := model.Mutation().Where(db.EQ(primaryKeyName, idValue)).Delete(c); err != nil {
+		if answer := cs.versionError(c, model.Schema(), err); answer != nil {
+			return nil, answer
+		}
 		return nil, errors.BadRequest().Wrap(err)
 	}
 
@@ -83,11 +89,14 @@ func (cs *ContentService) Delete(c fs.Context, _ any) (any, error) {
 
 func (cs *ContentService) BulkDelete(c fs.Context, _ any) (int, error) {
 	schemaName := c.Arg("schema")
-	model, err := cs.DB().Model(schemaName)
+	model, err := cs.model(schemaName)
 	if err != nil {
 		return 0, errors.BadRequest(err.Error())
 	}
 	if err := cs.checkWrite(c, model.Schema(), nil); err != nil {
+		return 0, err
+	}
+	if err := cs.refuseBase(c, model.Schema()); err != nil {
 		return 0, err
 	}
 
@@ -138,6 +147,9 @@ func (cs *ContentService) BulkDelete(c fs.Context, _ any) (int, error) {
 		Where(db.In(primaryKeyName, ids)).
 		Delete(c)
 	if err != nil {
+		if answer := cs.versionError(c, model.Schema(), err); answer != nil {
+			return 0, answer
+		}
 		return 0, errors.InternalServerError().Wrap(err)
 	}
 
@@ -160,5 +172,11 @@ func (cs *ContentService) deleteFileContent(c fs.Context, s *schema.Schema, reco
 		files = append(files, &fs.File{Disk: record.GetString("disk"), Path: record.GetString("path")})
 	}
 
-	return fileservice.DeleteContent(c, cs.Disk, files)
+	err := fileservice.DeleteContent(c, cs.Disk, files)
+	// The thumbnails must not stay if the content of a file cannot be deleted.
+	if failed := cs.files.DeleteThumbnails(c, files); err == nil {
+		err = failed
+	}
+
+	return err
 }

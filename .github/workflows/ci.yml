@@ -53,8 +53,11 @@ jobs:
   test:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         go: ['1.26.x', '1.27.x']
+        # The packages with the most work for the race detector have runners of their own.
+        part: [adapter, versions, rest]
     services:
       mysql8:
         image: mysql:8
@@ -64,6 +67,7 @@ jobs:
         ports:
           - 3307:3306
         options: >-
+          --tmpfs /var/lib/mysql:size=2g
           --health-cmd "mysqladmin ping -p123"
           --health-interval 10s
           --health-start-period 10s
@@ -77,6 +81,7 @@ jobs:
         ports:
           - 3308:3306
         options: >-
+          --tmpfs /var/lib/mysql:size=2g
           --health-cmd "mysqladmin ping -p123"
           --health-interval 10s
           --health-start-period 10s
@@ -90,6 +95,7 @@ jobs:
         ports:
           - 3309:3306
         options: >-
+          --tmpfs /var/lib/mysql:size=2g
           --health-cmd "mariadb-admin ping -h 127.0.0.1 -uroot -p123 --silent"
           --health-interval 10s
           --health-start-period 10s
@@ -103,6 +109,7 @@ jobs:
         ports:
           - 3310:3306
         options: >-
+          --tmpfs /var/lib/mysql:size=2g
           --health-cmd "mariadb-admin ping -h 127.0.0.1 -uroot -p123 --silent"
           --health-interval 10s
           --health-start-period 10s
@@ -116,6 +123,7 @@ jobs:
         ports:
           - 3311:3306
         options: >-
+          --tmpfs /var/lib/mysql:size=2g
           --health-cmd "mariadb-admin ping -h 127.0.0.1 -uroot -p123 --silent"
           --health-interval 10s
           --health-start-period 10s
@@ -240,10 +248,26 @@ jobs:
           key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
           restore-keys: |
             ${{ runner.os }}-go-
+      # The data is only for the tests, so it does not have to survive a crash of the server. MySQL and
+      # MariaDB have theirs in memory, see the options above.
+      - name: Do not wait for the disk in PostgreSQL
+        run: |
+          for id in $(docker ps --format '{{.ID}} {{.Image}}' | awk '$2 ~ /^postgres:/ {print $1}'); do
+            docker exec "$id" psql -qU postgres -c "ALTER SYSTEM SET fsync = off" -c "ALTER SYSTEM SET full_page_writes = off" -c "SELECT pg_reload_conf()"
+          done
       - name: Install gotestsum
         run: go install gotest.tools/gotestsum@v1.12.3
       - name: Test
-        run: gotestsum -f testname -- ./... -race -count=1 -coverprofile=coverage.txt -covermode=atomic
+        run: |
+          set -o pipefail
+          adapter='/pkg/entdbadapter$'
+          versions='/tests/integration/(contentversion|schemastore)$'
+          case ${{ matrix.part }} in
+            adapter) packages=$(go list ./... | grep -E "$adapter") ;;
+            versions) packages=$(go list ./... | grep -E "$versions") ;;
+            rest) packages=$(go list ./... | grep -vE "$adapter|$versions") ;;
+          esac
+          gotestsum -f testname -- $packages -race -count=1 -timeout=30m -coverprofile=coverage.txt -covermode=atomic
       - name: Upload coverage reports to Codecov
         if: ${{ matrix.go == '1.26.x' }}
         uses: codecov/codecov-action@v6

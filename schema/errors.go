@@ -16,6 +16,7 @@ const (
 	CodeSchemaLabelFieldSystemSchema = "schema.label_field.system_schema"
 	CodeSchemaPrimaryFieldNotFound   = "schema.primary_field.not_found"
 	CodeSchemaPrimaryFieldRequired   = "schema.primary_field.required"
+	CodeSchemaVersionsInvalid        = "schema.versions.invalid"
 	CodeSchemaIOReadError            = "schema.io.read_error"
 	CodeSchemaInitUnknown            = "schema.init.unknown"
 
@@ -33,6 +34,15 @@ const (
 	CodeFieldFileSchemaRequired = "field.file.schema.required"
 	CodeFieldSetterCompileError = "field.setter.compile_error"
 	CodeFieldGetterCompileError = "field.getter.compile_error"
+
+	CodeFieldValidationTypeMismatch   = "field.validation.type_mismatch"
+	CodeFieldValidationLengthInvalid  = "field.validation.length_invalid"
+	CodeFieldValidationNumberInvalid  = "field.validation.number_invalid"
+	CodeFieldValidationRangeInvalid   = "field.validation.range_invalid"
+	CodeFieldValidationPatternInvalid = "field.validation.pattern_invalid"
+	CodeFieldValidationRuleUnknown    = "field.validation.rule_unknown"
+	CodeFieldValidationDefaultInvalid = "field.validation.default_invalid"
+	CodeFieldDefaultInvalid           = "field.default_invalid"
 
 	// Relation
 	CodeRelationTargetNotFound   = "relation.target.not_found"
@@ -450,6 +460,72 @@ func FieldSetterCompileError(fieldName string, cause error) *FieldError {
 		Field:   fieldName,
 		Message: fmt.Sprintf("setter expression failed to compile: %v", cause),
 		Cause:   cause,
+	}
+}
+
+func FieldValidationTypeMismatch(field *Field, rules, types string) *FieldError {
+	return &FieldError{
+		Code:    CodeFieldValidationTypeMismatch,
+		Field:   field.Name,
+		Message: fmt.Sprintf("the rules %s are only for %s fields, not for the type '%s'", rules, types, field.Type),
+	}
+}
+
+func FieldValidationLengthInvalid(fieldName, rule string) *FieldError {
+	return &FieldError{
+		Code:    CodeFieldValidationLengthInvalid,
+		Field:   fieldName,
+		Message: fmt.Sprintf("%s must not be negative", rule),
+	}
+}
+
+func FieldValidationNumberInvalid(fieldName, rule string) *FieldError {
+	return &FieldError{
+		Code:    CodeFieldValidationNumberInvalid,
+		Field:   fieldName,
+		Message: fmt.Sprintf("%s must be a number", rule),
+	}
+}
+
+func FieldValidationRangeInvalid(fieldName, minRule, maxRule string) *FieldError {
+	return &FieldError{
+		Code:    CodeFieldValidationRangeInvalid,
+		Field:   fieldName,
+		Message: fmt.Sprintf("%s must not be greater than %s", minRule, maxRule),
+	}
+}
+
+func FieldValidationPatternInvalid(fieldName string, cause error) *FieldError {
+	return &FieldError{
+		Code:    CodeFieldValidationPatternInvalid,
+		Field:   fieldName,
+		Message: fmt.Sprintf("invalid pattern: %s", cause),
+		Cause:   cause,
+	}
+}
+
+func FieldValidationRuleUnknown(fieldName, rule string) *FieldError {
+	return &FieldError{
+		Code:    CodeFieldValidationRuleUnknown,
+		Field:   fieldName,
+		Message: fmt.Sprintf("the rule '%s' is not known, use one of %s", rule, strings.Join(validationKeys, ", ")),
+	}
+}
+
+// FieldDefaultInvalid is the error for a default that is no value of the field.
+func FieldDefaultInvalid(fieldName, reason string) *FieldError {
+	return &FieldError{
+		Code:    CodeFieldDefaultInvalid,
+		Field:   fieldName,
+		Message: "the default cannot be used: " + reason,
+	}
+}
+
+func FieldValidationDefaultInvalid(fieldName string, broken []string) *FieldError {
+	return &FieldError{
+		Code:    CodeFieldValidationDefaultInvalid,
+		Field:   fieldName,
+		Message: "the default breaks the rules of the field: " + strings.Join(broken, "; "),
 	}
 }
 

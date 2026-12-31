@@ -1,9 +1,12 @@
 package activityservice
 
 import (
+	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/fastschema/fastschema/entity"
+	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/utils"
 )
 
@@ -27,6 +30,7 @@ var defaultRedactFields = []string{
 // redactor decides which field values to mask before they are persisted.
 type redactor struct {
 	fields []string
+	urls   []string // fields with a URL of which only the host is stored
 }
 
 func newRedactor(fields []string) *redactor {
@@ -42,6 +46,35 @@ func newRedactor(fields []string) *redactor {
 	}
 
 	return &redactor{fields: lower}
+}
+
+// forSchema returns the redactor for the records of a schema. No configuration makes the
+// secrets of webhooks and the hashes of API keys readable. The URLs of webhooks often
+// have a token in the path.
+func (r *redactor) forSchema(name string) *redactor {
+	switch name {
+	case fs.APIKeySchema:
+		return &redactor{fields: append(slices.Clone(r.fields), "key_hash")}
+	case fs.WebhookSchema:
+		return &redactor{fields: append(slices.Clone(r.fields), "secret"), urls: []string{"url"}}
+	default:
+		return r
+	}
+}
+
+// withoutPath returns the scheme and the host of a URL.
+func withoutPath(value string) string {
+	u, err := url.Parse(value)
+	if err != nil {
+		return redactedPlaceholder
+	}
+
+	short := u.Scheme + "://" + u.Host
+	if u.Path != "" && u.Path != "/" || u.RawQuery != "" {
+		short += "/" + redactedPlaceholder
+	}
+
+	return short
 }
 
 // shouldRedact reports whether a field name matches the sensitive list.
@@ -61,6 +94,9 @@ func (r *redactor) shouldRedact(key string) bool {
 func (r *redactor) redactValue(key string, value any) any {
 	if r.shouldRedact(key) {
 		return redactedPlaceholder
+	}
+	if text, ok := value.(string); ok && slices.Contains(r.urls, key) {
+		return withoutPath(text)
 	}
 
 	switch v := value.(type) {
@@ -82,4 +118,10 @@ func (r *redactor) redactValue(key string, value any) any {
 	}
 
 	return value
+}
+
+// SensitiveNames returns whether a field is not stored because of its name. An empty list
+// stands for the default one.
+func SensitiveNames(redactFields []string) func(name string) bool {
+	return newRedactor(redactFields).shouldRedact
 }

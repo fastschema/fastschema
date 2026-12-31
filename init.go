@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"entgo.io/ent/dialect"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/logger"
@@ -21,10 +22,11 @@ import (
 	"github.com/fastschema/fastschema/pkg/mailer"
 	"github.com/fastschema/fastschema/pkg/rclonefs"
 	"github.com/fastschema/fastschema/pkg/restfulresolver"
+	"github.com/fastschema/fastschema/pkg/schemastore"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/pkg/zaplogger"
 	"github.com/fastschema/fastschema/plugins"
-	"github.com/fastschema/fastschema/schema"
+	schemaservice "github.com/fastschema/fastschema/services/schema"
 	ts "github.com/fastschema/fastschema/services/tool"
 	"github.com/joho/godotenv"
 )
@@ -36,6 +38,18 @@ func init() {
 }
 
 func (a *App) init() (err error) {
+	if err = a.prepareOutbound(); err != nil {
+		return err
+	}
+
+	if err = a.preparePlugins(); err != nil {
+		return err
+	}
+
+	if err = a.prepareSchemas(); err != nil {
+		return err
+	}
+
 	if a.pluginsManager, err = plugins.NewManager(a, a.pluginsDir, nil); err != nil {
 		return err
 	}
@@ -57,6 +71,10 @@ func (a *App) init() (err error) {
 		return err
 	}
 
+	if err = a.prepareBackups(); err != nil {
+		return err
+	}
+
 	if err = a.createLogger(); err != nil {
 		return err
 	}
@@ -71,12 +89,31 @@ func (a *App) init() (err error) {
 
 	a.createAuditConfig()
 
+	if err = a.prepareWebhooks(); err != nil {
+		return err
+	}
+
+	if err = a.prepareContent(); err != nil {
+		return err
+	}
+
+	a.prepareMCP()
+
 	a.createServices()
+
+	a.configureJobs()
+	a.configureBackups()
 
 	a.createResources()
 
 	if err = a.createDBClient(); err != nil {
 		return err
+	}
+	schemaservice.WarnInvalidDefaults(a.Logger(), a.DB(), a.schemaBuilder.Schemas()...)
+
+	// An app that is not started with Start can also change content.
+	if !a.migrationsNeeded {
+		a.services.Webhook().Refresh(context.Background())
 	}
 
 	if err := a.createMailClients(); err != nil {
@@ -136,7 +173,8 @@ func (a *App) init() (err error) {
 	return nil
 }
 
-func (a *App) prepareConfig() (err error) {
+// setDirs sets the paths, but creates nothing.
+func (a *App) setDirs() {
 	a.getAppDir()
 	a.dataDir = path.Join(a.dir, "data")
 	a.logDir = path.Join(a.dataDir, "logs")
@@ -144,6 +182,10 @@ func (a *App) prepareConfig() (err error) {
 	a.schemasDir = path.Join(a.dataDir, "schemas")
 	a.migrationDir = path.Join(a.dataDir, "migrations")
 	a.pluginsDir = path.Join(a.dataDir, "plugins")
+}
+
+func (a *App) prepareConfig() (err error) {
+	a.setDirs()
 	envFile := path.Join(a.dataDir, ".env")
 
 	if err = utils.MkDirs(
@@ -400,6 +442,12 @@ func (a *App) createDisks() (err error) {
 	}
 	if a.config.StorageConfig == nil {
 		a.config.StorageConfig = &fs.StorageConfig{}
+	}
+	if err := a.applyLinkLifetime(); err != nil {
+		return err
+	}
+	if err := a.config.StorageConfig.Thumbnails.Prepare(); err != nil {
+		return err
 	}
 
 	defaultDiskName := a.config.StorageConfig.DefaultDisk
@@ -720,6 +768,8 @@ func (a *App) createAuthConfig() error {
 		a.config.AuthConfig.AdminEmails = emails
 	}
 
+	a.applyAPIKeyConfig()
+
 	if a.config.AuthConfig.EnabledProviders == nil {
 		a.config.AuthConfig.EnabledProviders = []string{}
 	}
@@ -766,19 +816,12 @@ func (a *App) createAuthProviders() (err error) {
 	rateLimiter := auth.NewRateLimiter(func() *fs.RateLimitConfig {
 		return a.config.AuthConfig.RateLimit
 	})
-	availableProviders := fs.AuthProviders()
 	for _, name := range a.config.AuthConfig.EnabledProviders {
 		if _, ok := a.authProviders[name]; ok {
 			return fmt.Errorf("auth provider %s is already registered", name)
 		}
 
-		if !utils.Contains(availableProviders, name) {
-			return fmt.Errorf("auth provider %s is not found", name)
-		}
-
-		config := a.authProviderConfig(name)
-		redirectURL := fmt.Sprintf("%s/%s/auth/%s/callback", a.config.BaseURL, a.config.APIBaseName, name)
-		provider, err := fs.CreateAuthProvider(name, config, redirectURL)
+		provider, err := a.createAuthProvider(name)
 		if err != nil {
 			return err
 		}
@@ -859,20 +902,8 @@ func (a *App) createAuthProviders() (err error) {
 	return nil
 }
 
-func (a *App) createSchemaBuilder() (err error) {
-	a.schemaBuilder, err = a.newSchemaBuilder()
-	return err
-}
-
-func (a *App) newSchemaBuilder() (*schema.Builder, error) {
-	return schema.NewBuilderFromDir(a.schemasDir, a.SystemSchemas()...)
-}
-
-func (a *App) createDBClient() (err error) {
-	if a.DB() != nil {
-		return nil
-	}
-
+// prepareDBConfig completes the config of the database with the environment variables.
+func (a *App) prepareDBConfig() error {
 	if a.config.DBConfig == nil {
 		a.config.DBConfig = &db.Config{
 			Driver:                 utils.Env("DB_DRIVER", "sqlite"),
@@ -896,6 +927,7 @@ func (a *App) createDBClient() (err error) {
 		}
 	}
 
+	a.config.DBConfig.SQLiteOnlyMainFile = a.config.DBConfig.SQLiteOnlyMainFile || a.config.PluginConfig.RestrictFiles
 	a.config.DBConfig.Hooks = func() *db.Hooks {
 		return a.config.Hooks.DBHooks
 	}
@@ -926,8 +958,34 @@ func (a *App) createDBClient() (err error) {
 		)
 	}
 
-	if a.config.DB, err = entdbadapter.NewClient(a.config.DBConfig, a.schemaBuilder); err != nil {
-		return err
+	return nil
+}
+
+func (a *App) createDBClient() (err error) {
+	if a.config.SchemaConfig.InDatabase() {
+		ready := a.DB() != nil
+		if err := a.startSchemaDatabase(); err != nil || ready {
+			return err
+		}
+	} else {
+		if client := a.DB(); client != nil {
+			if err := a.checkClientFiles(client); err != nil {
+				return err
+			}
+			return a.schemaStore.Migrated(context.Background(), client)
+		}
+
+		if err := a.prepareDBConfig(); err != nil {
+			return err
+		}
+
+		if a.config.DB, err = entdbadapter.NewClient(a.config.DBConfig, a.schemaBuilder); err != nil {
+			return a.explainStart(err)
+		}
+
+		if err := a.schemaStore.Migrated(context.Background(), a.config.DB); err != nil {
+			return err
+		}
 	}
 
 	if err := a.UpdateCache(context.Background()); err != nil {
@@ -942,9 +1000,43 @@ func (a *App) createDBClient() (err error) {
 	return nil
 }
 
+// explainStart names tables that are missing because of an earlier rename.
+func (a *App) explainStart(err error) error {
+	var failed *entdbadapter.CreateError
+	store, ok := a.schemaStore.(*schemastore.Files)
+	if !ok || !errors.As(err, &failed) {
+		return err
+	}
+	client, e := connectForSchemas(a.config.DBConfig)
+	if e != nil {
+		return err
+	}
+	defer client.Close()
+
+	return store.ExplainStart(context.Background(), client, failed.Names, err)
+}
+
+// checkClientFiles returns an error if the SQL of a plugin could use other files with a
+// client that the app did not open itself.
+func (a *App) checkClientFiles(client db.Client) error {
+	if !a.config.PluginConfig.RestrictFiles || client.Dialect() != dialect.SQLite {
+		return nil
+	}
+	if config := client.Config(); config != nil && config.SQLiteOnlyMainFile {
+		return nil
+	}
+
+	return errors.New("the files of plugins are restricted (APP_PLUGIN_RESTRICT_FILES), " +
+		"so the client in Config.DB must be created with SQLiteOnlyMainFile in its db.Config")
+}
+
 // finishInit does what init could not do before the migrations were applied. An
 // app without roles must not serve requests.
 func (a *App) finishInit() error {
+	if err := a.finishSchemas(); err != nil {
+		return err
+	}
+
 	if !a.migrationsNeeded {
 		return nil
 	}

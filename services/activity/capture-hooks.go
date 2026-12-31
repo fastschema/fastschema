@@ -7,6 +7,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/contentversion"
 	"github.com/fastschema/fastschema/schema"
 )
 
@@ -22,7 +23,7 @@ func (s *ActivityService) CaptureCreateHook(
 		return nil
 	}
 
-	changes := s.redactor.snapshot(dataCreate)
+	changes := s.redactor.forSchema(sch.Name).snapshot(dataCreate)
 	s.writeActivity(ctx, fs.ActivityActionCreate, sch.Name, fmt.Sprint(id), changes, nil)
 
 	return nil
@@ -43,16 +44,20 @@ func (s *ActivityService) CaptureUpdateHook(
 	}
 
 	for _, original := range originalEntities {
-		changes, changedKeys := s.redactor.computeDelta(original, updateData)
+		changes, changedKeys := s.redactor.forSchema(sch.Name).computeDelta(original, updateData)
 		if len(changedKeys) == 0 {
 			continue
 		}
 
+		id, action := recordID(sch, original), fs.ActivityActionUpdate
+		if contentversion.IsRestore(ctx, updateData) {
+			action = fs.ActivityActionRestore
+		}
 		s.writeActivity(
 			ctx,
-			fs.ActivityActionUpdate,
+			action,
 			sch.Name,
-			recordID(sch, original),
+			id,
 			changes,
 			changedKeys,
 		)
@@ -75,7 +80,7 @@ func (s *ActivityService) CaptureDeleteHook(
 	}
 
 	for _, original := range originalEntities {
-		changes := s.redactor.snapshot(original)
+		changes := s.redactor.forSchema(sch.Name).snapshot(original)
 		s.writeActivity(ctx, fs.ActivityActionDelete, sch.Name, recordID(sch, original), changes, nil)
 	}
 

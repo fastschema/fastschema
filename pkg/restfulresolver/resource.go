@@ -21,6 +21,7 @@ import (
 type RestfulResolver struct {
 	config *ResolverConfig
 	server *Server
+	probes map[string]bool // see markProbe
 }
 
 type ResolverConfig struct {
@@ -34,6 +35,10 @@ type ResolverConfig struct {
 
 	WebSocketOrigins        []string // See Config
 	MaxWebSocketConnections int      // See Config
+
+	// Ready reports whether the app can serve requests. The health addresses are only
+	// served if it is set.
+	Ready func() bool
 }
 
 func NewRestfulResolver(config *ResolverConfig) *RestfulResolver {
@@ -64,6 +69,7 @@ func (r *RestfulResolver) init(logger logger.Logger) *RestfulResolver {
 		MiddlewareCookie,
 		CreateMiddlewareRequestLog(r.config.StaticFSs),
 		MiddlewareRecover, // The log needs the response of a panic, too.
+		r.markProbe,
 	}, TransformMiddlewares(r.config.ResourceManager.Middlewares)...)...)
 
 	var getHooks = func() *fs.Hooks {
@@ -82,8 +88,9 @@ func (r *RestfulResolver) init(logger logger.Logger) *RestfulResolver {
 	// wise shadow an API route sharing its URL. Being last also means a static that
 	// misses hands the request straight to fiber's not-found handler: no route
 	// downstream can inherit the 404 status that filesystem.New sets before it
-	// calls Next.
+	// calls Next. Only the health addresses follow, which always set their status.
 	r.registerStatics()
+	r.registerHealth()
 
 	return r
 }
@@ -128,9 +135,11 @@ func (r *RestfulResolver) registerStatics() {
 		}
 
 		var modifyResponse fiber.Handler
+		var skip func(c *fiber.Ctx) bool
 		compress, cacheDuration := config.Compress, config.CacheDuration
 		if config.Untrusted {
 			modifyResponse = neutralizeActiveContent
+			skip = isThumbnailRequest(staticResource.BasePath)
 
 			// It would store a compressed copy next to the file, which would
 			// still be served after the file is deleted. The server compresses
@@ -154,7 +163,23 @@ func (r *RestfulResolver) registerStatics() {
 			CacheDuration: cacheDuration,
 
 			ModifyResponse: modifyResponse,
+			Next:           skip,
 		})
+	}
+}
+
+// isThumbnailRequest reports whether a request is for the stored copy of a thumbnail. The app
+// only sends these itself, because the image can be deleted or its disk can be private now.
+func isThumbnailRequest(basePath string) func(c *fiber.Ctx) bool {
+	prefix := len(strings.Trim(basePath, "/"))
+	if prefix > 0 {
+		prefix++
+	}
+
+	return func(c *fiber.Ctx) bool {
+		// The file server cuts off the prefix from this path, which is decoded, too.
+		name := c.Context().Path()
+		return fs.IsThumbnailPath(string(name[min(prefix, len(name)):]))
 	}
 }
 
@@ -311,6 +336,10 @@ func RegisterResourceRoutes(
 
 func httpResourceHandler(r *fs.Resource, hooks *fs.Hooks, methodHandler MethodData) {
 	methodHandler.Handler(methodHandler.Path, func(c *Context) error {
+		if err := checkForwarded(c, r); err != nil {
+			return c.JSON(c.setErrorResult(fs.NewResult(nil, err)))
+		}
+
 		for _, hook := range hooks.PreResolve {
 			if err := hook(c); err != nil {
 				return c.JSON(c.setErrorResult(fs.NewResult(nil, err)))
@@ -364,6 +393,10 @@ func httpResourceHandler(r *fs.Resource, hooks *fs.Hooks, methodHandler MethodDa
 			c.Status(status)
 			if httpResponse.File != "" {
 				return sendFile(c.ctx, httpResponse.File)
+			}
+
+			if httpResponse.Content != nil {
+				return sendContent(c, httpResponse.Content)
 			}
 
 			if httpResponse.Stream != nil {

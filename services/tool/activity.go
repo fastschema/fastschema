@@ -27,7 +27,8 @@ type ActivityList struct {
 //
 //	?schema=  exact schema name
 //	?action=  create | update | delete
-//	?actor=   actor (user) id
+//	?actor=   actor (user or API key) id
+//	?actor_type=  user | api_key | guest | system
 //	?from=    inclusive lower bound on created_at (RFC3339 or YYYY-MM-DD)
 //	?to=      inclusive upper bound on created_at
 //	?page=    1-based page (default 1)
@@ -96,6 +97,10 @@ func (s *ToolService) activityPredicates(c fs.Context) []*db.Predicate {
 
 	if v := c.Arg("actor", ""); v != "" {
 		predicates = append(predicates, db.EQ("actor_id", v))
+	}
+
+	if v := c.Arg("actor_type", ""); v != "" {
+		predicates = append(predicates, db.EQ("actor_type", v))
 	}
 
 	if t, ok := parseActivityTime(c.Arg("from", "")); ok {

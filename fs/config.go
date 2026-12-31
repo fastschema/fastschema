@@ -56,8 +56,29 @@ type Config struct {
 
 	// PluginTimeout is how many seconds a function of a plugin can run when a request
 	// or a hook calls it. The time of its database queries counts. Config and Init of
-	// a plugin have no limit. The default is 0, which means no limit.
+	// a plugin have no limit, but the app waits at most a minute for an async Init.
+	// The default is 0, which means no limit.
 	PluginTimeout int `json:"plugin_timeout"`
+
+	// PluginConfig is what plugins can use outside of the app.
+	PluginConfig *PluginConfig `json:"plugin_config"`
+
+	// OutboundConfig limits the requests to addresses that are not trusted.
+	OutboundConfig *OutboundConfig `json:"outbound_config"`
+
+	// WebhookConfig controls the webhooks, which are off by default.
+	WebhookConfig *WebhookConfig `json:"webhook_config"`
+
+	// MCPConfig controls the server for AI clients, which is off by default.
+	MCPConfig *MCPConfig `json:"mcp_config"`
+
+	// SchemaConfig decides where the schemas are stored, by default in files.
+	SchemaConfig *SchemaConfig `json:"schema_config"`
+
+	// BackupConfig controls the backups, which are off by default.
+	BackupConfig *BackupConfig `json:"backup_config"`
+	// ContentConfig has the limits for the versions of records.
+	ContentConfig *ContentConfig `json:"content_config"`
 }
 
 func (ac *Config) Clone() *Config {
@@ -87,6 +108,13 @@ func (ac *Config) Clone() *Config {
 		ShutdownTimeout:       ac.ShutdownTimeout,
 		DisableSignalHandling: ac.DisableSignalHandling,
 		PluginTimeout:         ac.PluginTimeout,
+		PluginConfig:          ac.PluginConfig.Clone(),
+		OutboundConfig:        ac.OutboundConfig.Clone(),
+		WebhookConfig:         ac.WebhookConfig.Clone(),
+		MCPConfig:             ac.MCPConfig.Clone(),
+		SchemaConfig:          ac.SchemaConfig.Clone(),
+		BackupConfig:          ac.BackupConfig.Clone(),
+		ContentConfig:         ac.ContentConfig.Clone(),
 	}
 
 	if ac.DBConfig != nil {

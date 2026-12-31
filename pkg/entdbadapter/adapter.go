@@ -37,10 +37,17 @@ type Adapter struct {
 	typesModels   map[reflect.Type]*Model
 	schemaVersion *atomic.Int64 // counts the reloads that used the connections, see openPgx
 	replaced      atomic.Bool   // the connections belong to a newer client, see Reload
+	created       []string      // see Created
 
 	// sharedJunctions has the models of other relations that use the junction table
 	// of a model, by the name of the model.
 	sharedJunctions map[string][]*Model
+}
+
+// Created returns what the last migration has added: the names of tables, and columns of
+// other tables as "table.column".
+func (d *Adapter) Created() []string {
+	return d.created
 }
 
 func (d *Adapter) SetSQLDB(db *sql.DB) {
@@ -406,6 +413,7 @@ func (d *Adapter) CreateModel(s *schema.Schema, relations ...*schema.Relation) *
 		column := &Column{field: f}
 		if !f.Type.IsRelationType() {
 			entColumn := createEntColumn(f)
+			entColumn.Collation = columnCollation(d.config.Driver, f)
 			m.entTable.Columns = append(m.entTable.Columns, entColumn)
 			column.entColumn = entColumn
 

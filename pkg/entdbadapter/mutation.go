@@ -18,6 +18,8 @@ type Mutation struct {
 	updateSpec             *sqlgraph.UpdateSpec
 	predicates             *[]*db.Predicate
 	shouldUpdateTimestamps bool
+	softDelete             bool // the update is a soft delete
+	sums                   []*sqlgraph.FieldSpec
 }
 
 // Where adds a predicate to the mutation
@@ -94,7 +96,7 @@ func (m *Mutation) targetReferenceValue(
 			return nil, fmt.Errorf("relation entity for %s.%s has no ID", m.model.name, fieldName)
 		}
 
-		return normalizeIDValue(referenceField, idValue)
+		return referenceID(m.model.schema.Field(fieldName), referenceField, idValue)
 	}
 
 	refColumn := relation.TargetColumn
@@ -115,7 +117,18 @@ func (m *Mutation) targetReferenceValue(
 		)
 	}
 
-	return normalizeIDValue(referenceField, value)
+	return referenceID(m.model.schema.Field(fieldName), referenceField, value)
+}
+
+// referenceID converts the ID of a related record. An ID of another type is an error of
+// the client.
+func referenceID(field, referenceField *schema.Field, value any) (driver.Value, error) {
+	id, err := normalizeIDValue(referenceField, value)
+	if err != nil {
+		return nil, schema.NewInputError([]*schema.InvalidField{field.InvalidID()})
+	}
+
+	return id, nil
 }
 
 func (m *Mutation) relationReferenceField(fieldName string, relation *schema.Relation) (*schema.Field, error) {

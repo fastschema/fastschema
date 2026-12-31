@@ -66,6 +66,11 @@ func CreateMiddlewareRequestLog(statics []*fs.StaticFs) func(c *Context) error {
 			return nil
 		}
 
+		// Probes come every few seconds. The app logs why it is not ready.
+		if c.ctx.Locals(localProbeAnswered) != nil {
+			return err
+		}
+
 		latency := time.Since(start).Round(time.Microsecond)
 		logContext := logger.LogContext{
 			"latency": latency.String(),
@@ -73,7 +78,11 @@ func CreateMiddlewareRequestLog(statics []*fs.StaticFs) func(c *Context) error {
 			"method":  c.Method(),
 			"path":    c.Path(),
 			"ip":      c.IP(),
-			"queries": redactQueries(c.ctx.Queries()),
+		}
+		if isForwarded(c) {
+			logContext["forwarded"] = true // The queries are content of the request that was forwarded.
+		} else {
+			logContext["queries"] = redactQueries(c.ctx.Queries())
 		}
 
 		if err != nil {

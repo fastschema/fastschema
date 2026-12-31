@@ -41,9 +41,10 @@ func main() {
 					PublicPath: "/files", // This will expose the files in the public path
 				},
 				{
-					Name:   "local_private",
-					Driver: "local",
-					Root:   "./private",
+					Name:    "local_private",
+					Driver:  "local",
+					Root:    "./private",
+					Private: true, // The files can only be opened with a link that the app has signed
 				},
 			},
 		},

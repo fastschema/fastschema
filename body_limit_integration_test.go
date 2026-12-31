@@ -25,6 +25,7 @@ import (
 func TestCompressedBodyLimit(t *testing.T) {
 	const limit = 64 * 1024
 	clearEnvs(t)
+	t.Setenv("MCP_ENABLED", "true")
 	app, err := fastschema.New(&fs.Config{
 		Dir: tempDir(t), HideResourcesInfo: true, MaxRequestBodySize: limit, Logger: logger.CreateMockLogger(true),
 	})
@@ -34,16 +35,21 @@ func TestCompressedBodyLimit(t *testing.T) {
 	require.NoError(t, err)
 
 	token := ""
-	send := func(method, path, contentType string, body []byte) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(method, path, bytes.NewReader(fasthttp.AppendGzipBytes(nil, body)))
+	sendEncoded := func(method, path, contentType, encoding string, body []byte) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, bytes.NewReader(body))
 		req.Header.Set("Content-Type", contentType)
-		req.Header.Set("Content-Encoding", "gzip")
+		if encoding != "" {
+			req.Header.Set("Content-Encoding", encoding)
+		}
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
 		resp := httptest.NewRecorder()
 		handler(resp, req)
 		return resp
+	}
+	send := func(method, path, contentType string, body []byte) *httptest.ResponseRecorder {
+		return sendEncoded(method, path, contentType, "gzip", fasthttp.AppendGzipBytes(nil, body))
 	}
 
 	const contentType = "application/json"
@@ -52,7 +58,7 @@ func TestCompressedBodyLimit(t *testing.T) {
 	resp := send(http.MethodPost, "/api/setup", contentType, []byte(setup))
 	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
 
-	resp = send(http.MethodPost, "/api/auth/local/login", contentType, []byte(`{"login": "admin", "password": "secret123"}`))
+	resp = sendEncoded(http.MethodPost, "/api/auth/local/login", contentType, "", []byte(`{"login": "admin", "password": "secret123"}`))
 	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
 	var login struct{ Data struct{ Token string } }
 	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &login))
@@ -64,6 +70,9 @@ func TestCompressedBodyLimit(t *testing.T) {
 	require.NoError(t, writer.Close())
 
 	large := []byte(`{"name": "` + strings.Repeat("a", 2*limit) + `"}`)
+	resp = sendEncoded(http.MethodPost, "/api/mcp", contentType, "", large)
+	assert.Equal(t, http.StatusRequestEntityTooLarge, resp.Code, "MCP has its own limit, but not a larger one than the app")
+
 	id := uuid.NewString()
 	for _, tt := range []struct {
 		method, path, contentType string
@@ -79,12 +88,20 @@ func TestCompressedBodyLimit(t *testing.T) {
 		{http.MethodPost, "/api/schema", contentType, large, false},
 		{http.MethodPost, "/api/schema/import", writer.FormDataContentType(), form.Bytes(), false},
 		{http.MethodPost, "/api/file/upload", writer.FormDataContentType(), form.Bytes(), false},
+		{http.MethodPost, "/api/api-key", contentType, large, false},
+		{http.MethodPost, "/api/webhook", contentType, large, false},
+		{http.MethodPut, "/api/webhook/" + id, contentType, large, false},
+		{http.MethodPost, "/api/auth/token/refresh", contentType, large, true},
 		{http.MethodPost, "/api/auth/logout", contentType, large, false},
 	} {
 		t.Run(tt.method+" "+tt.path, func(t *testing.T) {
 			token = utils.If(tt.public, "", login.Data.Token)
 			resp := send(tt.method, tt.path, tt.contentType, tt.body)
 			assert.Equal(t, http.StatusRequestEntityTooLarge, resp.Code, resp.Body.String())
+			resp = sendEncoded(tt.method, tt.path, tt.contentType, "", tt.body)
+			assert.Equal(t, http.StatusRequestEntityTooLarge, resp.Code, resp.Body.String())
+			resp = sendEncoded(tt.method, tt.path, tt.contentType, "gzip, other", []byte("{}"))
+			assert.Equal(t, http.StatusUnsupportedMediaType, resp.Code, resp.Body.String())
 		})
 	}
 }

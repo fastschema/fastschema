@@ -9,6 +9,7 @@ import (
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/hiddenschema"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
 	"github.com/ogen-go/ogen"
@@ -36,7 +37,7 @@ type OpenAPISpec struct {
 	config             *OpenAPISpecConfig
 	spec               []byte
 	ogenSpec           *ogen.Spec
-	referenceSchemas   map[string]ReferenceSchemaType
+	referenceSchemas   []ReferenceSchemaType // referenced, but maybe not defined yet
 	unnamedSchemaIndex int
 	mu                 sync.Mutex
 }
@@ -73,7 +74,6 @@ func NewSpec(config *OpenAPISpecConfig) (*OpenAPISpec, error) {
 			SchemaBuilder: config.SchemaBuilder,
 			BaseURL:       config.BaseURL,
 		},
-		referenceSchemas: map[string]ReferenceSchemaType{},
 		ogenSpec: &ogen.Spec{
 			OpenAPI: "3.1.0",
 			Info:    CreateInfoObject(),
@@ -91,7 +91,7 @@ func NewSpec(config *OpenAPISpecConfig) (*OpenAPISpec, error) {
 					bearerAuth: {
 						Type:        "http",
 						Scheme:      "bearer",
-						Description: "The access token of a login",
+						Description: "The access token of a login or an API key",
 					},
 				},
 				Responses: ogen.Responses{
@@ -155,6 +155,7 @@ func (oas *OpenAPISpec) CreateResourcesForSchemas() {
 		return // no api resource
 	}
 
+	removeVersionResources(api.Find("api.content"), schemas)
 	contentGroup := api.Group("content")
 	contentFilterArg := fs.Arg{
 		Type:        fs.TypeJSON,
@@ -196,7 +197,7 @@ func (oas *OpenAPISpec) CreateResourcesForSchemas() {
 	}
 
 	for _, s := range schemas {
-		if s.IsJunctionSchema {
+		if s.IsJunctionSchema || hiddenschema.Is(s.Name) {
 			continue
 		}
 
@@ -243,6 +244,9 @@ func (oas *OpenAPISpec) CreateResourcesForSchemas() {
 			Args:       fs.Args{"filter": contentFilterArg},
 			Signatures: []any{nil, 0},
 		})
+		if s.Versions != nil {
+			addVersionResources(schemaGroup, contentIDArg, contentCreateSchema, contentDetailSchema)
+		}
 	}
 }
 
@@ -320,8 +324,17 @@ func (oas *OpenAPISpec) CreatePathItem(r *ResourceInfo) (map[string]*ogen.PathIt
 			responseTypeName = signature.Name
 		}
 
-		responseSchema := oas.TypeToOgenSchema(responseType, &TypeToOgenConfig{structName: responseTypeName})
-		if responseSchema != nil {
+		if _, ok := responseType.(*fs.HTTPResponse); ok {
+			// The resource writes the response itself, so its content can be anything.
+			operation.Responses["200"] = &ogen.Response{
+				Description: "Successful response",
+				Content: map[string]ogen.Media{
+					mimeBinary: {Schema: ogen.NewSchema().SetType("string").SetFormat("binary")},
+				},
+			}
+		} else if responseSchema := oas.TypeToOgenSchema(
+			responseType, &TypeToOgenConfig{structName: responseTypeName},
+		); responseSchema != nil {
 			dataSchema := ogen.NewSchema()
 			dataSchema.AddRequiredProperties(responseSchema.ToProperty("data"))
 			operation.Responses["200"] = &ogen.Response{

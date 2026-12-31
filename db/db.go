@@ -104,6 +104,11 @@ type Hooks struct {
 	PostDBUpdate []PostDBUpdate
 	PreDBDelete  []PreDBDelete
 	PostDBDelete []PostDBDelete
+
+	// Recorders store something in the transaction of a mutation.
+	Recorders []MutationRecorder
+	// Preparers also need the stored records before an update or a delete.
+	Preparers []MutationPreparer
 }
 
 func (h *Hooks) Clone() *Hooks {
@@ -118,6 +123,8 @@ func (h *Hooks) Clone() *Hooks {
 		PreDBDelete:  append([]PreDBDelete{}, h.PreDBDelete...),
 		PreDBExec:    slices.Clone(h.PreDBExec),
 		PostDBExec:   slices.Clone(h.PostDBExec),
+		Recorders:    slices.Clone(h.Recorders),
+		Preparers:    slices.Clone(h.Preparers),
 	}
 }
 
@@ -140,6 +147,40 @@ type Changes struct {
 	// RemovedJunctions are the junction tables of removed relations. They are renamed,
 	// so that a new relation with the same name does not get the old links.
 	RemovedJunctions []string
+	// RemovedColumns are the columns that lose their field in this change. They stay, but they
+	// become nullable, because nothing writes to them anymore. If a column is renamed to one of
+	// them, that one gets another name first. It can also be left over from an earlier change.
+	RemovedColumns []*RenameItem
+	// Earlier is what a migration has left that did not end. This one completes these
+	// changes, or it first goes back to the names from before if Undo is set.
+	Earlier RenameState
+	Undo    bool
+	// Renames is told what happens to the renames of the migration. Without it, a migration
+	// that fails undoes its renames itself, and writes them to the log if it cannot.
+	Renames RenameLog
+}
+
+// RenameState is what is known about the renames of a migration.
+type RenameState struct {
+	// Planned are the renames in the order of the migration. Because some of them can be done,
+	// they are known before the first one.
+	Planned []*RenameItem `json:"planned,omitempty"`
+	// Renamed says that all of them are done. It is only set while the database really has the
+	// new names: if columns have exchanged their names, nothing else shows it. So it is set
+	// after the last rename, and taken back before the first one is undone. If that cannot be
+	// stored, the renames stay.
+	Renamed bool `json:"renamed,omitempty"`
+}
+
+// RenameLog keeps the state of the renames until the migration has ended. If the migration
+// fails, the next one gets it as the earlier state and undoes the renames.
+type RenameLog interface {
+	// Before stores the state that is true from the next statement on. That must not be
+	// executed after an error.
+	Before(state RenameState) error
+	// After stores the state that the last statement has reached. The next migration of this
+	// process gets it also after an error.
+	After(state RenameState) error
 }
 
 type Config struct {
@@ -173,6 +214,14 @@ type Config struct {
 	// keep in memory. 0 means the default of SQLite, which is 2. More makes lists
 	// faster that read much of a big file.
 	SQLiteCacheSize int `json:"sqlite_cache_size"`
+
+	// SQLiteOnlyMainFile refuses the statements that open or write another file than
+	// the one of the database: ATTACH and VACUUM. It is on if the files of plugins are
+	// restricted.
+	SQLiteOnlyMainFile bool `json:"-"`
+
+	// WithoutMigrationFiles makes a migration write no files and no record of itself.
+	WithoutMigrationFiles bool `json:"-"`
 
 	// MigrationDropUnmanaged makes the tables of the schemas exactly like the
 	// schemas: indexes, foreign keys and checks that are not declared are dropped,
@@ -219,6 +268,8 @@ func (c *Config) Clone() *Config {
 		SSLMode:                c.SSLMode,
 		SQLiteJournalMode:      c.SQLiteJournalMode,
 		SQLiteCacheSize:        c.SQLiteCacheSize,
+		SQLiteOnlyMainFile:     c.SQLiteOnlyMainFile,
+		WithoutMigrationFiles:  c.WithoutMigrationFiles,
 		MigrationDropUnmanaged: c.MigrationDropUnmanaged,
 		MaxOpenConns:           c.MaxOpenConns,
 		MaxIdleConns:           c.MaxIdleConns,

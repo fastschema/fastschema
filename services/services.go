@@ -6,12 +6,17 @@ import (
 	"github.com/fastschema/fastschema/fs"
 	activityservice "github.com/fastschema/fastschema/services/activity"
 	authservice "github.com/fastschema/fastschema/services/auth"
+	backupservice "github.com/fastschema/fastschema/services/backup"
 	contentservice "github.com/fastschema/fastschema/services/content"
 	fileservice "github.com/fastschema/fastschema/services/file"
+	jobservice "github.com/fastschema/fastschema/services/job"
+	mcpservice "github.com/fastschema/fastschema/services/mcp"
 	realtimeservice "github.com/fastschema/fastschema/services/realtime"
 	roleservice "github.com/fastschema/fastschema/services/role"
 	schemaservice "github.com/fastschema/fastschema/services/schema"
 	toolservice "github.com/fastschema/fastschema/services/tool"
+	versionservice "github.com/fastschema/fastschema/services/version"
+	webhookservice "github.com/fastschema/fastschema/services/webhook"
 )
 
 type File = fileservice.FileService
@@ -22,6 +27,11 @@ type Tool = toolservice.ToolService
 type Auth = authservice.AuthService
 type Realtime = realtimeservice.RealtimeService
 type Activity = activityservice.ActivityService
+type Webhook = webhookservice.WebhookService
+type Job = jobservice.JobService
+type MCP = mcpservice.MCPService
+type Backup = backupservice.BackupService
+type Version = versionservice.VersionService
 
 type Services struct {
 	file     *File
@@ -32,10 +42,15 @@ type Services struct {
 	auth     *Auth
 	realtime *Realtime
 	activity *Activity
+	webhook  *Webhook
+	job      *Job
+	mcp      *MCP
+	backup   *Backup
+	version  *Version
 }
 
 type ServiceType interface {
-	File | Role | Schema | Content | Tool | Auth | Realtime | Activity
+	File | Role | Schema | Content | Tool | Auth | Realtime | Activity | Webhook | Job | MCP | Backup | Version
 }
 
 type ServicesProvider interface {
@@ -68,21 +83,43 @@ func Get[T ServiceType](app any) (*T, error) {
 		return any(services.Tool()).(*T), nil
 	case *activityservice.ActivityService:
 		return any(services.Activity()).(*T), nil
+	case *webhookservice.WebhookService:
+		return any(services.Webhook()).(*T), nil
+	case *jobservice.JobService:
+		return any(services.Job()).(*T), nil
+	case *mcpservice.MCPService:
+		return any(services.MCP()).(*T), nil
+	case *backupservice.BackupService:
+		return any(services.Backup()).(*T), nil
+	case *versionservice.VersionService:
+		return any(services.Version()).(*T), nil
 	}
 
 	return nil, errors.New("service not found")
 }
 
 func New(app fs.App) *Services {
+	auth := authservice.New(app)
+	version := versionservice.New(app)
+	content := contentservice.New(app)
+	content.UseVersions(version)
+	schema := schemaservice.New(app)
+	schema.UseVersions(version)
+
 	return &Services{
 		file:     fileservice.New(app),
 		role:     roleservice.New(app),
-		schema:   schemaservice.New(app),
-		content:  contentservice.New(app),
+		schema:   schema,
+		content:  content,
 		tool:     toolservice.New(app),
-		auth:     authservice.New(app),
+		auth:     auth,
 		realtime: realtimeservice.New(app),
 		activity: activityservice.New(app),
+		webhook:  webhookservice.New(app),
+		job:      jobservice.New(app),
+		mcp:      mcpservice.New(app, auth),
+		backup:   backupservice.New(app),
+		version:  version,
 	}
 }
 
@@ -116,4 +153,24 @@ func (s *Services) Realtime() *realtimeservice.RealtimeService {
 
 func (s *Services) Activity() *activityservice.ActivityService {
 	return s.activity
+}
+
+func (s *Services) Webhook() *webhookservice.WebhookService {
+	return s.webhook
+}
+
+func (s *Services) Job() *jobservice.JobService {
+	return s.job
+}
+
+func (s *Services) MCP() *mcpservice.MCPService {
+	return s.mcp
+}
+
+func (s *Services) Backup() *backupservice.BackupService {
+	return s.backup
+}
+
+func (s *Services) Version() *versionservice.VersionService {
+	return s.version
 }

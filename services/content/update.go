@@ -61,7 +61,7 @@ func checkEmptyRelations(c fs.Context, s *schema.Schema) error {
 
 func (cs *ContentService) Update(c fs.Context, _ any) (*entity.Entity, error) {
 	schemaName := c.Arg("schema")
-	model, err := cs.DB().Model(schemaName)
+	model, err := cs.model(schemaName)
 	if err != nil {
 		return nil, errors.BadRequest(err.Error())
 	}
@@ -71,7 +71,6 @@ func (cs *ContentService) Update(c fs.Context, _ any) (*entity.Entity, error) {
 		return nil, errors.NotFound(err.Error())
 	}
 
-	pkName := model.Schema().PrimaryKeyName()
 	entity, err := c.Payload()
 	if err != nil {
 		return nil, errors.InvalidBody(err)
@@ -83,40 +82,66 @@ func (cs *ContentService) Update(c fs.Context, _ any) (*entity.Entity, error) {
 	if err := checkEmptyRelations(c, model.Schema()); err != nil {
 		return nil, err
 	}
-
-	if err := cs.checkUpdate(c, model, entity, db.EQ(pkName, idValue)); err != nil {
+	if err := checkIntegers(c, model.Schema()); err != nil {
 		return nil, err
 	}
 
-	entity.SetIDField(pkName)
-	updatedCount, err := model.Mutation().Where(db.EQ(pkName, idValue)).Update(c, entity)
+	request, err := cs.expectVersion(c, model.Schema(), idValue, entity)
 	if err != nil {
-		if isValidationError(err) {
-			return nil, errors.BadRequest().Wrap(err)
-		}
-		return nil, errors.InternalServerError().Wrap(err)
+		return nil, err
 	}
-
-	// MySQL does not count records that already have the new values.
-	if updatedCount == 0 {
-		count, err := model.Query(db.EQ(pkName, idValue)).Count(c, nil)
-		if err != nil {
-			return nil, errors.InternalServerError().Wrap(err)
-		}
-		if count == 0 {
-			return nil, errors.NotFound("The record does not exist")
-		}
+	if err := cs.updateRecord(c, model, idValue, entity); err != nil {
+		return nil, err
+	}
+	if request != nil {
+		setVersionHeader(c, request.Number)
 	}
 
 	if err := entity.SetID(idValue); err != nil {
 		return nil, errors.InternalServerError().Wrap(err)
 	}
 
-	return entity.Delete("password"), nil
+	return withoutPassword(entity), nil
+}
+
+// updateRecord changes one record with the checks for the user of the request.
+func (cs *ContentService) updateRecord(c fs.Context, model db.Model, id any, data *entity.Entity) error {
+	pkName := model.Schema().PrimaryKeyName()
+	if err := cs.checkUpdate(c, model, data, db.EQ(pkName, id)); err != nil {
+		return err
+	}
+
+	data.SetIDField(pkName)
+	updatedCount, err := model.Mutation().Where(db.EQ(pkName, id)).Update(c, data)
+	if err != nil {
+		return cs.updateError(c, model.Schema(), err)
+	}
+
+	// MySQL does not count records that already have the new values.
+	if updatedCount == 0 {
+		count, err := model.Query(db.EQ(pkName, id)).Count(c, nil)
+		if err != nil {
+			return errors.InternalServerError().Wrap(err)
+		}
+		if count == 0 {
+			return errors.NotFound("The record does not exist")
+		}
+	}
+
+	return nil
+}
+
+// withoutPassword returns the data of an update for the answer.
+func withoutPassword(data *entity.Entity) *entity.Entity {
+	if set, ok := data.Get("$set").(*entity.Entity); ok {
+		set.Delete("password")
+	}
+
+	return data.Delete("password")
 }
 
 func (cs *ContentService) BulkUpdate(c fs.Context, _ any) (int, error) {
-	model, err := cs.DB().Model(c.Arg("schema"))
+	model, err := cs.model(c.Arg("schema"))
 	if err != nil {
 		return 0, errors.BadRequest(err.Error())
 	}
@@ -136,6 +161,9 @@ func (cs *ContentService) BulkUpdate(c fs.Context, _ any) (int, error) {
 		return 0, err
 	}
 
+	if err := cs.refuseBase(c, model.Schema()); err != nil {
+		return 0, err
+	}
 	entity, err := c.Payload()
 	if err != nil {
 		return 0, errors.InvalidBody(err)
@@ -144,6 +172,9 @@ func (cs *ContentService) BulkUpdate(c fs.Context, _ any) (int, error) {
 		return 0, errors.BadRequest("The request has no body")
 	}
 	if err := checkEmptyRelations(c, model.Schema()); err != nil {
+		return 0, err
+	}
+	if err := checkIntegers(c, model.Schema()); err != nil {
 		return 0, err
 	}
 	if entity.Empty() {
@@ -156,10 +187,7 @@ func (cs *ContentService) BulkUpdate(c fs.Context, _ any) (int, error) {
 
 	updatedCount, err := model.Mutation().Where(predicates...).Update(c, entity)
 	if err != nil {
-		if isValidationError(err) {
-			return 0, errors.BadRequest().Wrap(err)
-		}
-		return 0, errors.InternalServerError().Wrap(err)
+		return 0, cs.updateError(c, model.Schema(), err)
 	}
 
 	return updatedCount, nil

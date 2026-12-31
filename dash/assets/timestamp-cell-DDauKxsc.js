@@ -1,0 +1,1 @@
+import{Pi as e,xt as t,zi as n}from"./index-Y2_FBlTr.js";var r=n(e());const i=({value:e})=>(0,r.jsx)(t,{value:e,fallback:(0,r.jsx)(`span`,{className:`text-muted-foreground`,children:`-`}),className:`text-muted-foreground text-xs whitespace-nowrap tabular-nums`});export{i as t};

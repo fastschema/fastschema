@@ -12,7 +12,7 @@ import (
 
 func (cs *ContentService) Detail(c fs.Context, _ any) (*entity.Entity, error) {
 	schemaName := c.Arg("schema")
-	model, err := cs.DB().Model(schemaName)
+	model, err := cs.model(schemaName)
 	if err != nil {
 		return nil, errors.BadRequest(err.Error())
 	}
@@ -50,13 +50,21 @@ func (cs *ContentService) Detail(c fs.Context, _ any) (*entity.Entity, error) {
 		query = query.WithRelationOptions(relationOptions)
 	}
 
+	version, hasVersion := cs.newestVersion(c, model.Schema(), idValue)
 	entity, err := query.First(c)
 	if err != nil {
 		return nil, queryError(err)
 	}
 
+	if err := cs.addFileLinks(model.Schema(), entity); err != nil {
+		return nil, err
+	}
+
 	if schemaName == "user" {
 		entity.Delete("password")
+	}
+	if hasVersion {
+		setVersionHeader(c, version)
 	}
 
 	return entity, nil

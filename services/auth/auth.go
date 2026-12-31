@@ -1,6 +1,7 @@
 package authservice
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -11,14 +12,25 @@ import (
 	"github.com/google/uuid"
 )
 
-var providerNames = strings.Join(fs.AuthProviders(), ", ")
-var providerArgs = fs.Args{
-	"provider": fs.Arg{
-		Required:    true,
-		Type:        fs.TypeString,
-		Description: "The auth provider name. Available providers: " + providerNames,
-		Example:     "google",
-	},
+// providerArgs describes the parameter with the providers of this app. Other apps in the
+// same process can have different ones.
+func providerArgs(providers map[string]fs.AuthProvider) fs.Args {
+	names := []string{}
+	for name := range providers {
+		if name != auth.ProviderLocal && name != auth.ProviderOTP {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+
+	return fs.Args{
+		"provider": fs.Arg{
+			Required:    true,
+			Type:        fs.TypeString,
+			Description: "The auth provider name. Available providers: " + strings.Join(names, ", "),
+			Example:     "google",
+		},
+	}
 }
 
 type AppLike interface {
@@ -46,10 +58,15 @@ type AuthService struct {
 	otcStore *otcStore
 
 	tokenChecks *tokenChecks
+
+	apiKeys    *apiKeyStore
+	apiKeyUses *apiKeyUses
+	apiKeyLog  *logLimit
+	authGroups []string // the IDs of the resources with the routes of CreateResource
 }
 
 func New(app AppLike) *AuthService {
-	return &AuthService{
+	as := &AuthService{
 		DB:                  app.DB,
 		AppKey:              app.Key,
 		AppConfig:           app.Config,
@@ -59,7 +76,13 @@ func New(app AppLike) *AuthService {
 		Mailer:              app.Mailer,
 		otcStore:            newOTCStore(),
 		tokenChecks:         &tokenChecks{},
+		apiKeyLog:           &logLimit{},
+		authGroups:          []string{"api.auth"},
 	}
+	as.apiKeys = &apiKeyStore{load: as.loadAPIKeys}
+	as.apiKeyUses = &apiKeyUses{save: as.saveAPIKeyUse}
+
+	return as
 }
 
 // GetAccessTokenExpiration returns the access token expiration duration
@@ -109,6 +132,8 @@ func (as *AuthService) CreateResource(api *fs.Resource, authProviders map[string
 		// Redeems a one-time code minted by the web social callback or the cli
 		// flow; ungated since codes only exist once minted (gate is at mint time).
 		Add(fs.Post("exchange", as.Exchange, &fs.Meta{Public: true}))
+
+	as.authGroups = append(as.authGroups, authGroup.ID())
 
 	localGroup := authGroup.Group(auth.ProviderLocal)
 	localGroup.Add(
@@ -160,7 +185,7 @@ func (as *AuthService) CreateResource(api *fs.Resource, authProviders map[string
 	if len(authProviders) > 1 {
 		authGroup.Group("provider", &fs.Meta{
 			Prefix: "/:provider",
-			Args:   providerArgs,
+			Args:   providerArgs(authProviders),
 		}).Add(
 			fs.NewResource("login", as.Login, &fs.Meta{
 				Public: true,
@@ -188,13 +213,7 @@ func (as *AuthService) AuthUserCan(c fs.Context, user *fs.User, resourceID strin
 
 	// Check for all user roles for this action.
 	// If any role has permission value allow, then allow.
-	for _, role := range user.Roles {
-		// The permission comes first, because a rule of a role can use the database.
-		permission := as.GetPermission(role.ID, resourceID)
-		if permission == nil || permission.IsDenied() {
-			continue
-		}
-
+	for role, permission := range as.permissions(user, resourceID) {
 		if err := role.Check(c, exprConfig); err != nil {
 			c.Logger().Error(err)
 			continue

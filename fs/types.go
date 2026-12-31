@@ -34,6 +34,13 @@ var SystemSchemaTypes = []any{
 	Session{},
 	Migration{},
 	Activity{},
+	APIKey{},
+	Webhook{},
+	WebhookDelivery{},
+	PluginJob{},
+	AuthIssuer{},
+	SchemaVersion{},
+	ContentVersion{},
 }
 
 type Arg struct {

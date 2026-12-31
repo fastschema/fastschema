@@ -22,6 +22,24 @@ export interface FieldDB {
   key?: string;
 }
 
+/** Rules for the values of a field. A rule that is not set accepts every value. */
+export interface FieldValidation {
+  /** Minimum number of characters, for string and text fields. */
+  min_length?: number;
+  /** Maximum number of characters, for string and text fields. */
+  max_length?: number;
+  /** Smallest value, for number fields. */
+  min?: number;
+  /** Largest value, for number fields. */
+  max?: number;
+  /** Regular expression of Go (RE2) that a string or text must contain a match of. */
+  pattern?: string;
+  /** Refuse strings and texts that are empty or only white space. */
+  not_empty?: boolean;
+  /** Replaces the text of the error for the pattern. */
+  message?: string;
+}
+
 export interface SchemaFormZoneField {
   field: string;
   renderer?: string;
@@ -47,6 +65,7 @@ export interface Field {
   db?: FieldDB | null;
   enums?: FieldEnum[];
   relation?: FieldRelation;
+  validation?: FieldValidation;
 }
 
 export interface SchemaRawData {

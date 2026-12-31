@@ -40,6 +40,9 @@ To use the `Minio` provider, configure it with your storage settings. Here's an 
 3. **Public Nature of Files**: Files stored using this package will be publicly accessible. Avoid storing sensitive or private information without additional security measures.
 4. **Write Access**: Only your application should have write permissions to the bucket.
 
-### Disclaimer
+### Private Disks
 
-This package is designed for use cases where public read access to stored files is acceptable. For private or sensitive information, implement additional security measures or use a different storage solution.
+The points above are for public disks. With `"private": true`, the files of a disk have no public URL. The app gives links that work for a short time to those who may read the record of a file, and redirects them to a presigned URL of the store. With `"proxy": true`, the app sends the files itself, for a store that clients cannot reach.
+
+- Use a bucket of its own without public read access. The driver sends no ACL for a private disk and refuses a public `acl`, but it cannot see the policy of the bucket.
+- The access key needs the permissions to read, write and delete objects.

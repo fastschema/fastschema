@@ -2,18 +2,18 @@ package schemaservice
 
 import (
 	"fmt"
-	"os"
-	"path"
-	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
-	"time"
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/entdbadapter"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/hiddenschema"
+	"github.com/fastschema/fastschema/pkg/schemastore"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/fastschema/fastschema/schema"
-	"github.com/otiai10/copy"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
 )
@@ -28,12 +28,12 @@ type SchemaUpdate struct {
 	currentSchemaBuilder *schema.Builder           // the current schema builder
 	currentSchema        *schema.Schema            // the current schema to be updated. Get from the current schema builder
 	updateData           *SchemaUpdateData         // data from request, including the new schema data and rename fields
-	newSchemaBuilderDir  string                    // Create a new directory to store the new schema files
-	newSchemaBuilder     *schema.Builder           // the new schema builder used to store the new schema files
+	draft                schemastore.Draft         // the new schemas, nil until they are copied from the current ones
+	newSchemaBuilder     *schema.Builder           // the new schema builder with the schemas of the draft
 	updateSchemas        map[string]*schema.Schema // schemas that need to be updated, includes: current schema, related schemas
 	systemSchemas        []any                     // inherited system schemas, like User, Role, etc.
 	removedJunctions     []string                  // the junction tables that no relation uses anymore
-	applied              bool                      // the new schema files are in the current directory
+	hasOldVersions       bool                      // versions are turned on, and there are some from before
 }
 
 func (ss *SchemaService) Update(
@@ -42,8 +42,10 @@ func (ss *SchemaService) Update(
 ) (_ *schema.Schema, err error) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
+	if err := ss.finishRollback(c); err != nil {
+		return nil, err
+	}
 
-	currentSchemaBuilderDir := ss.app.SchemaBuilder().Dir()
 	su := &SchemaUpdate{
 		updateData:           updateData,
 		currentSchemaBuilder: ss.app.SchemaBuilder(),
@@ -55,8 +57,25 @@ func (ss *SchemaService) Update(
 		return nil, errors.NotFound(err.Error())
 	}
 
+	if hiddenschema.Is(su.currentSchema.Name) {
+		return nil, errors.NotFound("schema %s not found", su.currentSchema.Name)
+	}
+
 	if su.updateData.Data == nil {
 		return nil, errors.BadRequest("schema update data is required")
+	}
+	// The flags of the system should not be changed from the frontend.
+	su.updateData.Data.IsJunctionSchema = su.currentSchema.IsJunctionSchema
+	for _, field := range su.updateData.Data.Fields {
+		if field != nil && su.currentSchema.HasField(field.Name) {
+			field.KeepDeclaration(su.currentSchema.Field(field.Name))
+		}
+	}
+	if err := su.updateData.Data.ValidateRules(); err != nil {
+		return nil, invalidSchemaError(err)
+	}
+	if err := su.checkDefaults(ss.app.DB()); err != nil {
+		return nil, err
 	}
 
 	if su.updateData.Data.Name != su.currentSchema.Name {
@@ -76,48 +95,90 @@ func (ss *SchemaService) Update(
 	); err != nil {
 		return nil, err
 	}
-
-	if err := su.update(c); err != nil {
-		// Nothing was changed, so the copy of the schemas is not needed as a backup.
-		if su.newSchemaBuilderDir != "" && !su.applied {
-			_ = os.RemoveAll(su.newSchemaBuilderDir)
-		}
+	if err := checkRenames(c, ss.app.DB(), su.currentSchema, su.updateData); err != nil {
+		return nil, err
+	}
+	if su.hasOldVersions, err = ss.hasOldVersions(c, su.updateData.Data, su.currentSchema); err != nil {
 		return nil, err
 	}
 
-	if err = ss.app.Reload(c, &db.Changes{
+	if su.draft, err = ss.store().NewDraft(c, schemastore.DraftOptions{Backup: true, CreatedBy: userID(c)}); err != nil {
+		return nil, errors.From(err)
+	}
+
+	if err = su.update(c, ss); err != nil {
+		su.discard(c, err)
+		return nil, err
+	}
+	if err = CheckNames(ss.app.DB(), su.currentSchemaBuilder, su.newSchemaBuilder, su.updateData.RenameTables); err != nil {
+		su.discard(c, err)
+		return nil, err
+	}
+
+	changes := &db.Changes{
 		RenameTables: su.updateData.RenameTables,
 		RenameFields: su.updateData.RenameFields,
 
 		RemovedJunctions: su.removedJunctions,
-	}); err != nil {
-		// rollback
-		// remove the current schema dir that contains the new schema files
-		if e := os.RemoveAll(currentSchemaBuilderDir); e != nil {
+	}
+	changes.RemovedColumns = removedColumns(su.currentSchemaBuilder, su.newSchemaBuilder, changes)
+	if err = su.draft.Commit(c, changes); err != nil {
+		su.discard(c, err)
+		return nil, err
+	}
+
+	if err = ss.app.Reload(c, changes); err != nil {
+		if e := su.draft.Rollback(c, err); e != nil {
 			return nil, errors.InternalServerError().Wrap(e)
 		}
 
-		// rename the backup dir to the current schema dir
-		// newSchemaBuilderDir is now holding the original schemas
-		if e := os.Rename(su.newSchemaBuilderDir, currentSchemaBuilderDir); e != nil {
-			return nil, errors.InternalServerError().Wrap(e)
-		}
-
-		if e := ss.app.Reload(c, nil); e != nil {
+		if e := ss.reloadRestored(c); e != nil {
 			return nil, errors.InternalServerError().Wrap(e)
 		}
 
 		return nil, errors.InternalServerError().Wrap(err)
 	}
+	if su.hasOldVersions {
+		warnAboutOldVersions(c, updateData.Data)
+	}
 
 	return ss.app.SchemaBuilder().Schema(updateData.Data.Name)
 }
 
-func (su *SchemaUpdate) update(c fs.Context) (err error) {
-	if err := su.createNewSchemaDir(); err != nil {
-		return errors.InternalServerError().Wrap(err)
+// discard removes the draft of an update that has not changed the current schemas.
+func (su *SchemaUpdate) discard(c fs.Context, cause error) {
+	if err := su.draft.Rollback(c, cause); err != nil {
+		c.Logger().Errorf("could not remove the draft of the schemas: %s", err.Error())
+	}
+}
+
+// checkDefaults refuses the new and the changed defaults that new records could not be read
+// with. One that the schema already has does not prevent other changes.
+func (su *SchemaUpdate) checkDefaults(client db.Client) error {
+	if client == nil {
+		return nil
 	}
 
+	updated := su.updateData.Data
+	names := map[string]string{}
+	for _, rename := range su.updateData.RenameFields {
+		if rename != nil {
+			names[rename.To] = rename.From
+		}
+	}
+	errs := utils.Filter(entdbadapter.InvalidDefaults(client.Dialect(), updated), func(err *schema.FieldError) bool {
+		name := err.Field
+		if from, ok := names[name]; ok {
+			name = from
+		}
+		field, current := updated.Field(err.Field), su.currentSchema.Field(name)
+		return current == nil || current.Type != field.Type || !reflect.DeepEqual(current.Default, field.Default)
+	})
+
+	return invalidDefaults(updated, errs)
+}
+
+func (su *SchemaUpdate) update(c fs.Context, ss *SchemaService) (err error) {
 	// add the type and schema information to the rename fields
 	su.updateData.RenameFields = utils.Map(su.updateData.RenameFields, func(rf *db.RenameItem) *db.RenameItem {
 		rf.Type = "column"
@@ -129,28 +190,28 @@ func (su *SchemaUpdate) update(c fs.Context) (err error) {
 	if err := su.updateBasicData(); err != nil {
 		return err
 	}
+	exclude := su.updateData.Data.Versions.Clone()
 
 	if err := su.updateRelatedSchemasBackRefs(); err != nil {
 		return err
 	}
 
-	// Write the updated schema files to the new schema directory
+	renames := su.renamedNames()
+	su.updateExcludedFields(exclude, renames)
+	su.keepVersionKeys(renames)
+
 	for _, s := range su.updateSchemas {
-		schemaFile := path.Join(su.newSchemaBuilderDir, s.Name+".json")
-		if err = s.SaveToFile(schemaFile); err != nil {
+		if err = su.draft.Save(s); err != nil {
 			return err
 		}
 	}
 
-	su.newSchemaBuilder, err = schema.NewBuilderFromDir(su.newSchemaBuilderDir, su.systemSchemas...)
+	su.newSchemaBuilder, err = su.draft.Builder(su.systemSchemas...)
 	if err != nil {
 		return err
 	}
 
-	if err := checkJunctionTables(su.currentSchemaBuilder, su.newSchemaBuilder); err != nil {
-		return err
-	}
-	if err := checkGeneratedColumns(c, su.currentSchemaBuilder, su.newSchemaBuilder); err != nil {
+	if err := ss.checkSchemas(c, su.currentSchemaBuilder, su.newSchemaBuilder, renames); err != nil {
 		return err
 	}
 
@@ -174,16 +235,32 @@ func (su *SchemaUpdate) update(c fs.Context) (err error) {
 		return rf.From != rf.To
 	})
 
-	return su.renameDir()
+	return nil
 }
 
 // findRemovedJunctions returns the junction tables of the many-to-many relations
 // that are removed.
 func (su *SchemaUpdate) findRemovedJunctions() []string {
+	// Not every database distinguishes upper and lower case in the names of tables. In an app
+	// that has a junction table with the name or the table of a schema, it has the content of
+	// that schema.
 	used := map[string]bool{}
+	for _, s := range su.newSchemaBuilder.Schemas() {
+		if !s.IsJunctionSchema {
+			used[strings.ToLower(s.Namespace)] = true
+		}
+	}
 	for _, relation := range su.newSchemaBuilder.Relations() {
 		if relation.JunctionSchema != nil {
-			used[relation.JunctionSchema.Namespace] = true
+			used[strings.ToLower(relation.JunctionSchema.Namespace)] = true
+		}
+	}
+
+	// Both sides of a relation of the schema with itself have the same table.
+	for _, rename := range su.updateData.RenameFields {
+		if f := su.currentSchema.Field(rename.From); f != nil && f.Type.IsRelationType() && f.Relation.JunctionSchema != nil &&
+			su.updateData.Data.HasField(rename.To) {
+			used[strings.ToLower(f.Relation.JunctionSchema.Namespace)] = true
 		}
 	}
 
@@ -193,14 +270,8 @@ func (su *SchemaUpdate) findRemovedJunctions() []string {
 			continue
 		}
 
-		renamed := utils.Find(su.updateData.RenameFields, func(rf *db.RenameItem) bool { return rf.From == f.Name })
-		if renamed != nil && su.updateData.Data.HasField(renamed.To) {
-			continue
-		}
-
-		// In an app that has a junction table with the name of a schema, the table of that
-		// schema has its content.
-		if table := f.Relation.JunctionSchema.Namespace; f.Relation.JunctionSchema.IsJunctionSchema && !used[table] {
+		junction := f.Relation.JunctionSchema
+		if table := junction.Namespace; junction.IsJunctionSchema && !used[strings.ToLower(table)] {
 			removed = append(removed, table)
 		}
 	}
@@ -262,6 +333,13 @@ func (su *SchemaUpdate) applyAddNewRelationFields() error {
 			backRefOptional = true
 		}
 
+		backRef := backReference(f.Relation, su.currentSchema.Name, f.Name, backRefOptional)
+		if former := su.formerOtherSide(f); former != nil {
+			if err := backRef.KeepNames(former.Relation); err != nil {
+				return errors.BadRequest(err.Error())
+			}
+		}
+
 		su.updateSchemas[f.Relation.TargetSchemaName].Fields = append(
 			su.updateSchemas[f.Relation.TargetSchemaName].Fields,
 			&schema.Field{
@@ -270,7 +348,7 @@ func (su *SchemaUpdate) applyAddNewRelationFields() error {
 				Label:    cases.Title(language.Und, cases.NoLower).String(f.Relation.TargetFieldName),
 				Optional: backRefOptional,
 				Sortable: false,
-				Relation: backReference(f.Relation, su.currentSchema.Name, f.Name, backRefOptional),
+				Relation: backRef,
 			},
 		)
 	}
@@ -278,20 +356,50 @@ func (su *SchemaUpdate) applyAddNewRelationFields() error {
 	return nil
 }
 
-func (su *SchemaUpdate) applyRenameRelationField(newField *schema.Field) (err error) {
-	// filter from RenameFields to find the original field name (old field name)
-	matchedFields := utils.Filter(su.updateData.RenameFields, func(f *db.RenameItem) bool {
-		return f.To == newField.Name
-	})
-
-	// if the field is not renamed, then we don't need to rename the foreign key column
-	if len(matchedFields) == 0 {
+// formerOtherSide returns the current field at the other side of a relation that gets another
+// name, or nil if the relation is a new one or has another target now.
+func (su *SchemaUpdate) formerOtherSide(field *schema.Field) *schema.Field {
+	rename := su.renameTo(field.Name)
+	if rename == nil {
+		return nil
+	}
+	former := su.currentSchema.Field(rename.From)
+	if former == nil || former.Relation == nil || former.Relation.TargetSchemaName != field.Relation.TargetSchemaName {
+		return nil
+	}
+	targetSchema, err := su.currentSchemaBuilder.Schema(former.Relation.TargetSchemaName)
+	if err != nil {
 		return nil
 	}
 
-	originalField := su.currentSchema.Field(matchedFields[0].From)
+	return targetSchema.Field(former.Relation.TargetFieldName)
+}
+
+// renameTo returns the rename that gives a field of the schema this name.
+func (su *SchemaUpdate) renameTo(name string) *db.RenameItem {
+	return utils.Find(su.updateData.RenameFields, func(rename *db.RenameItem) bool {
+		return rename.SchemaName == su.currentSchema.Name && rename.To == name
+	})
+}
+
+// addColumnRename adds a rename. A relation of a schema with itself can ask for it twice.
+func (su *SchemaUpdate) addColumnRename(from, to string, s *schema.Schema) {
+	rename := db.RenameItem{Type: "column", From: from, To: to, SchemaName: s.Name, SchemaNamespace: s.Namespace}
+	if !slices.ContainsFunc(su.updateData.RenameFields, func(other *db.RenameItem) bool { return *other == rename }) {
+		su.updateData.RenameFields = append(su.updateData.RenameFields, &rename)
+	}
+}
+
+func (su *SchemaUpdate) applyRenameRelationField(newField *schema.Field) (err error) {
+	// if the field is not renamed, then we don't need to rename the foreign key column
+	rename := su.renameTo(newField.Name)
+	if rename == nil {
+		return nil
+	}
+
+	originalField := su.currentSchema.Field(rename.From)
 	if originalField == nil {
-		return schema.ErrFieldNotFound(su.currentSchema.Name, matchedFields[0].From)
+		return schema.ErrFieldNotFound(su.currentSchema.Name, rename.From)
 	}
 
 	defer func() {
@@ -326,6 +434,11 @@ func (su *SchemaUpdate) applyRenameRelationField(newField *schema.Field) (err er
 	// process the m2m relation
 	if newFieldRelation.Type == schema.M2M {
 		originalJunctionSchema := originalFieldRelation.JunctionSchema
+		if originalJunctionSchema == nil {
+			return errors.BadRequest(
+				"the relation %s cannot be renamed and become many-to-many at once, send two requests", rename.From,
+			)
+		}
 		newJunctionSchema, _, err := su.newSchemaBuilder.CreateM2mJunctionSchema(su.currentSchema, newFieldRelation)
 		if err != nil {
 			return err
@@ -334,45 +447,35 @@ func (su *SchemaUpdate) applyRenameRelationField(newField *schema.Field) (err er
 		// Ent do not perform the rename table operation, so we have to do it manually.
 		// - Rename the junction table columns: Add the rename columns to the RenameFields so DiffHook can rename the columns.
 		// - Rename the junction table: Add the rename table to the RenameTables and manually rename the table in ApplyHook.
-		su.updateData.RenameTables = append(su.updateData.RenameTables, &db.RenameItem{
-			Type:            "table",
-			From:            originalJunctionSchema.Namespace,
-			To:              newJunctionSchema.Namespace,
-			IsJunctionTable: true,
-		})
-
-		su.updateData.RenameFields = append(su.updateData.RenameFields, &db.RenameItem{
-			Type:            "column",
-			From:            originalFieldRelation.TargetColumn,
-			To:              newFieldRelation.TargetColumn,
-			SchemaName:      originalJunctionSchema.Name,      // newJunctionSchema.Name
-			SchemaNamespace: originalJunctionSchema.Namespace, // newJunctionSchema.Namespace
-		})
-
-		su.updateData.RenameFields = append(su.updateData.RenameFields, &db.RenameItem{
-			Type:            "column",
-			From:            originalFieldRelation.SourceColumn,
-			To:              newFieldRelation.SourceColumn,
-			SchemaName:      originalJunctionSchema.Name,      // newJunctionSchema.Name
-			SchemaNamespace: originalJunctionSchema.Namespace, // newJunctionSchema.Namespace
-		})
+		if !slices.ContainsFunc(su.updateData.RenameTables, func(other *db.RenameItem) bool {
+			return other.IsJunctionTable && other.From == originalJunctionSchema.Namespace
+		}) {
+			su.updateData.RenameTables = append(su.updateData.RenameTables, &db.RenameItem{
+				Type:            "table",
+				From:            originalJunctionSchema.Namespace,
+				To:              newJunctionSchema.Namespace,
+				IsJunctionTable: true,
+			})
+		}
+		su.addColumnRename(originalFieldRelation.TargetColumn, newFieldRelation.TargetColumn, originalJunctionSchema)
+		su.addColumnRename(originalFieldRelation.SourceColumn, newFieldRelation.SourceColumn, originalJunctionSchema)
 
 		return nil
 	}
 
-	// Other relation types
-	// if the fields don't has foreign key, then we don't need to rename the foreign key column
-	if !originalFieldRelation.HasFKs() || !newFieldRelation.HasFKs() {
-		return nil
+	// Other relation types have one column, at this side or at the other one.
+	if originalFieldRelation.HasFKs() && newFieldRelation.HasFKs() {
+		su.addColumnRename(originalFieldRelation.SourceColumn, newFieldRelation.SourceColumn, su.currentSchema)
 	}
-
-	su.updateData.RenameFields = append(su.updateData.RenameFields, &db.RenameItem{
-		Type:            "column",
-		From:            originalFieldRelation.SourceColumn,
-		To:              newFieldRelation.SourceColumn,
-		SchemaName:      su.currentSchema.Name,
-		SchemaNamespace: su.currentSchema.Namespace,
-	})
+	former, updated := su.formerOtherSide(newField), relationSchema.Field(newField.Relation.TargetFieldName)
+	if former != nil && former.Relation != nil && former.Relation.HasFKs() &&
+		updated != nil && updated.Relation != nil && updated.Relation.HasFKs() {
+		target, err := su.currentSchemaBuilder.Schema(originalFieldRelation.TargetSchemaName)
+		if err != nil {
+			return err
+		}
+		su.addColumnRename(former.Relation.SourceColumn, updated.Relation.SourceColumn, target)
+	}
 
 	return nil
 }
@@ -400,6 +503,7 @@ func (su *SchemaUpdate) applyRemoveRelationFields() error {
 				return targetField.Name != f.Relation.TargetFieldName
 			},
 		)
+		su.updateSchemas[f.Relation.TargetSchemaName].ForgetRemoved()
 	}
 
 	return nil
@@ -422,10 +526,15 @@ func (su *SchemaUpdate) updateRelatedSchemasBackRefs() (err error) {
 
 // updateBasicData update the data that only exist in the schema json files.
 func (su *SchemaUpdate) updateBasicData() (err error) {
-	// The flag IsSystemField should not be changed from the frontend.
 	for _, updateField := range su.updateData.Data.Fields {
 		if cf := su.currentSchema.Field(updateField.Name); cf != nil {
-			updateField.KeepDeclaration(cf)
+			// The schema file will not have the system fields, so new rules would be lost.
+			if updateField.IsSystemField && updateField.Validation != nil && !updateField.SameRules(cf) {
+				return errors.BadRequest(
+					"the validation rules of the system field '%s' cannot be changed with the API, set them in the schema file",
+					cf.Name,
+				)
+			}
 			if err := updateField.Relation.KeepNames(cf.Relation); err != nil {
 				return errors.BadRequest(err.Error())
 			}
@@ -458,13 +567,12 @@ func (su *SchemaUpdate) applyRenameSchema() (err error) {
 	newSchemaName := ""
 	if su.currentSchema.Name != su.updateData.Data.Name {
 		newSchemaName = su.updateData.Data.Name
-		currentSchemaFile := path.Join(su.newSchemaBuilderDir, su.currentSchema.Name+".json")
 
 		// if the name is changed:
 		// 	- remove the current schema from the update schemas
-		//	- delete the current schema json file
+		//	- remove the current schema from the draft
 		delete(su.updateSchemas, su.currentSchema.Name)
-		if err = os.Remove(currentSchemaFile); err != nil {
+		if err = su.draft.Remove(su.currentSchema.Name); err != nil {
 			return err
 		}
 	}
@@ -533,53 +641,4 @@ func (su *SchemaUpdate) applyRenameSchemaNamespace() {
 		From: su.currentSchema.Namespace,
 		To:   newSchemaNamespace,
 	})
-}
-
-// copy the current schemas dir to a new backup dir.
-// rename the new schema dir to the current schema dir to apply the new changes.
-// rename the backup dir to the new schema dir to keep the backup.
-// the new schema dir is now holding the backed up schemas (the original schemas).
-func (su *SchemaUpdate) renameDir() error {
-	currentSchemaDir := su.currentSchemaBuilder.Dir()
-	backupDir := su.newSchemaBuilderDir + "_backup"
-
-	if err := os.Rename(currentSchemaDir, backupDir); err != nil {
-		return err
-	}
-
-	if err := os.Rename(su.newSchemaBuilderDir, currentSchemaDir); err != nil {
-		if e := os.Rename(backupDir, currentSchemaDir); e != nil {
-			su.applied = true
-			return fmt.Errorf("%w; the current schemas are in %s: %w", err, backupDir, e)
-		}
-		return err
-	}
-	su.applied = true
-
-	if err := os.Rename(backupDir, su.newSchemaBuilderDir); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-func (su *SchemaUpdate) createNewSchemaDir() error {
-	schemasDir := filepath.Clean(su.currentSchemaBuilder.Dir())
-	parentDir := filepath.Join(filepath.Dir(schemasDir), "backup")
-	now := time.Now()
-	schemaDirName := filepath.Base(schemasDir)
-	backupDirName := fmt.Sprintf("%s_%s", schemaDirName, now.Format("2006_01_02_150405_.000000"))
-	backupDirName = strings.ReplaceAll(backupDirName, ".", "")
-	su.newSchemaBuilderDir = filepath.Join(parentDir, backupDirName)
-
-	if err := os.MkdirAll(su.newSchemaBuilderDir, 0755); err != nil {
-		return err
-	}
-
-	// Copy all files from the current schema directory to the new directory
-	if err := copy.Copy(schemasDir, su.newSchemaBuilderDir); err != nil {
-		return err
-	}
-
-	return nil
 }

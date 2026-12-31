@@ -7,6 +7,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/fastschema/fastschema/db"
+	"github.com/fastschema/fastschema/entity"
+	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,8 +18,12 @@ import (
 // A renamed field or a relation can take over the column of another field. Those of fields
 // with a getter are only for root users.
 func TestOnlyRootMovesColumnsOfGetters(t *testing.T) {
+	withBothStores(t, testOnlyRootMovesColumnsOfGetters)
+}
+
+func testOnlyRootMovesColumnsOfGetters(t *testing.T, store string) {
 	type object = map[string]any
-	app, login, sendJSON, importFile := newSchemaManagers(t)
+	app, login, sendJSON, importFile := newSchemaManagers(t, store)
 	root, manager := login("boss", true), login("manager", false)
 
 	field := func(name string) object {
@@ -39,7 +46,14 @@ func TestOnlyRootMovesColumnsOfGetters(t *testing.T) {
 		return sendJSON(token, http.MethodPut, "schema/"+s["name"].(string), object{"schema": s, "rename_fields": renames})
 	}
 	rename := func(from, to string) object { return object{"from": from, "to": to} }
-	state := func() string { return string(utils.Must(json.Marshal(app.SchemaBuilder().Schemas()))) }
+	state := func() string {
+		content := string(utils.Must(json.Marshal(app.SchemaBuilder().Schemas())))
+		if store == fs.SchemaStoreDatabase {
+			rows := utils.Must(db.Query[*entity.Entity](t.Context(), app.DB(), "SELECT version, state FROM "+fs.SchemaVersionTable))
+			content += string(utils.Must(json.Marshal(rows)))
+		}
+		return content
+	}
 
 	require.Equal(t, 200, sendJSON(root, http.MethodPost, "schema", schema("tag", hidden("doc_id"))).Code)
 	first := relation("first", "firsts", nil)
@@ -81,8 +95,11 @@ func TestOnlyRootMovesColumnsOfGetters(t *testing.T) {
 		assert.Equal(t, before, state(), "%s: nothing is changed", tt.name)
 	}
 
-	resp := update(manager, schema("doc", field("name"), hidden("secret_id"), first), rename("nick", "name"))
-	assert.Equal(t, 200, resp.Code, "another field: %s", resp.Body.String())
+	renamed := schema("doc", field("name"), hidden("secret_id"), first)
+	resp := update(manager, renamed, rename("nick", "name"))
+	assert.Equal(t, 403, resp.Code, "another field, which the getter can use: %s", resp.Body.String())
+	resp = update(root, renamed, rename("nick", "name"))
+	require.Equal(t, 200, resp.Code, resp.Body.String())
 	resp = update(root, schema("doc", field("name"), hidden("secret_id"), first, relation("secret", "docs", nil)))
 	require.Equal(t, 200, resp.Code, resp.Body.String())
 	resp = update(manager, schema("doc", field("name"), field("more"), hidden("secret_id"), first, relation("secret", "docs", nil)))

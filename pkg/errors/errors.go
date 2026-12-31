@@ -37,12 +37,14 @@ var (
 	BadRequest            = CreateErrorFn(http.StatusBadRequest)
 	Forbidden             = CreateErrorFn(http.StatusForbidden)
 	NotFound              = CreateErrorFn(http.StatusNotFound)
+	MethodNotAllowed      = CreateErrorFn(http.StatusMethodNotAllowed)
 	BadGateway            = CreateErrorFn(http.StatusBadGateway)
 	UnprocessableEntity   = CreateErrorFn(http.StatusUnprocessableEntity)
 	TooManyRequests       = CreateErrorFn(http.StatusTooManyRequests)
 	ServiceUnavailable    = CreateErrorFn(http.StatusServiceUnavailable)
 	RequestEntityTooLarge = CreateErrorFn(http.StatusRequestEntityTooLarge)
 	UnsupportedMediaType  = CreateErrorFn(http.StatusUnsupportedMediaType)
+	Conflict              = CreateErrorFn(http.StatusConflict)
 )
 
 var errStatusMap = map[int]func(msgs ...any) *Error{
@@ -51,12 +53,14 @@ var errStatusMap = map[int]func(msgs ...any) *Error{
 	http.StatusBadRequest:            BadRequest,
 	http.StatusForbidden:             Forbidden,
 	http.StatusNotFound:              NotFound,
+	http.StatusMethodNotAllowed:      MethodNotAllowed,
 	http.StatusBadGateway:            BadGateway,
 	http.StatusUnprocessableEntity:   UnprocessableEntity,
 	http.StatusTooManyRequests:       TooManyRequests,
 	http.StatusServiceUnavailable:    ServiceUnavailable,
 	http.StatusRequestEntityTooLarge: RequestEntityTooLarge,
 	http.StatusUnsupportedMediaType:  UnsupportedMediaType,
+	http.StatusConflict:              Conflict,
 }
 
 func GetErrorByStatus(status int, err error) *Error {

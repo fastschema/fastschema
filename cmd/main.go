@@ -18,6 +18,9 @@ func main() {
 		Name:  "fastschema",
 		Usage: "BaaS",
 		Commands: []*cli.Command{
+			schemaCommand(),
+			backupCommand(),
+			contentCommand(),
 			{
 				Name:  "setup",
 				Usage: "Setup the fastschema application",

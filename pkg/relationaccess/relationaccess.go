@@ -9,6 +9,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/hiddenschema"
 	"github.com/fastschema/fastschema/schema"
 )
 
@@ -18,7 +19,30 @@ const localPermissionCheck = "permission_check"
 // has the permission for a resource. The middleware that authorizes requests
 // calls it. Without it, the application has no permissions to check.
 func SetPermissionCheck(c fs.Context, can func(resourceID string) bool) {
+	SetPermissionCheckFor(c, func(_ fs.Context, resourceID string) bool { return can(resourceID) })
+}
+
+// SetPermissionCheckFor is SetPermissionCheck for a function that can also check the rules of a
+// permission with another context than the one of the request.
+func SetPermissionCheckFor(c fs.Context, can func(c fs.Context, resourceID string) bool) {
 	c.Local(localPermissionCheck, can)
+}
+
+// Can reports whether the user of the request has the permission for a resource.
+func Can(c fs.Context, resourceID string) bool {
+	return CanWith(c, c, resourceID)
+}
+
+// CanWith is Can for something that the request leads to, and that has another payload. The
+// rules of the permission see the context of this instead of the one of the request.
+func CanWith(c, action fs.Context, resourceID string) bool {
+	if c.User().IsRoot() {
+		return true
+	}
+
+	can, ok := c.Local(localPermissionCheck).(func(fs.Context, string) bool)
+
+	return !ok || can(action, resourceID)
 }
 
 const localReauthorize = "reauthorize"
@@ -54,6 +78,10 @@ func New(c fs.Context, builder *schema.Builder) *Checker {
 // CanRead reports whether the user may read records of the schema through a
 // relation. That takes the permission to list them or to read a single one.
 func (ch *Checker) CanRead(schemaName string) bool {
+	if hiddenschema.Is(schemaName) {
+		return false
+	}
+
 	if ch.c.User().IsRoot() {
 		return true
 	}
@@ -63,14 +91,9 @@ func (ch *Checker) CanRead(schemaName string) bool {
 		return false
 	}
 
-	can, ok := ch.c.Local(localPermissionCheck).(func(string) bool)
-	if !ok {
-		return true
-	}
-
 	allowed, checked := ch.allowed[schemaName]
 	if !checked {
-		allowed = can("api.content."+schemaName+".list") || can("api.content."+schemaName+".detail")
+		allowed = Can(ch.c, "api.content."+schemaName+".list") || Can(ch.c, "api.content."+schemaName+".detail")
 		ch.allowed[schemaName] = allowed
 	}
 

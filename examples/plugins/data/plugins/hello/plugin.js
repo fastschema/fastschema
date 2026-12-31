@@ -19,6 +19,8 @@ import {
   postResolve,
 } from './hooks';
 
+import { cleanUp } from './jobs';
+import { mail, remote } from './remote';
 import { hello, ping, submit, world } from './resources';
 
 /** @param {FsAppConfig} config */
@@ -42,6 +44,13 @@ const Config = (config) => {
   config.OnPreDBDelete(preDBDelete);
   config.OnPostDBDelete(postDBDelete);
 
+  config.AddJob({
+    name: 'clean-up',
+    schedule: '30 3 * * *',
+    timezone: 'Europe/Berlin',
+    run: cleanUp,
+  });
+
   config.OnPreResolve(preResolve);
   config.OnPostResolve(postResolve);
 };
@@ -53,7 +62,9 @@ const Init = (plugin) => {
     .Add(ping, { public: true })
     .Add(submit, { public: true, post: '/submit' })
     .Add(hello, { public: true })
-    .Add(world, { public: true });
+    .Add(world, { public: true })
+    .Add(remote)
+    .Add(mail, { post: '/mail' });
   $logger().Info('Hello plugin initialized');
 };
 
@@ -78,4 +89,8 @@ export default {
   submit,
   hello,
   world,
+  remote,
+  mail,
+  //
+  cleanUp,
 };

@@ -52,7 +52,48 @@ func NewEntClient(
 	config *db.Config,
 	schemaBuilder *schema.Builder,
 	useEntDrivers ...*dialectSql.Driver,
-) (_ db.Client, err error) {
+) (db.Client, error) {
+	adapter, err := connect(config, schemaBuilder, useEntDrivers...)
+	if err != nil {
+		return nil, err
+	}
+	if config.Driver == "sqlmock" {
+		return adapter, nil
+	}
+
+	// Handle migration based on mode
+	// - MigrationMode="manual": skip auto-migration, user runs CLI commands
+	// - MigrationMode="auto" or "": apply migrations automatically (default)
+	shouldMigrate := config.MigrationMode != "manual"
+
+	if shouldMigrate {
+		if err := adapter.Migrate(context.Background(), nil, config.DisableForeignKeys); err != nil {
+			_ = adapter.sqldb.Close()
+			return nil, err
+		}
+	} else {
+		adapter.warnMissingChanges(context.Background())
+	}
+
+	return adapter, nil
+}
+
+// Connect returns a client that does not migrate the database, whatever its migration mode
+// is. It is for reading what decides about the schemas: Reload returns the client for them.
+func Connect(config *db.Config, schemaBuilder *schema.Builder) (db.Client, error) {
+	adapter, err := connect(config, schemaBuilder)
+	if err != nil {
+		return nil, err
+	}
+
+	return adapter, nil
+}
+
+func connect(
+	config *db.Config,
+	schemaBuilder *schema.Builder,
+	useEntDrivers ...*dialectSql.Driver,
+) (_ *Adapter, err error) {
 	var (
 		db            *sql.DB
 		entDialect    string
@@ -121,24 +162,11 @@ func NewEntClient(
 
 	entAdapter.SetSQLDB(db)
 	entAdapter.SetDriver(dialectDriver)
-	if config.Driver == "sqlmock" {
-		return adapter, nil
+	if err := entAdapter.checkRestore(); err != nil {
+		return nil, err
 	}
 
-	// Handle migration based on mode
-	// - MigrationMode="manual": skip auto-migration, user runs CLI commands
-	// - MigrationMode="auto" or "": apply migrations automatically (default)
-	shouldMigrate := config.MigrationMode != "manual"
-
-	if shouldMigrate {
-		if err = entAdapter.Migrate(context.Background(), nil, config.DisableForeignKeys); err != nil {
-			return nil, err
-		}
-	} else {
-		entAdapter.warnMissingChanges(context.Background())
-	}
-
-	return adapter, nil
+	return entAdapter, nil
 }
 
 // configurePool applies the limits of the config. A server has a limited number

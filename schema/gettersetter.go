@@ -3,6 +3,7 @@ package schema
 import (
 	"context"
 	"fmt"
+	"reflect"
 
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/expr"
@@ -101,6 +102,56 @@ func (s *Schema) ApplySetters(ctx context.Context, e *entity.Entity, configs ...
 		}
 
 		e.Set(field.Name, setterValue)
+	}
+
+	return nil
+}
+
+// ApplyUpdateSetters is ApplySetters for the data of an update. The setters handle a
+// value in the $set block like a plain one, and see both kinds together. A setter runs
+// once, also for a field with a plain value and one in the block: the last one counts.
+func (s *Schema) ApplyUpdateSetters(ctx context.Context, e *entity.Entity, configs ...expr.Config) error {
+	set, ok := e.Get("$set").(*entity.Entity)
+	if !ok || set == nil {
+		return s.ApplySetters(ctx, e, configs...)
+	}
+
+	before, all := entity.New(), entity.NewWithIDField(e.GetIDField())
+	for pair := e.First(); pair != nil; pair = pair.Next() {
+		before.Set(pair.Key, pair.Value)
+		if pair.Key == "$set" {
+			for value := set.First(); value != nil; value = value.Next() {
+				before.Set(value.Key, value.Value)
+			}
+		}
+	}
+	for pair := before.First(); pair != nil; pair = pair.Next() {
+		all.Set(pair.Key, pair.Value)
+	}
+
+	if err := s.ApplySetters(ctx, all, configs...); err != nil {
+		return err
+	}
+
+	for pair := before.First(); pair != nil; pair = pair.Next() {
+		if _, exists := all.Data().Get(pair.Key); !exists {
+			e.Delete(pair.Key)
+			set.Delete(pair.Key)
+		}
+	}
+	for pair := all.First(); pair != nil; pair = pair.Next() {
+		old, existed := before.Data().Get(pair.Key)
+		if existed && reflect.DeepEqual(old, pair.Value) {
+			continue
+		}
+
+		_, inSet := set.Data().Get(pair.Key)
+		if inSet {
+			set.Set(pair.Key, pair.Value)
+		}
+		if _, isPlain := e.Data().Get(pair.Key); isPlain || !inSet {
+			e.Set(pair.Key, pair.Value)
+		}
 	}
 
 	return nil

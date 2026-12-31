@@ -26,6 +26,7 @@ type Schema struct {
 	IsJunctionSchema bool            `json:"is_junction_schema,omitempty"`
 	DB               *SchemaDB       `json:"db,omitempty"`
 	Settings         *SchemaSettings `json:"settings,omitempty"`
+	Versions         *SchemaVersions `json:"versions,omitempty"`
 	primaryField     string          `json:"-"`
 }
 
@@ -211,6 +212,7 @@ func (s *Schema) Clone() *Schema {
 		IsJunctionSchema: s.IsJunctionSchema,
 		DB:               s.DB.Clone(),
 		Settings:         s.Settings.Clone(),
+		Versions:         s.Versions.Clone(),
 		primaryField:     s.primaryField,
 	}
 
@@ -253,6 +255,9 @@ func MergeSchemas(target, source *Schema) {
 	}
 	if source.Settings != nil {
 		target.Settings = source.Settings
+	}
+	if source.Versions != nil {
+		target.Versions = source.Versions
 	}
 
 	// Merge fields
@@ -299,6 +304,16 @@ func MergeSchemas(target, source *Schema) {
 // SaveToFile saves the schema to a file, without the system fields. Generated fields are
 // system fields too, but those that were declared are saved.
 func (s *Schema) SaveToFile(filename string) error {
+	fileData, err := s.FileContent()
+	if err != nil {
+		return err
+	}
+
+	return os.WriteFile(filename, fileData, 0600)
+}
+
+// FileContent returns the JSON for the file of the schema, see SaveToFile.
+func (s *Schema) FileContent() ([]byte, error) {
 	filteredSchema := s.Clone()
 	for i, field := range filteredSchema.Fields {
 		if field.IsSystemField && field.declared != nil {
@@ -309,12 +324,7 @@ func (s *Schema) SaveToFile(filename string) error {
 		return !field.IsSystemField
 	})
 
-	fileData, err := json.MarshalIndent(filteredSchema, "", "  ")
-	if err != nil {
-		return err
-	}
-
-	return os.WriteFile(filename, fileData, 0600)
+	return json.MarshalIndent(filteredSchema, "", "  ")
 }
 
 // HasField checks if the schema has a field.
@@ -398,6 +408,8 @@ func (s *Schema) Validate() error {
 			}
 		}
 
+		fieldErrors = append(fieldErrors, field.validateRules()...)
+
 		if field.Type == TypeEnum && len(field.Enums) == 0 {
 			fieldErrors = append(fieldErrors, FieldEnumRequired(field.Name))
 		}
@@ -426,6 +438,8 @@ func (s *Schema) Validate() error {
 			fieldErrors = append(fieldErrors, FieldTypeMissing(field.Name))
 		}
 	}
+
+	fieldErrors = append(fieldErrors, s.validateVersions()...)
 
 	// If schema is system schema, skip checking label field
 	// "id" is always present (auto-created by ensurePrimaryField) but isn't in Fields yet when Validate() runs

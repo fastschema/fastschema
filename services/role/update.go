@@ -24,6 +24,9 @@ func (rs *RoleService) Update(c fs.Context, _ any) (_ *fs.Role, err error) {
 	if updateRoleData == nil {
 		return nil, errors.BadRequest("The request has no body")
 	}
+	if err := checkName(updateRoleData); err != nil {
+		return nil, err
+	}
 	if err := checkSetsRoot(c, updateRoleData); err != nil {
 		return nil, err
 	}
@@ -37,6 +40,12 @@ func (rs *RoleService) Update(c fs.Context, _ any) (_ *fs.Role, err error) {
 		return nil, err
 	}
 	if err := checkRuleAccess(c, role, updateRoleData); err != nil {
+		return nil, err
+	}
+	if err := checkDefaultRole(c, rs.DB(), role, updateRoleData); err != nil {
+		return nil, err
+	}
+	if err := checkDeletionTime(updateRoleData); err != nil {
 		return nil, err
 	}
 
@@ -82,9 +91,8 @@ func (rs *RoleService) UpdateRole(
 
 	// System roles are identified by name; renaming them breaks name-based resolution at runtime.
 	if existingRole.System {
-		newName := updateRoleData.GetString("name", "")
-		if newName != "" && newName != existingRole.Name {
-			return nil, errors.BadRequest("Can't rename default roles")
+		if err := checkDefaultName(c, tx, existingRole, updateRoleData); err != nil {
+			return nil, err
 		}
 	}
 
@@ -102,7 +110,7 @@ func (rs *RoleService) UpdateRole(
 	}
 
 	if _, err := db.Update[*fs.Role](c, tx, updateRoleData, []*db.Predicate{db.EQ("id", id)}); err != nil {
-		return nil, errors.InternalServerError().Wrap(err)
+		return nil, saveError(err)
 	}
 
 	return db.Builder[*fs.Role](tx).

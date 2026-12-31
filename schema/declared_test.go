@@ -13,7 +13,7 @@ import (
 func TestDeclaredFields(t *testing.T) {
 	const (
 		tagID = `{"type": "string", "name": "tag_id", "label": "The tag", "size": 40, "sortable": true, "filterable": true,
-			"default": "a", "setter": "$args.Value", "getter": "$undefined", "db": {"collation": "utf8mb4_bin"}}`
+			"default": "a", "setter": "$args.Value", "getter": "$undefined", "validation": {"max_length": 40}, "db": {"collation": "utf8mb4_bin"}}`
 		createdAt = `{"type": "time", "name": "created_at", "label": "Made", "getter": "$undefined"}`
 	)
 	parse := func(content string) *Schema {
@@ -65,7 +65,7 @@ func TestDeclaredFields(t *testing.T) {
 		field.KeepDeclaration(doc.Field(field.Name))
 	}
 	assert.JSONEq(t, `{"type": "string", "name": "tag_id", "label": "Changed", "size": 40, "sortable": true, "filterable": true,
-		"setter": "$args.Value", "getter": "$undefined", "db": {"collation": "utf8mb4_bin"}, "default": "a"}`, saved(updated, "tag_id"))
+		"setter": "$args.Value", "getter": "$undefined", "validation": {"max_length": 40}, "db": {"collation": "utf8mb4_bin"}, "default": "a"}`, saved(updated, "tag_id"))
 	assert.JSONEq(t, createdAt, saved(updated, "created_at"))
 	assert.Empty(t, saved(updated, "id"))
 

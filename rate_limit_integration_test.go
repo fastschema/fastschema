@@ -4,6 +4,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fastschema/fastschema"
 	"github.com/fastschema/fastschema/fs"
@@ -56,10 +57,22 @@ func TestRateLimitConfig(t *testing.T) {
 				defer func() { assert.NoError(t, resp.Body.Close()) }()
 				return resp.StatusCode
 			}
+			var started time.Time // of the last attempt that did not have to wait
 			for range 5 {
+				started = time.Now()
 				assert.Equal(t, 422, login())
 			}
-			assert.Equal(t, tt.status, login())
+
+			next := time.Now()
+			status := login()
+			// The wait begins with the attempt before. On a busy machine a login can take
+			// longer than the first wait of a second, then the next wait is twice as long.
+			for wait := time.Second; tt.status == 429 && status == 422 && wait < time.Minute; wait *= 2 {
+				require.GreaterOrEqual(t, time.Since(started), wait, "an attempt was accepted too early")
+				started, next = next, time.Now()
+				status = login()
+			}
+			assert.Equal(t, tt.status, status)
 		})
 	}
 

@@ -6,6 +6,7 @@ import (
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/apikey"
 	"github.com/fastschema/fastschema/pkg/auditlog"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/relationaccess"
@@ -15,6 +16,10 @@ import (
 )
 
 func (as *AuthService) ParseUser(c fs.Context) error {
+	if key := apiKeyToken(c); key != "" {
+		return as.useAPIKey(c, key)
+	}
+
 	authToken := c.AuthToken()
 	jwtToken, err := jwt.ParseWithClaims(
 		authToken,
@@ -76,6 +81,11 @@ func (as *AuthService) Authorize(c fs.Context) error {
 // access token may expire and be refreshed in the meantime, but the login must not
 // end.
 func (as *AuthService) keepAuthorized(c fs.Context) error {
+	if key, ok := c.Local(localAPIKey).(apikey.Key); ok {
+		as.keepAPIKeyAuthorized(c, key)
+		return nil
+	}
+
 	key, hasToken := c.Local(localTokenKey).(tokenCheckKey)
 	if hasToken && key.sessionID != uuid.Nil {
 		key.login = true
@@ -126,7 +136,11 @@ func (as *AuthService) authorize(c fs.Context) error {
 	// Then add the schema name to the id: content.category.create
 	// Do this to clarify the content schema because the content service is dynamic.
 	if strings.HasPrefix(resourceID, "api.content.") {
-		resourceID = fmt.Sprintf("api.content.%s.%s", c.Arg("schema"), resourceID[12:])
+		action := resourceID[12:]
+		if action == "version" {
+			action = "versions" // one permission to read the history
+		}
+		resourceID = fmt.Sprintf("api.content.%s.%s", c.Arg("schema"), action)
 	}
 
 	// If the resource id is "api.realtime.content"
@@ -149,13 +163,18 @@ func (as *AuthService) authorize(c fs.Context) error {
 		}
 	}
 
+	// An API key has no password, no sessions and no email.
+	if user.IsAPIKey() && as.isAuthRoute(resource.ID()) {
+		return errors.Forbidden("API keys cannot use this route")
+	}
+
 	// Allow root user to access all routes.
 	if user.IsRoot() {
 		return nil
 	}
 
-	relationaccess.SetPermissionCheck(c, func(resourceID string) bool {
-		return as.AuthUserCan(c, user, resourceID)
+	relationaccess.SetPermissionCheckFor(c, func(action fs.Context, resourceID string) bool {
+		return as.AuthUserCan(action, user, resourceID)
 	})
 
 	// Allow white listed routes.

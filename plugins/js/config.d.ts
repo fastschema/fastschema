@@ -12,6 +12,7 @@ import {
   _FsPostDBDelete,
   _FsPreUserRegister,
 } from './hooks';
+import { FsJobOptions } from './job';
 
 export interface FsLoggerConfig {
   development: boolean;
@@ -46,11 +47,14 @@ export interface FsDiskConfig {
   access_key_id: string;
   secret_access_key: string;
   acl: string;
+  private?: boolean;
+  proxy?: boolean;
 }
 
 export interface FsStorageConfig {
   default_disk: string;
   disks: (DiskConfig | undefined)[];
+  link_lifetime?: number;
 }
 
 export interface FsAuthConfig {
@@ -75,6 +79,9 @@ export interface FsAppConfig {
   Set: (config: { [key: string]: any }) => void;
 
   AddSchemas: (...schemas: SchemaRawData[]) => void;
+
+  // Runs a function on a schedule. Only in Config. See job.d.ts.
+  AddJob: (options: FsJobOptions) => void;
 
   OnPreResolve(middleware: FsMiddleware): void;
   OnPostResolve(middleware: FsMiddleware): void;

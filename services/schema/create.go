@@ -2,11 +2,10 @@ package schemaservice
 
 import (
 	stderrors "errors"
-	"path/filepath"
 
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
-	"github.com/fastschema/fastschema/pkg/utils"
+	"github.com/fastschema/fastschema/pkg/schemastore"
 	"github.com/fastschema/fastschema/schema"
 )
 
@@ -14,15 +13,24 @@ func (ss *SchemaService) Create(c fs.Context, newSchemaData *schema.Schema) (*sc
 	if err := checkSchemaName(newSchemaData.Name); err != nil {
 		return nil, err
 	}
+	newSchemaData.IsJunctionSchema = false // Only the builder creates such schemas.
 
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
+	if err := ss.finishRollback(c); err != nil {
+		return nil, err
+	}
 
 	if err := ss.checkWriteAccess(c, nil, newSchemaData, nil, nil); err != nil {
 		return nil, err
 	}
+	if err := ss.checkVersionKeys(c, newSchemaData); err != nil {
+		return nil, err
+	}
 
-	if utils.IsFileExists(ss.app.SchemaBuilder().SchemaFile(newSchemaData.Name)) {
+	if exists, err := ss.store().Has(c, newSchemaData.Name); err != nil {
+		return nil, errors.InternalServerError().Wrap(err)
+	} else if exists {
 		return nil, errors.BadRequest("schema already exists")
 	}
 
@@ -34,26 +42,41 @@ func (ss *SchemaService) Create(c fs.Context, newSchemaData *schema.Schema) (*sc
 	}
 
 	if err := newSchemaData.Validate(); err != nil {
-		var batch *schema.SchemaErrors
-		if stderrors.As(err, &batch) {
-			return nil, errors.UnprocessableEntity("schema validation failed").WithData(batch)
-		}
-		return nil, errors.UnprocessableEntity(err.Error())
+		return nil, invalidSchemaError(err)
+	}
+	if err := ss.checkDefaults(newSchemaData); err != nil {
+		return nil, err
+	}
+	hasVersions, err := ss.setVersionKeys(c, newSchemaData)
+	if err != nil {
+		return nil, err
 	}
 
 	updateSchemas[newSchemaData.Name] = newSchemaData
-	if err := ss.change(c, func(dir string) error {
-		return saveSchemas(dir, updateSchemas)
+	if err := ss.change(c, func(draft schemastore.Draft) error {
+		return saveSchemas(draft, updateSchemas)
 	}); err != nil {
 		return nil, err
+	}
+	if hasVersions {
+		warnAboutOldVersions(c, newSchemaData)
 	}
 
 	return newSchemaData, nil
 }
 
-func saveSchemas(dir string, schemas map[string]*schema.Schema) error {
+func invalidSchemaError(err error) error {
+	var batch *schema.SchemaErrors
+	if stderrors.As(err, &batch) {
+		return errors.UnprocessableEntity("schema validation failed").WithData(batch)
+	}
+
+	return errors.UnprocessableEntity(err.Error())
+}
+
+func saveSchemas(draft schemastore.Draft, schemas map[string]*schema.Schema) error {
 	for _, s := range schemas {
-		if err := s.SaveToFile(filepath.Join(dir, s.Name+".json")); err != nil {
+		if err := draft.Save(s); err != nil {
 			return errors.InternalServerError("could not save schema")
 		}
 	}

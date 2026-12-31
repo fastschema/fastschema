@@ -33,6 +33,10 @@ type Field struct {
 	Relation   *Relation    `json:"relation,omitempty"`   // relation of the field.
 	DB         *FieldDB     `json:"db,omitempty"`         // db config for the field.
 
+	// Validation has the rules for the values of the field.
+	Validation *FieldValidation `json:"validation,omitempty"`
+	rules      *validationRules // Parsed rules of Validation
+
 	// SystemField is field created from Go code, not from user schema.
 	IsSystemField bool `json:"is_system_field,omitempty"` // Is a system field.
 
@@ -61,6 +65,12 @@ func (f *Field) Init(schemaNames ...string) (err error) {
 		if f.Relation.TargetFieldName == "" {
 			f.Relation.TargetFieldName = fmt.Sprintf("%s_%s", schemaNames[0], f.Name)
 		}
+	}
+
+	// Schema.Validate reports the mistakes in the rules.
+	f.rules = nil
+	if f.Validation != nil {
+		f.rules, _ = f.Validation.compile(f)
 	}
 
 	if f.setterProgram, err = expr.Compile[SetterArgs, any](f.Setter); err != nil {
@@ -93,6 +103,7 @@ func (f *Field) Clone() *Field {
 		Immutable:     f.Immutable,
 		Relation:      f.Relation.Clone(),
 		DB:            f.DB.Clone(),
+		Validation:    f.Validation.Clone(),
 		declared:      f.declared,
 	}
 
@@ -228,10 +239,14 @@ func (f *Field) mergeGenerated(generated *Field) {
 	MergeFields(f, generated)
 }
 
+// IsGenerated reports whether only the system has made the field, like the column of a relation
+// that the schema does not declare.
+func (f *Field) IsGenerated() bool { return f.IsSystemField && f.declared == nil }
+
 // KeepDeclaration prepares a field that replaces the current one. If that was merged with a
 // generated field, what came from there is not a change of the declaration.
 func (f *Field) KeepDeclaration(current *Field) {
-	f.IsSystemField = current.IsSystemField && current.declared == nil
+	f.IsSystemField = current.IsGenerated()
 	if current.declared == nil {
 		return
 	}
@@ -293,6 +308,10 @@ func MergeFields(f1, f2 *Field) {
 
 	if f2.DB != nil {
 		f1.DB = f2.DB.Clone()
+	}
+
+	if f2.Validation != nil {
+		f1.Validation = f2.Validation.Clone()
 	}
 
 	f1.IsMultiple = f2.IsMultiple
@@ -357,7 +376,7 @@ func StringToFieldValue[T any](field *Field, strValue string) (T, error) {
 			return result, ErrInvalidFieldValue(field.Name, strValue, err)
 		}
 	case TypeUint:
-		value, err = strconv.ParseUint(strValue, 10, 64)
+		value, err = strconv.ParseUint(strValue, 10, strconv.IntSize)
 		if err != nil {
 			return result, ErrInvalidFieldValue(field.Name, strValue, err)
 		}

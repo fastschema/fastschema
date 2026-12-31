@@ -7,6 +7,7 @@ import (
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/fs"
+	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/schema"
 	"github.com/fastschema/qjs"
 )
@@ -14,17 +15,27 @@ import (
 // Database access helper for plugins
 
 type DB struct {
-	getDB func() db.Client
+	getDB   func() db.Client
+	refused func(*errors.Error) // gets the errors for broken rules, see pluginRuntime.refusedError.
 }
 
 type Builder struct {
 	builder *db.QueryBuilder[*entity.Entity]
 	client  db.Client
 	schema  *schema.Schema
+	db      *DB
 }
 
 func NewDB(db func() db.Client) *DB {
 	return &DB{getDB: db}
+}
+
+func (d *DB) keepRefused(err error) error {
+	if invalid := schema.AsValidationError(err); invalid != nil && d.refused != nil {
+		d.refused(invalid)
+	}
+
+	return err
 }
 
 func (d *DB) Close() error {
@@ -40,7 +51,8 @@ func (d *DB) Exec(ctx context.Context, query string, args []any) (sql.Result, er
 }
 
 func (d *DB) Create(ctx context.Context, schemaName string, value map[string]any) (*entity.Entity, error) {
-	return db.Create[*entity.Entity](ctx, d.getDB(), value, schemaName)
+	record, err := db.Create[*entity.Entity](ctx, d.getDB(), value, schemaName)
+	return record, d.keepRefused(err)
 }
 
 func (d *DB) Builder(schemaName string) (*Builder, error) {
@@ -51,11 +63,12 @@ func (d *DB) Builder(schemaName string) (*Builder, error) {
 		return nil, err
 	}
 
-	return &Builder{builder, client, s}, nil
+	return &Builder{builder, client, s, d}, nil
 }
 
 func (b *Builder) Create(ctx context.Context, value map[string]any) (*entity.Entity, error) {
-	return b.builder.Create(ctx, value)
+	record, err := b.builder.Create(ctx, value)
+	return record, b.db.keepRefused(err)
 }
 
 func (b *Builder) Where(predicates ...map[string]any) (*Builder, error) {
@@ -106,7 +119,8 @@ func (b *Builder) Only(ctx context.Context) (*entity.Entity, error) {
 }
 
 func (b *Builder) Update(ctx context.Context, value map[string]any) ([]*entity.Entity, error) {
-	return b.builder.Update(ctx, value)
+	records, err := b.builder.Update(ctx, value)
+	return records, b.db.keepRefused(err)
 }
 
 func (b *Builder) Delete(ctx context.Context) (int, error) {
@@ -119,7 +133,7 @@ func (d *DB) Tx(ctx context.Context) (*DB, error) {
 		return nil, err
 	}
 
-	return &DB{getDB: func() db.Client { return tx }}, nil
+	return &DB{getDB: func() db.Client { return tx }, refused: d.refused}, nil
 }
 
 func (d *DB) Commit() error {

@@ -10,6 +10,7 @@ import (
 	"github.com/fastschema/fastschema/pkg/relationaccess"
 	"github.com/fastschema/fastschema/schema"
 	fileservice "github.com/fastschema/fastschema/services/file"
+	roleservice "github.com/fastschema/fastschema/services/role"
 	"github.com/google/uuid"
 )
 
@@ -82,6 +83,11 @@ func checkRelations(
 	return access.Predicates(s, predicates...)
 }
 
+// IsRootOnly reports whether only root users may change the content of a schema.
+func IsRootOnly(schemaName string) bool {
+	return schemaName == "role" || schemaName == "permission" || schemaName == "session"
+}
+
 // checkWrite checks if the user of the request may create, update or delete the
 // content of a schema. The data is nil for a delete.
 func (cs *ContentService) checkWrite(c fs.Context, s *schema.Schema, data *entity.Entity) error {
@@ -89,9 +95,11 @@ func (cs *ContentService) checkWrite(c fs.Context, s *schema.Schema, data *entit
 		return nil
 	}
 
-	switch s.Name {
-	case "role", "permission", "session":
+	if IsRootOnly(s.Name) {
 		return errors.Forbidden("Only root users can change the content of %s", s.Name)
+	}
+
+	switch s.Name {
 	case "user":
 		if changesField(data, "roles") {
 			return errors.Forbidden("Only root users can change role assignments")
@@ -116,6 +124,9 @@ func (cs *ContentService) checkUpdate(
 	predicates ...*db.Predicate,
 ) error {
 	if err := cs.checkWrite(c, model.Schema(), data); err != nil {
+		return err
+	}
+	if err := cs.checkDefaultRoles(c, model, data, predicates...); err != nil {
 		return err
 	}
 
@@ -149,6 +160,33 @@ func (cs *ContentService) checkUpdate(
 	return nil
 }
 
+// checkDefaultRoles refuses the changes of default roles that the role service refuses.
+func (cs *ContentService) checkDefaultRoles(
+	c fs.Context,
+	model db.Model,
+	data *entity.Entity,
+	predicates ...*db.Predicate,
+) error {
+	if model.Schema().Name != "role" {
+		return nil
+	}
+
+	return roleservice.CheckDefaultRoles(c, cs.DB(), data, func() ([]*fs.Role, error) {
+		isDefault := db.Or(
+			db.EQ("system", true),
+			db.In("name", []any{fs.RoleUser.Name, fs.RoleGuest.Name}),
+		)
+		roles, err := db.Builder[*fs.Role](cs.DB()).
+			Where(append([]*db.Predicate{isDefault}, predicates...)...).
+			Select("id", "name", "root", "system").
+			Get(c)
+		if err != nil {
+			return nil, errors.InternalServerError().Wrap(err)
+		}
+		return roles, nil
+	})
+}
+
 // checkCreate is checkWrite for a new record. A record for a file that is already
 // stored would let its owner delete the file.
 func (cs *ContentService) checkCreate(c fs.Context, s *schema.Schema, data *entity.Entity) error {
@@ -164,8 +202,17 @@ func (cs *ContentService) checkCreate(c fs.Context, s *schema.Schema, data *enti
 }
 
 // checkDelete checks if the user of the request may delete the records, which has
-// the same limits as the file service.
+// the same limits as the file service and the role service.
 func (cs *ContentService) checkDelete(c fs.Context, s *schema.Schema, records ...*entity.Entity) error {
+	if s.Name == "role" {
+		for _, record := range records {
+			system, _ := record.Get("system").(bool)
+			if err := roleservice.CheckDelete(system); err != nil {
+				return err
+			}
+		}
+	}
+
 	user := c.User()
 	if s.Name != "file" || user.IsRoot() {
 		return nil

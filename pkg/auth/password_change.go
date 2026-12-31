@@ -6,6 +6,7 @@ import (
 	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
 	"github.com/fastschema/fastschema/pkg/utils"
+	"github.com/fastschema/fastschema/schema"
 	"github.com/google/uuid"
 )
 
@@ -32,10 +33,20 @@ func (la *LocalProvider) ChangePassword(c fs.Context, payload *ChangePasswordReq
 		Where(db.EQ("id", user.ID)).
 		Update(c, entity.New().Set("password", payload.NewPassword)); err != nil {
 		c.Logger().Error(err)
-		return false, ERR_SAVE_USER
+		return false, saveUserError(err)
 	}
 
 	return true, nil
+}
+
+// saveUserError returns the error for a user that can't be saved. Only the broken rules
+// of fields are not a secret.
+func saveUserError(err error) error {
+	if invalid := schema.AsValidationError(err); invalid != nil {
+		return invalid
+	}
+
+	return ERR_SAVE_USER
 }
 
 // reauthenticate checks the current password of the user before a sensitive change.

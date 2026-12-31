@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 
+	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/sql/sqlgraph"
+	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/expr"
 	"github.com/fastschema/fastschema/schema"
@@ -18,6 +20,7 @@ func (m *Mutation) Create(ctx context.Context, e *entity.Entity) (_ any, err err
 		return nil, fmt.Errorf("model or schema %s not found", m.model.name)
 	}
 
+	values := newRuleChecker(m.model.schema, e)
 	if err := m.model.schema.ApplySetters(ctx, e, expr.Config{
 		DB: func() expr.DBLike {
 			return m.client
@@ -25,13 +28,21 @@ func (m *Mutation) Create(ctx context.Context, e *entity.Entity) (_ any, err err
 	}); err != nil {
 		return nil, err
 	}
+	values.settersApplied(e)
 
 	if err := runPreDBCreateHooks(ctx, m.client, m.model.schema, e); err != nil {
 		return nil, err
 	}
 
-	// Auto-generate UUID v7 for primary key if not provided
+	// Auto-generate UUID v7 for primary key if not provided. A zero value of any type counts
+	// as not provided, also if it is no UUID.
 	if err := m.autoGenerateUUID(e); err != nil {
+		return nil, err
+	}
+	if err := m.checkFieldValues(e); err != nil {
+		return nil, err
+	}
+	if err := schema.NewValidationError(values.check(e)); err != nil {
 		return nil, err
 	}
 
@@ -82,7 +93,7 @@ func (m *Mutation) Create(ctx context.Context, e *entity.Entity) (_ any, err err
 
 			createSpec.Fields = append(createSpec.Fields, &sqlgraph.FieldSpec{
 				Column: c.entColumn.Name,
-				Value:  fieldValue,
+				Value:  storedInteger(entAdapter.Dialect(), c.field, fieldValue),
 				Type:   c.entColumn.Type,
 			})
 			continue
@@ -104,29 +115,20 @@ func (m *Mutation) Create(ctx context.Context, e *entity.Entity) (_ any, err err
 		}
 	}
 
-	if err = sqlgraph.CreateNode(ctx, entAdapter.Driver(), createSpec); err != nil {
+	mutation := &db.RecordedMutation{Action: db.MutationCreate, Data: e}
+	_, err = m.record(ctx, m.recorders(db.MutationCreate), mutation, nil, func(driver dialect.Driver) (int, error) {
+		if err := sqlgraph.CreateNode(ctx, driver, createSpec); err != nil {
+			return 0, err
+		}
+
+		var err error
+		mutation.ID, err = m.insertedID(createSpec, e)
+		return 1, err
+	})
+	if err != nil {
 		return nil, err
 	}
-
-	insertedID := createSpec.ID.Value
-	if insertedID == nil && pkField != nil {
-		insertedID = e.Get(pkField.Name)
-	}
-	if insertedID == nil {
-		insertedID = e.Get(entity.FieldID)
-	}
-
-	if insertedID == nil {
-		return nil, fmt.Errorf("create mutation for %s returned no ID", m.model.name)
-	}
-
-	if pkField != nil {
-		normalizedID, err := normalizeIDValue(pkField, insertedID)
-		if err != nil {
-			return nil, err
-		}
-		insertedID = normalizedID
-	}
+	insertedID := mutation.ID
 
 	primaryFieldName := entity.FieldID
 	if pkField != nil && pkField.Name != "" {
@@ -149,6 +151,28 @@ func (m *Mutation) Create(ctx context.Context, e *entity.Entity) (_ any, err err
 	}
 
 	return insertedID, nil
+}
+
+// insertedID returns the primary key of a record that was created with the spec.
+func (m *Mutation) insertedID(createSpec *sqlgraph.CreateSpec, e *entity.Entity) (any, error) {
+	pkField := m.model.schema.PrimaryField()
+	insertedID := createSpec.ID.Value
+	if insertedID == nil && pkField != nil {
+		insertedID = e.Get(pkField.Name)
+	}
+	if insertedID == nil {
+		insertedID = e.Get(entity.FieldID)
+	}
+
+	if insertedID == nil {
+		return nil, fmt.Errorf("create mutation for %s returned no ID", m.model.name)
+	}
+
+	if pkField == nil {
+		return insertedID, nil
+	}
+
+	return normalizeIDValue(pkField, insertedID)
 }
 
 // autoGenerateUUID generates a UUID v7 for the primary key field if:

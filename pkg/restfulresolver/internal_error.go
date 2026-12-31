@@ -1,6 +1,7 @@
 package restfulresolver
 
 import (
+	"cmp"
 	"io/fs"
 	"net/http"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	appfs "github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/errors"
+	"github.com/fastschema/fastschema/pkg/writeconflict"
 	"github.com/go-sql-driver/mysql"
 )
 
@@ -35,10 +37,19 @@ func isFileError(err error) bool {
 }
 
 // publicError returns the error for the client. Clients get the messages of the
-// app, but not those of the database drivers and the operating system.
+// app, but not those of the database drivers and the operating system, and no places
+// in the code of a plugin.
 func publicError(err *errors.Error) *errors.Error {
 	if !isDatabaseError(err) && !isFileError(err) {
-		return err
+		message, detail := withoutScriptPlaces(err.Message), withoutScriptPlaces(err.Detail)
+		if message == err.Message && detail == err.Detail {
+			return err
+		}
+		if message == "" {
+			message = http.StatusText(cmp.Or(err.Status, http.StatusInternalServerError))
+		}
+
+		return &errors.Error{Status: err.Status, Code: err.Code, Message: message, Detail: detail, Data: err.Data}
 	}
 
 	public := &errors.Error{Status: err.Status, Code: err.Code}
@@ -51,7 +62,7 @@ func publicError(err *errors.Error) *errors.Error {
 
 // publicMessage is publicError for clients that only get a text.
 func publicMessage(err error) string {
-	if !isDatabaseError(err) && !isFileError(err) {
+	if !isDatabaseError(err) && !isFileError(err) && withoutScriptPlaces(err.Error()) == err.Error() {
 		return err.Error()
 	}
 
@@ -61,6 +72,8 @@ func publicMessage(err error) string {
 // clientErrorMessage describes why the database refused the data of a request.
 func clientErrorMessage(err error) string {
 	switch message := err.Error(); {
+	case writeconflict.Is(err):
+		return writeconflict.Message
 	case sqlgraph.IsUniqueConstraintError(err):
 		return "A record with the same value already exists"
 	case sqlgraph.IsForeignKeyConstraintError(err):

@@ -83,6 +83,11 @@ func (s *ActivityService) shouldSkip(schemaName string) bool {
 	return s.skip[schemaName]
 }
 
+// Record writes a row for an action that changes no content, such as a download.
+func (s *ActivityService) Record(ctx context.Context, action, schemaName, recordID string) {
+	s.writeActivity(ctx, action, schemaName, recordID, nil, nil)
+}
+
 // writeActivity persists one audit row. It never returns an error: any failure
 // is logged and swallowed so the originating mutation is unaffected.
 func (s *ActivityService) writeActivity(

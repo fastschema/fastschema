@@ -55,6 +55,9 @@ type File struct {
 	UpdatedAt *time.Time `json:"updated_at,omitempty" fs:"sortable;filterable"`
 	DeletedAt *time.Time `json:"deleted_at,omitempty"`
 	Reader    io.Reader  `json:"-"`
+
+	// Thumbnails has the URLs of the small versions of an image, see StorageConfig.Thumbnails.
+	Thumbnails map[string]string `json:"thumbnails,omitempty" fs:"-"`
 }
 
 // Close closes the reader of the file, if it can be closed.
@@ -85,6 +88,13 @@ type DiskConfig struct {
 	SecretAccessKey string        `json:"secret_access_key"`
 	ACL             string        `json:"acl"`
 	BucketACL       string        `json:"bucket_acl"`
+
+	// Private keeps the files from everyone who has no signed link. The content API gives
+	// links to those who may read the record of a file.
+	Private bool `json:"private"`
+	// Proxy lets the app send the files of a private s3 disk, instead of redirecting to
+	// the store. It is for stores that clients cannot reach.
+	Proxy bool `json:"proxy"`
 }
 
 // Clone returns a clone of the disk configuration
@@ -107,6 +117,8 @@ func (dc *DiskConfig) Clone() *DiskConfig {
 		CopyCutoff:      dc.CopyCutoff,
 		ChunkSize:       dc.ChunkSize,
 		ForcePathStyle:  dc.ForcePathStyle,
+		Private:         dc.Private,
+		Proxy:           dc.Proxy,
 	}
 }
 
@@ -114,6 +126,13 @@ func (dc *DiskConfig) Clone() *DiskConfig {
 type StorageConfig struct {
 	DefaultDisk string        `json:"default_disk"`
 	Disks       []*DiskConfig `json:"disks"`
+
+	// LinkLifetime is how many seconds a link to a private file works. The default is
+	// 600, the maximum are 7 days.
+	LinkLifetime int `json:"link_lifetime"`
+
+	// Thumbnails are small versions of images. The default is nil, which means none.
+	Thumbnails *ThumbnailsConfig `json:"thumbnails,omitempty"`
 }
 
 // Clone returns a clone of the storage configuration
@@ -123,8 +142,10 @@ func (sc *StorageConfig) Clone() *StorageConfig {
 	}
 
 	clone := &StorageConfig{
-		DefaultDisk: sc.DefaultDisk,
-		Disks:       make([]*DiskConfig, len(sc.Disks)),
+		DefaultDisk:  sc.DefaultDisk,
+		Disks:        make([]*DiskConfig, len(sc.Disks)),
+		LinkLifetime: sc.LinkLifetime,
+		Thumbnails:   sc.Thumbnails.Clone(),
 	}
 
 	for i, dc := range sc.Disks {

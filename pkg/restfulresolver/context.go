@@ -29,6 +29,7 @@ type Context struct {
 	resource *fs.Resource
 	result   *fs.Result
 	entity   *entity.Entity
+	bodyErr  error // of decodeBody
 	logger   logger.Logger
 }
 
@@ -148,7 +149,7 @@ func (c *Context) Payload() (*entity.Entity, error) {
 		return nil, nil
 	}
 
-	if jsonDepthExceeds(body, maxPayloadDepth) {
+	if JSONDepthExceeds(body, maxPayloadDepth) {
 		return nil, errPayloadTooDeep
 	}
 
@@ -194,6 +195,10 @@ func (c *Context) Resource() *fs.Resource {
 // AuthToken returns the token of the request. A token that the client sets itself
 // is preferred to the cookie, which browsers send with any request.
 func (c *Context) AuthToken() string {
+	if c.ctx.Locals(localProbe) != nil {
+		return "" // See markProbe.
+	}
+
 	if token := c.explicitToken(); token != "" {
 		return token
 	}
@@ -302,6 +307,11 @@ func (c *Context) Header(key string, vals ...string) string {
 	}
 
 	return c.ctx.Get(key)
+}
+
+// AppendHeader adds values to a response header that is a list.
+func (c *Context) AppendHeader(key string, values ...string) {
+	c.ctx.Append(key, values...)
 }
 
 // Cookie reads the named request cookie, or sets a response cookie when a value

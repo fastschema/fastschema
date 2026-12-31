@@ -5,9 +5,12 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"slices"
 
+	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
+	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
 	"github.com/fastschema/fastschema/expr"
 	"github.com/fastschema/fastschema/pkg/utils"
@@ -24,18 +27,23 @@ func (m *Mutation) Update(ctx context.Context, e *entity.Entity) (affected int, 
 		return 0, errors.New("client is not an ent adapter")
 	}
 
-	if err := m.model.schema.ApplySetters(ctx, e, expr.Config{
+	values := newRuleChecker(m.model.schema, e)
+	if err := m.model.schema.ApplyUpdateSetters(ctx, e, expr.Config{
 		DB: func() expr.DBLike {
 			return m.client
 		},
 	}); err != nil {
 		return 0, err
 	}
+	values.settersApplied(e)
+
+	action := utils.If(m.softDelete, db.MutationDelete, db.MutationUpdate)
+	recorders := m.recorders(action)
 
 	var originalEntities []*entity.Entity
 	if m.client != nil {
 		hooks := m.client.Hooks()
-		if len(hooks.PostDBUpdate) > 0 {
+		if len(hooks.PostDBUpdate) > 0 || needOriginals(recorders) {
 			originalEntities, err = m.model.Query(*m.predicates...).Get(ctx)
 			if err != nil {
 				return 0, err
@@ -43,7 +51,20 @@ func (m *Mutation) Update(ctx context.Context, e *entity.Entity) (affected int, 
 		}
 	}
 
+	before := slices.Clone(*m.predicates)
 	if err := runPreDBUpdateHooks(ctx, m.client, m.model.schema, m.predicates, e); err != nil {
+		return 0, err
+	}
+	recordedOriginals, err := m.recordedOriginals(ctx, recorders, before, originalEntities)
+	if err != nil {
+		return 0, err
+	}
+
+	if err := m.checkFieldValues(e); err != nil {
+		return 0, err
+	}
+	invalid, added, err := values.checkUpdate(e)
+	if err != nil {
 		return 0, err
 	}
 
@@ -81,33 +102,8 @@ func (m *Mutation) Update(ctx context.Context, e *entity.Entity) (affected int, 
 		}
 	}
 
-	for pair := e.First(); pair != nil; pair = pair.Next() {
-		switch pair.Key {
-		case "$add":
-			if err := m.ProcessUpdateBlockAdd(entAdapter, pair.Value); err != nil {
-				return 0, err
-			}
-			continue
-		case "$clear":
-			if err := m.ProcessUpdateBlockClear(entAdapter, pair.Value); err != nil {
-				return 0, err
-			}
-			continue
-		case "$expr":
-			if err := m.ProcessUpdateBlockExpr(entAdapter, pair.Value); err != nil {
-				return 0, err
-			}
-			continue
-		case "$set":
-			if err := m.ProcessUpdateBlockSet(entAdapter, pair.Value); err != nil {
-				return 0, err
-			}
-			continue
-		}
-
-		if err := m.ProcessUpdateFieldSet(entAdapter, pair.Key, pair.Value); err != nil {
-			return 0, err
-		}
+	if err := m.processUpdateFields(entAdapter, e); err != nil {
+		return 0, err
 	}
 
 	hasFieldsUpdate := len(m.updateSpec.Fields.Set) > 0 ||
@@ -121,8 +117,18 @@ func (m *Mutation) Update(ctx context.Context, e *entity.Entity) (affected int, 
 		})
 	}
 
-	if affected, err = sqlgraph.UpdateNodes(ctx, entAdapter.Driver(), m.updateSpec); err != nil {
-		return 0, err
+	affected, err = m.record(ctx, recorders, &db.RecordedMutation{
+		Action:    action,
+		Data:      e,
+		Originals: recordedOriginals,
+	}, m.updateSpec.Predicate, func(driver dialect.Driver) (int, error) {
+		if len(added) > 0 {
+			return m.updateChecked(ctx, driver, e, added, invalid)
+		}
+		return sqlgraph.UpdateNodes(ctx, driver, m.updateSpec)
+	})
+	if err != nil {
+		return 0, m.sumError(err)
 	}
 
 	if m.autoCommit {
@@ -140,6 +146,42 @@ func (m *Mutation) Update(ctx context.Context, e *entity.Entity) (affected int, 
 		originalEntities,
 		affected,
 	)
+}
+
+// processUpdateFields adds the plain values and the blocks to the statement.
+func (m *Mutation) processUpdateFields(entAdapter EntAdapter, e *entity.Entity) error {
+	for pair := e.First(); pair != nil; pair = pair.Next() {
+		switch pair.Key {
+		case "$add":
+			if err := m.ProcessUpdateBlockAdd(entAdapter, pair.Value); err != nil {
+				return err
+			}
+			continue
+		case "$clear":
+			if err := m.ProcessUpdateBlockClear(entAdapter, pair.Value); err != nil {
+				return err
+			}
+			continue
+		case "$expr":
+			if err := m.ProcessUpdateBlockExpr(entAdapter, pair.Value); err != nil {
+				return err
+			}
+			continue
+		case "$set":
+			if err := m.ProcessUpdateBlockSet(entAdapter, pair.Value); err != nil {
+				return err
+			}
+			continue
+		}
+
+		if err := m.ProcessUpdateFieldSet(entAdapter, pair.Key, pair.Value); err != nil {
+			return err
+		}
+	}
+
+	m.addSums()
+
+	return nil
 }
 
 // ProcessUpdateBlockExpr processes the $expr block
@@ -199,14 +241,18 @@ func (m *Mutation) ProcessFieldAdd(entAdapter EntAdapter, k string, v any) error
 	relation := c.field.Relation
 
 	if relation == nil {
-		if utils.IsNumber(v) {
-			m.updateSpec.Fields.Add = append(m.updateSpec.Fields.Add, &sqlgraph.FieldSpec{
-				Column: c.entColumn.Name,
-				Type:   c.entColumn.Type,
-				Value:  v,
-			})
-		} else {
+		if !utils.IsNumber(v) {
 			return fmt.Errorf("field %s=%v is not a number", k, v)
+		}
+
+		spec := &sqlgraph.FieldSpec{Column: c.entColumn.Name, Type: c.entColumn.Type, Value: v}
+		if c.field.Type.IsInteger() {
+			spec.Value = wholeAmount(v)
+		}
+		if hasSumLimit(c.field.Type) {
+			m.sums = append(m.sums, spec)
+		} else {
+			m.updateSpec.Fields.Add = append(m.updateSpec.Fields.Add, spec)
 		}
 	} else {
 		entitiesID, err := m.GetRelationEntityIDs(k, v)
@@ -324,7 +370,7 @@ func (m *Mutation) ProcessUpdateFieldSet(entAdapter EntAdapter, k string, v any)
 		m.updateSpec.Fields.Set = append(m.updateSpec.Fields.Set, &sqlgraph.FieldSpec{
 			Column: c.entColumn.Name,
 			Type:   c.entColumn.Type,
-			Value:  v,
+			Value:  storedInteger(entAdapter.Dialect(), c.field, v),
 		})
 	} else {
 		if nested, ok := v.(*entity.Entity); ok {

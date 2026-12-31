@@ -10,6 +10,7 @@ import (
 	fhws "github.com/fasthttp/websocket"
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
+	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -114,6 +115,20 @@ func TestRealtimeContentInvalidID(t *testing.T) {
 	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
 	_, _, err = conn.ReadMessage()
 	assert.ErrorContains(t, err, "invalid id")
+}
+
+func TestRealtimeContentOfHiddenSchemas(t *testing.T) {
+	app, _, address := createTestAppAndListen(t)
+	defer func() { assert.NoError(t, app.restResolver.Server().Shutdown()) }()
+	for _, name := range []string{fs.WebhookSchema, fs.WebhookDeliverySchema, "_auth_issuer"} {
+		conn, resp, err := fhws.DefaultDialer.Dial(address+"?schema="+name, nil)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+		_, _, err = conn.ReadMessage()
+		assert.ErrorContains(t, err, "schema not found: "+name)
+		require.NoError(t, conn.Close())
+	}
 }
 
 // A client must not see deleted records that its filter excludes.

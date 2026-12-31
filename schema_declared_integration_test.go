@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/fastschema/fastschema/fs"
 	"github.com/fastschema/fastschema/pkg/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,7 +17,7 @@ import (
 // but the schema file keeps what was declared.
 func TestDeclaredFieldsStayInTheFile(t *testing.T) {
 	type object = map[string]any
-	app, login, sendJSON, _ := newSchemaManagers(t)
+	app, login, sendJSON, _ := newSchemaManagers(t, fs.SchemaStoreFiles)
 	root := login("boss", true)
 	declared := []object{
 		{"type": "string", "name": "tag_id", "label": "The tag", "optional": true, "sortable": true, "size": 40.0, "getter": "$undefined"},
