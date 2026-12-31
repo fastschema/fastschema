@@ -138,26 +138,31 @@ func TestReloadDuringBackup(t *testing.T) {
 		if text == "" {
 			text = "REPEAT(MD5(n), 512)"
 		}
-		_, err := s.DB().DB().Exec("INSERT INTO bigs (name) SELECT " + text + " FROM " + numbers(s.DB(), 1500))
-		require.NoError(t, err)
-		status, id := s.begin()
-		require.Equal(t, 200, status)
-		reloads := 0
-		for ; ; reloads++ {
-			_, data := s.send("GET", "/api/backup/"+id, "")
-			if data["state"] != "running" {
-				break
+		rows, reloads := 0, 0
+		var done map[string]any
+		// On a fast database, the backup needs more rows to still run after two reloads.
+		for more := 1000; reloads < 2 && more <= 8000; more *= 2 {
+			_, err := s.DB().DB().Exec("INSERT INTO bigs (name) SELECT " + text + " FROM " + numbers(s.DB(), more))
+			require.NoError(t, err)
+			rows += more
+			status, id := s.begin()
+			require.Equal(t, 200, status)
+			for reloads = 0; ; reloads++ {
+				_, data := s.send("GET", "/api/backup/"+id, "")
+				if data["state"] != "running" {
+					break
+				}
+				require.NoError(t, s.Reload(t.Context(), nil))
 			}
-			require.NoError(t, s.Reload(t.Context(), nil))
+			done = s.wait(id)
+			require.Equal(t, "success", done["state"], done["error"])
 		}
-		done := s.wait(id)
-		require.Equal(t, "success", done["state"], done["error"])
 		assert.Greater(t, reloads, 1)
-		t.Logf("%s: %d reloads", kind, reloads)
+		t.Logf("%s: %d reloads with %d rows", kind, reloads, rows)
 
 		target := configFor(appDir(t, nil), newDatabase(t, "sqlite"), "files")
-		_, err = fastschema.RestoreBackup(t.Context(), target, filepath.Join(s.Config().BackupConfig.Dir, done["file"].(string)), passphrase)
+		_, err := fastschema.RestoreBackup(t.Context(), target, filepath.Join(s.Config().BackupConfig.Dir, done["file"].(string)), passphrase)
 		require.NoError(t, err)
-		assert.Equal(t, 1500, countRows(t, connect(t, *target.DBConfig), "bigs"))
+		assert.Equal(t, rows, countRows(t, connect(t, *target.DBConfig), "bigs"))
 	})
 }
