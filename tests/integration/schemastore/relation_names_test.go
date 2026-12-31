@@ -122,7 +122,7 @@ func TestRenameOfARelationFromTheOtherSide(t *testing.T) {
 
 // A column with a declared name keeps it.
 func TestRenameOfARelationWithItsOwnColumn(t *testing.T) {
-	onDatabases(t, nil, nil, func(t *testing.T, d *target) {
+	onServers(t, nil, nil, func(t *testing.T, d *target) {
 		a := d.start(t, appDir(t, nil), "files")
 		forRelations(t, a, func(r *relationNames) {
 			if r.kind == "m2m" {
@@ -140,7 +140,7 @@ func TestRenameOfARelationWithItsOwnColumn(t *testing.T) {
 
 // After such a rename, older versions had both columns. Nothing tells which content is right.
 func TestRelationWithBothColumns(t *testing.T) {
-	onDatabases(t, nil, nil, func(t *testing.T, d *target) {
+	onServers(t, nil, nil, func(t *testing.T, d *target) {
 		dir := appDir(t, nil)
 		a := d.start(t, dir, "files")
 		r := &relationNames{app: a, kind: "o2m", from: "doc", to: "tag"}
@@ -158,7 +158,7 @@ func TestRelationWithBothColumns(t *testing.T) {
 
 // A relation to another schema is a new one. The links of the former one stay in their column.
 func TestRenameOfARelationWithAnotherTarget(t *testing.T) {
-	onDatabases(t, nil, nil, func(t *testing.T, d *target) {
+	onServers(t, nil, nil, func(t *testing.T, d *target) {
 		a := d.start(t, appDir(t, nil), "files")
 		r := &relationNames{app: a, kind: "o2m", from: "doc", to: "tag"}
 		r.create()
