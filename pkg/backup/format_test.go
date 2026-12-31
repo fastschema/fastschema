@@ -116,7 +116,8 @@ func repack(t *testing.T, file []byte, edit func(entries []entry) []entry) []byt
 	}
 
 	out := &bytes.Buffer{}
-	zipped := gzip.NewWriter(out)
+	zipped, err := gzip.NewWriterLevel(out, gzip.BestCompression) // The default of Go 1.27 is not dense enough.
+	require.NoError(t, err)
 	changed := tar.NewWriter(zipped)
 	for _, e := range edit(entries) {
 		e.header.Size = int64(len(e.content))

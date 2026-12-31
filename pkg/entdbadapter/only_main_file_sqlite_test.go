@@ -116,5 +116,5 @@ const sqliteFunctions = `
 	json dense_rank log ifnull jsonb current_date current_time lag mod log2 like max min lead log10 lower ltrim first_value pi
 	length likely json_set ieee754_from_blob ieee754_mantissa ieee754 regexp ieee754_to_int decimal_sum base64 decimal_pow2
 	regexpi ieee754_to_blob decimal_sub decimal_add ieee754_inc ieee754_from_int decimal_mul match ieee754_exponent decimal
-	decimal_exp decimal_cmp
+	decimal_exp decimal_cmp uuid uuid_str uuid_blob
 `
