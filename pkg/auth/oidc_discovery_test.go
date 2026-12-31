@@ -261,11 +261,19 @@ func TestOIDCLogOfUnknownKeys(t *testing.T) {
 	require.ErrorContains(t, err, "[401]")
 	require.Equal(t, 1, idp.Requests("/keys"))
 
-	browser := newOIDCBrowser()
-	_, err = browser.verify(provider, token)
-	require.ErrorContains(t, err, "[401]")
+	// The library can give the last answer to another token for a moment.
+	const reason = "the keys were requested a moment ago"
+	var browser *oidcBrowser
+	for end := time.Now().Add(4 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		browser = newOIDCBrowser()
+		_, err = browser.verify(provider, token)
+		require.ErrorContains(t, err, "[401]")
+		if strings.Contains(browser.logs(), reason) {
+			break
+		}
+	}
 	assert.Equal(t, 1, idp.Requests("/keys"))
-	assert.Contains(t, browser.logs(), "the keys were requested a moment ago")
+	assert.Contains(t, browser.logs(), reason)
 	assert.NotContains(t, browser.logs(), idp.URL)
 	assert.Less(t, len(browser.logs()), 140)
 }

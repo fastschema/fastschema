@@ -181,8 +181,8 @@ func TestWebhookSlowReceiver(t *testing.T) {
 	slow, release := newReceiver(t), make(chan struct{})
 	var running, most atomic.Int32
 	slow.setAnswer(func(http.ResponseWriter, *http.Request) {
-		if now := running.Add(1); now > most.Load() {
-			most.Store(now)
+		now := running.Add(1)
+		for old := most.Load(); now > old && !most.CompareAndSwap(old, now); old = most.Load() {
 		}
 		<-release
 		running.Add(-1)
@@ -195,10 +195,10 @@ func TestWebhookSlowReceiver(t *testing.T) {
 		a.createArticle(fmt.Sprint(i))
 	}
 	a.target.wait(t, 20)
-	slow.wait(t, 4)
-	assert.Equal(t, int32(4), most.Load())
+	require.Eventually(t, func() bool { return running.Load() == 4 }, patience, time.Millisecond)
 	close(release)
 	slow.wait(t, 20)
+	assert.Equal(t, int32(4), most.Load())
 }
 
 // An instance that was too slow does not overwrite the state of the one that has the

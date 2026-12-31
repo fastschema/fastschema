@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"os"
 	"slices"
@@ -25,8 +26,9 @@ type pluginRuntime struct {
 	refused atomic.Pointer[errors.Error]
 }
 
-// refusedError returns the error of the database if the script failed because of it. An
-// exception only has its text, but clients need the status and the invalid fields.
+// refusedError returns the error of the database if the script failed because of it. A
+// script can throw another error with its text, but clients need the status and the
+// invalid fields.
 func (r *pluginRuntime) refusedError(err error) error {
 	refused := r.refused.Swap(nil)
 	if refused != nil && err != nil && strings.Contains(err.Error(), refused.Error()) {
@@ -41,6 +43,16 @@ func bodyError(request context.Context, err error) error {
 	refused := restfulresolver.BodyError(request)
 	if refused != nil && err != nil && strings.Contains(err.Error(), refused.Error()) {
 		return refused
+	}
+
+	return err
+}
+
+// replacedError returns the error without its Go error if the script has replaced the
+// message, because the answer would have the message and the status of the Go error.
+func replacedError(err error) error {
+	if cause := stderrors.Unwrap(err); cause != nil && !strings.Contains(err.Error(), cause.Error()) {
+		return stderrors.New(err.Error())
 	}
 
 	return err

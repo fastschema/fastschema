@@ -118,3 +118,64 @@ func TestPluginErrorAnswers(t *testing.T) {
 		assert.Contains(t, fmt.Sprint(log.All()), test.detail, name)
 	}
 }
+
+const goErrorPlugin = `
+const change = (c, name) => $db().Builder('role').Where({ name }).Update(c, c.Payload().ToMap());
+const sql = c => $db().Query(c, 'SELECT hidden FROM nowhere');
+const sqlLater = async c => { await null; sql(c); };
+const replace = (run, message) => { try { run(); } catch (e) { e.message = message(e); throw e; } };
+const sqlReplaced = c => replace(() => sql(c), () => 'own text');
+const sqlAdded = c => replace(() => sql(c), e => 'own text: ' + e.message);
+const sqlNew = c => { try { sql(c); } catch (e) { throw new Error('own text', { cause: e }); } };
+const status = c => change(c, 'none');
+const statusReplaced = c => replace(() => status(c), () => 'own text');
+
+const routes = { sql, sqlLater, sqlReplaced, sqlAdded, sqlNew, status, statusReplaced };
+const Init = plugin => {
+	const group = plugin.resources.Find('api').Group('plugin');
+	for (const name in routes) group.Add(routes[name], { post: '/' + name, public: true });
+};
+export default { Init, ...routes };
+`
+
+// A Go error keeps its status on the way through a script, and the text of a database
+// stays in the log. The plugin can replace the message.
+func TestPluginGoErrorAnswers(t *testing.T) {
+	app, plugin, err := createPlugin(t, goErrorPlugin, nil)
+	require.NoError(t, err)
+	require.NoError(t, plugin.Init())
+	log := logger.CreateMockLogger(true)
+	server := restfulresolver.NewRestfulResolver(&restfulresolver.ResolverConfig{
+		ResourceManager: app.Resources(), Logger: log,
+	}).Server()
+
+	const internal, refused = "Internal Server Error", "$expr is not allowed in the request body"
+	for _, test := range []struct {
+		path    string
+		status  int
+		message string
+		detail  string
+	}{
+		{"sql", 500, internal, "nowhere"},
+		{"sqlLater", 500, internal, "nowhere"},
+		{"sqlReplaced", 500, "Error: own text", "own text"},
+		{"sqlAdded", 500, internal, "own text"},
+		{"sqlNew", 500, "Error: own text", "own text"},
+		{"status", 400, refused, ""},
+		{"statusReplaced", 500, "Error: own text", "own text"},
+	} {
+		log.Messages = nil
+		request := httptest.NewRequest("POST", "/api/plugin/"+test.path, strings.NewReader(`{"$expr":{"name":"UPPER(name)"}}`))
+		request.Header.Set("Content-Type", "application/json")
+		resp, err := server.Test(request, 10000)
+		require.NoError(t, err)
+		var answer struct{ Error *errors.Error }
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&answer))
+		require.NoError(t, resp.Body.Close())
+		assert.Equal(t, test.status, resp.StatusCode, test.path)
+		if assert.NotNil(t, answer.Error, test.path) {
+			assert.Equal(t, test.message, answer.Error.Message, test.path)
+		}
+		assert.Contains(t, fmt.Sprint(log.All()), test.detail, test.path)
+	}
+}
