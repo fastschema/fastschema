@@ -95,11 +95,12 @@ func parseRow(line []byte, types []schema.FieldType, values []any, isSpecial []b
 			return fmt.Errorf("column %d: %w", i+1, err)
 		}
 	}
-	if decoder.More() {
-		return fmt.Errorf("the row has more than %d values", len(types))
-	}
-	if _, err := decoder.Token(); err != nil {
+	end, err := decoder.Token()
+	if err != nil {
 		return err
+	}
+	if end != json.Delim(']') {
+		return fmt.Errorf("the row has more than %d values", len(types))
 	}
 	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
 		return errors.New("the row has more data after its end")
