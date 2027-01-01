@@ -17,7 +17,7 @@ require (
 	github.com/emersion/go-smtp v0.25.1
 	github.com/expr-lang/expr v1.18.2
 	github.com/fasthttp/websocket v1.5.12
-	github.com/fastschema/qjs v0.2.2
+	github.com/fastschema/qjs v0.2.3
 	github.com/fatih/color v1.19.0
 	github.com/go-jose/go-jose/v4 v4.1.8
 	github.com/go-sql-driver/mysql v1.9.3

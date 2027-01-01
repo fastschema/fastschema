@@ -23,6 +23,12 @@ func TestOIDCKeysArriveDuringLogin(t *testing.T) {
 	requests := 0
 	keys.client.Transport = roundTripper(func(r *http.Request) (*http.Response, error) {
 		if requests++; requests == 1 {
+			// The library can give this answer to the next check too, which only
+			// happens without keys. A new set does not have the answer.
+			keys.mu.Lock()
+			keys.keys = nil
+			keys.mu.Unlock()
+
 			return nil, errKeysDelay
 		}
 
